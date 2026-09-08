@@ -1,28 +1,28 @@
 @echo off
 setlocal
-cd /d "%~dp0"
+cd /d "%~dp0..\.."
 
 set "PYTHON_BIN="
 for /d %%D in ("%LocalAppData%\Python\pythoncore-*") do set "PYTHON_BIN=%%~fD\python.exe"
 if defined PYTHON_BIN if exist "%PYTHON_BIN%" (
-    "%PYTHON_BIN%" "%~dp0planner_audit_tool.py" --open
+    "%PYTHON_BIN%" "%~dp0..\..\planner_audit_tool.py" --open
     goto :done
 )
 
 if exist "%LocalAppData%\Python\bin\python.exe" (
-    "%LocalAppData%\Python\bin\python.exe" "%~dp0planner_audit_tool.py" --open
+    "%LocalAppData%\Python\bin\python.exe" "%~dp0..\..\planner_audit_tool.py" --open
     goto :done
 )
 
 where py >nul 2>nul
 if not errorlevel 1 (
-    py -3 "%~dp0planner_audit_tool.py" --open
+    py -3 "%~dp0..\..\planner_audit_tool.py" --open
     goto :done
 )
 
 where python >nul 2>nul
 if not errorlevel 1 (
-    python "%~dp0planner_audit_tool.py" --open
+    python "%~dp0..\..\planner_audit_tool.py" --open
     goto :done
 )
 

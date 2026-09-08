@@ -1,4 +1,4 @@
-$projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+$projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 Set-Location $projectRoot
 
 $pythonCore = Get-ChildItem (Join-Path $env:LocalAppData "Python\pythoncore-*\python.exe") -ErrorAction SilentlyContinue |
