@@ -1,9 +1,11 @@
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
 const path = require('node:path');
 
 const projectRoot = path.resolve(__dirname, '..');
+const testPort = Number(process.env.PLAYWRIGHT_TEST_PORT || 8010);
 
 function findPython() {
   if (process.platform !== 'win32') {
@@ -31,7 +33,7 @@ function findPython() {
 
 function healthCheck() {
   return new Promise(resolve => {
-    const request = http.get('http://127.0.0.1:8000/api/health', response => {
+    const request = http.get(`http://127.0.0.1:${testPort}/api/health`, response => {
       response.resume();
       resolve(response.statusCode === 200);
     });
@@ -62,11 +64,21 @@ function stopServer(server) {
 
 async function main() {
   const python = findPython();
+  const testStateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'khai-hoan-ads-e2e-'));
+  const serverEnvironment = {
+    ...process.env,
+    PLANNER_USER_BUNDLES_PATH: path.join(testStateDir, 'planner_user_bundles.json'),
+    PLANNER_REVIEW_STORE: path.join(testStateDir, 'planner_reviews.json'),
+    PLANNER_LIVE_CONTEXT_STORE: path.join(testStateDir, 'planner_live_context.json'),
+    CATALOGUE_STORE_PATH: path.join(testStateDir, 'catalogue_store.json'),
+    PLANNER_META_DRY_RUN_ON_SUBMIT: '0',
+  };
   const server = spawn(
     python.command,
-    [...python.prefix, 'web_app.py', '--no-browser'],
+    [...python.prefix, 'web_app.py', '--no-browser', '--port', String(testPort)],
     {
       cwd: projectRoot,
+      env: serverEnvironment,
       stdio: 'inherit',
       windowsHide: true
     }
@@ -77,10 +89,14 @@ async function main() {
     const playwrightCli = path.join(projectRoot, 'node_modules', '@playwright', 'test', 'cli.js');
     const tests = spawn(
       process.execPath,
-      [playwrightCli, 'test'],
+      [playwrightCli, 'test', ...process.argv.slice(2)],
       {
         cwd: projectRoot,
-        env: { ...process.env, PLAYWRIGHT_EXTERNAL_SERVER: '1' },
+        env: {
+          ...process.env,
+          PLAYWRIGHT_EXTERNAL_SERVER: '1',
+          PLAYWRIGHT_BASE_URL: `http://127.0.0.1:${testPort}`,
+        },
         stdio: 'inherit',
         windowsHide: true
       }
@@ -92,6 +108,7 @@ async function main() {
     process.exitCode = exitCode;
   } finally {
     stopServer(server);
+    fs.rmSync(testStateDir, { recursive: true, force: true });
   }
 }
 

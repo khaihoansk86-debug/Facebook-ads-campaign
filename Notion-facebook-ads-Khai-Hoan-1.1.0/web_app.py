@@ -5,9 +5,11 @@ import argparse
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import secrets
+import socket
 import sys
 import time
 import traceback
@@ -18,32 +20,72 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 import bulk_ads_tool as tool
+from ads_core.chatgpt_package_service import (
+    ChatGptPackageValidationError,
+    build_chatgpt_package,
+    import_chatgpt_result,
+)
+from ads_core.catalogue_service import (
+    CatalogueStorageError,
+    CatalogueValidationError,
+    add_catalogue_media,
+    adopt_meta_catalogue,
+    approve_catalogue_review,
+    archive_catalogue_media,
+    build_catalogue_workspace,
+    catalogue_detail_view,
+    create_catalogue_draft,
+    submit_catalogue_review,
+    sync_approved_catalogue,
+    update_catalogue_draft,
+    upsert_catalogue_product,
+)
 from ads_core.creative_preview_service import get_creative_previews, get_page_posts_by_date
 from ads_core.draft_service import create_drafts_safely
+from ads_core.funnel_service import build_funnel_snapshot
 from ads_core.export_service import ExportValidationError, export_selected_pages, list_export_candidates
+from ads_core.meta_audience_workflow import create_and_save_meta_audience
+from ads_core.meta_delivery_service import get_meta_delivery_issues
+from ads_core.meta_publish_workflow import publish_review_to_meta_paused
+from ai_core.orchestrator import AIValidationError, handle_ai_chat_request
+from ai_core.knowledge_service import (
+    KnowledgeValidationError,
+    get_knowledge_asset,
+    get_quick_guide,
+)
 from ads_core.meta_service import (
     MetaApiError,
     MetaConfig,
     MetaValidationError,
-    create_paused_meta_drafts,
     get_meta_audiences,
+    get_meta_campaigns,
+    get_meta_pixels,
     get_meta_status,
+    page_hints_from_link_metadata,
     preview_meta_plan,
+    validate_runtime_meta_access_token,
 )
+from ads_core.meta_runtime_credential_service import (
+    MetaRuntimeCredentialError,
+    runtime_meta_credential_status,
+    save_runtime_meta_access_token,
+)
+from ads_core.meta_contract_service import build_meta_publish_check, meta_check_unavailable
 from ads_core.planner_service import PlannerValidationError, preview_plan, public_catalog
+from ads_core.planning_context_service import LivePlannerContextError, get_live_planner_context, save_live_planner_context
 from ads_core.preset_service import (
     PresetValidationError,
     create_preset,
-    list_presets,
+    delete_preset,
     update_preset,
 )
 from ads_core.review_service import (
     DEFAULT_REVIEW_STORE_PATH,
     ReviewValidationError,
     decide_review,
+    delete_review,
     get_review,
     list_reviews,
-    publish_review,
     submit_review,
 )
 
@@ -55,6 +97,7 @@ ENV_PATH = APP_DIR / ".env"
 WEB_READY_STATUS_NAMES = ["Done"]
 APPROVER_COOKIE = "kh_ads_approver"
 APPROVER_SESSION_SECONDS = 8 * 60 * 60
+RUNTIME_SESSION_SECRET = secrets.token_bytes(32)
 
 
 class AuthorizationError(PermissionError):
@@ -66,13 +109,32 @@ def _review_store_path() -> Path:
     return Path(configured).resolve() if configured else DEFAULT_REVIEW_STORE_PATH
 
 
-def _approver_key() -> str:
-    return os.environ.get("PLANNER_APPROVER_KEY", "")
+def _meta_dry_run_enabled_on_submit() -> bool:
+    return os.environ.get("PLANNER_META_DRY_RUN_ON_SUBMIT", "1").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }
+
+
+def _review_meta_check(payload: dict) -> dict:
+    if not _meta_dry_run_enabled_on_submit():
+        return meta_check_unavailable(
+            "Meta dry-run khi gửi duyệt đang tắt trong môi trường này.",
+            code="META_DRY_RUN_DISABLED",
+        )
+    tool.load_env(ENV_PATH, override=True)
+    return build_meta_publish_check(payload, MetaConfig.from_env())
 
 
 def _session_secret() -> bytes:
-    secret = os.environ.get("PLANNER_SESSION_SECRET") or _approver_key()
-    return secret.encode("utf-8")
+    secret = os.environ.get("PLANNER_SESSION_SECRET", "").strip()
+    return secret.encode("utf-8") if secret else RUNTIME_SESSION_SECRET
+
+
+def _internal_reviewer_name() -> str:
+    return os.environ.get("PLANNER_INTERNAL_REVIEWER_NAME", "Người duyệt nội bộ").strip() or "Người duyệt nội bộ"
 
 
 def _b64encode(value: bytes) -> str:
@@ -119,15 +181,24 @@ def _parse_session(handler: SimpleHTTPRequestHandler) -> dict | None:
 
 
 def _require_approver(handler: SimpleHTTPRequestHandler) -> dict:
-    if not _approver_key():
-        raise AuthorizationError("Máy chủ chưa cấu hình khóa dành cho người duyệt.")
     session = _parse_session(handler)
     if not session:
-        raise AuthorizationError("Cần đăng nhập với quyền IT/Ads Operator.")
+        raise AuthorizationError("Phiên duyệt nội bộ chưa sẵn sàng. Hãy tải lại trang.")
     supplied_csrf = handler.headers.get("X-CSRF-Token", "")
     if not hmac.compare_digest(str(session.get("csrf") or ""), supplied_csrf):
         raise AuthorizationError("Phiên xác thực không hợp lệ. Hãy đăng nhập lại.")
     return session
+
+
+def _require_local_machine(handler: SimpleHTTPRequestHandler) -> None:
+    try:
+        if ipaddress.ip_address(handler.client_address[0]).is_loopback:
+            return
+    except ValueError:
+        pass
+    raise AuthorizationError(
+        "Chỉ được thay Access Token ngay trên máy đang chạy Khải Hoàn Ads."
+    )
 
 
 def _read_json(handler: SimpleHTTPRequestHandler) -> dict:
@@ -144,6 +215,50 @@ def _read_json(handler: SimpleHTTPRequestHandler) -> dict:
     if not isinstance(data, dict):
         raise PlannerValidationError("Nội dung yêu cầu phải là một đối tượng JSON.")
     return data
+
+
+def _read_binary(handler: SimpleHTTPRequestHandler, *, limit: int = 10 * 1024 * 1024) -> bytes:
+    try:
+        size = int(handler.headers.get("Content-Length", "0"))
+    except ValueError as exc:
+        raise CatalogueValidationError("Dung lượng file không hợp lệ.") from exc
+    if size <= 0 or size > limit:
+        raise CatalogueValidationError("File ảnh trống hoặc vượt quá 10 MB.")
+    return handler.rfile.read(size)
+
+
+def _send_extra_headers(
+    handler: SimpleHTTPRequestHandler,
+    headers: dict[str, str] | None,
+) -> None:
+    for name, value in (headers or {}).items():
+        handler.send_header(name, value)
+
+
+def _meta_api_error_payload(exc: MetaApiError) -> dict:
+    payload = {
+        "ok": False,
+        "error": str(exc),
+        "error_code": exc.category,
+        "user_action": exc.user_action,
+        "retryable": bool(exc.retryable),
+    }
+    if exc.code is not None:
+        payload["meta_code"] = exc.code
+    if exc.subcode is not None:
+        payload["meta_subcode"] = exc.subcode
+    return payload
+
+
+class ExclusiveThreadingHTTPServer(ThreadingHTTPServer):
+    """Reject a second backend instead of sharing port 8000 on Windows."""
+
+    allow_reuse_address = False
+
+    def server_bind(self) -> None:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 class ApiHandler(SimpleHTTPRequestHandler):
@@ -165,13 +280,44 @@ class ApiHandler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        for name, value in (extra_headers or {}).items():
-            self.send_header(name, value)
-        self.end_headers()
-        self.wfile.write(payload)
+        _send_extra_headers(self, extra_headers)
+        try:
+            self.end_headers()
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            self.close_connection = True
 
     def _error(self, status: int, message: str) -> None:
         self._json(status, {"ok": False, "error": message})
+
+    def _meta_error(self, exc: MetaApiError) -> None:
+        self._json(502, _meta_api_error_payload(exc))
+
+    def _binary_download(
+        self,
+        content: bytes,
+        filename: str,
+        content_type: str,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        _send_extra_headers(self, extra_headers)
+        self.end_headers()
+        self.wfile.write(content)
+
+    def _binary_asset(self, content: bytes, content_type: str) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(content)
 
     def end_headers(self) -> None:
         request_path = urlparse(self.path).path
@@ -190,24 +336,76 @@ class ApiHandler(SimpleHTTPRequestHandler):
         if path == "/api/planner/catalog":
             self._json(200, {"ok": True, "catalog": public_catalog()})
             return
+        if path == "/api/planner/funnel-map":
+            tool.load_env(ENV_PATH, override=True)
+            context = get_live_planner_context(
+                session_id=parse_qs(parsed_url.query).get("session_id", [""])[0] or None
+            )
+            result = build_funnel_snapshot(
+                context.get("flows") or [], public_catalog(), MetaConfig.from_env(),
+                campaign_reader=get_meta_campaigns, audience_reader=get_meta_audiences,
+            )
+            self._json(200, {"ok": True, **result})
+            return
+        if path == "/api/knowledge/quick-guide":
+            try:
+                tab = parse_qs(parsed_url.query).get("tab", ["planner"])[0]
+                self._json(200, {"ok": True, **get_quick_guide(tab)})
+            except KnowledgeValidationError as exc:
+                self._error(404, str(exc))
+            return
+        if path.startswith("/api/knowledge/assets/"):
+            try:
+                filename = unquote(path.removeprefix("/api/knowledge/assets/"))
+                asset = get_knowledge_asset(filename)
+                self._binary_asset(asset["content"], asset["content_type"])
+            except KnowledgeValidationError as exc:
+                self._error(404, str(exc))
+            return
         if path == "/api/auth/me":
-            tool.load_env(ENV_PATH)
+            tool.load_env(ENV_PATH, override=True)
             session = _parse_session(self)
+            response_headers = None
+            if not session:
+                token, session = _create_session(_internal_reviewer_name())
+                secure = self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+                cookie = (
+                    f"{APPROVER_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; "
+                    f"Max-Age={APPROVER_SESSION_SECONDS}"
+                )
+                if secure:
+                    cookie += "; Secure"
+                response_headers = {"Set-Cookie": cookie}
             self._json(
                 200,
                 {
                     "ok": True,
-                    "configured": bool(_approver_key()),
-                    "authenticated": bool(session),
-                    "role": session.get("role") if session else "content",
-                    "reviewer": session.get("reviewer") if session else None,
-                    "csrf_token": session.get("csrf") if session else None,
+                    "configured": True,
+                    "authenticated": True,
+                    "role": session["role"],
+                    "reviewer": session["reviewer"],
+                    "csrf_token": session["csrf"],
                 },
+                response_headers,
             )
             return
         if path == "/api/reviews":
             self._json(200, {"ok": True, "reviews": list_reviews(_review_store_path())})
             return
+        if path == "/api/catalogues/workspace":
+            tool.load_env(ENV_PATH, override=True)
+            result = build_catalogue_workspace(MetaConfig.from_env())
+            self._json(200, {"ok": True, **result})
+            return
+        if path.startswith("/api/catalogues/"):
+            parts = path.strip("/").split("/")
+            if len(parts) == 3 and parts[:2] == ["api", "catalogues"]:
+                try:
+                    result = catalogue_detail_view(unquote(parts[2]))
+                    self._json(200, {"ok": True, "catalogue": result})
+                except CatalogueValidationError as exc:
+                    self._error(404, str(exc))
+                return
         if path.startswith("/api/reviews/"):
             review_id = unquote(path.removeprefix("/api/reviews/")).strip("/")
             try:
@@ -218,12 +416,16 @@ class ApiHandler(SimpleHTTPRequestHandler):
         if path.startswith("/api/presets/"):
             kind = path.removeprefix("/api/presets/").strip("/")
             try:
-                self._json(200, {"ok": True, "kind": kind, "presets": list_presets(kind)})
+                catalog_key = {"audiences": "audiences", "placements": "placements", "budgets": "budgets"}.get(kind)
+                if not catalog_key:
+                    raise PresetValidationError("Loại bundle không hợp lệ.")
+                presets = public_catalog().get(catalog_key, [])
+                self._json(200, {"ok": True, "kind": kind, "presets": presets})
             except PresetValidationError as exc:
                 self._error(404, str(exc))
             return
         if path == "/api/config/status":
-            tool.load_env(ENV_PATH)
+            tool.load_env(ENV_PATH, override=True)
             meta_config = MetaConfig.from_env()
             self._json(
                 200,
@@ -244,44 +446,106 @@ class ApiHandler(SimpleHTTPRequestHandler):
             return
         if path == "/api/meta/status":
             try:
-                tool.load_env(ENV_PATH)
+                tool.load_env(ENV_PATH, override=True)
                 config = MetaConfig.from_env()
                 verify = parse_qs(parsed_url.query).get("verify", ["false"])[0].lower() in {"1", "true", "yes"}
                 self._json(200, {"ok": True, **get_meta_status(config, verify=verify)})
             except MetaValidationError as exc:
                 self._error(400, str(exc))
             except MetaApiError as exc:
-                self._error(502, str(exc))
+                self._meta_error(exc)
+            return
+        if path == "/api/meta/credentials":
+            tool.load_env(ENV_PATH, override=True)
+            status = runtime_meta_credential_status(
+                env_token_configured=bool(os.environ.get("META_ACCESS_TOKEN", "").strip())
+            )
+            self._json(
+                200,
+                {
+                    "ok": True,
+                    "credential": status,
+                    "can_update": ipaddress.ip_address(self.client_address[0]).is_loopback,
+                },
+            )
             return
         if path == "/api/meta/audiences":
             try:
-                tool.load_env(ENV_PATH)
+                tool.load_env(ENV_PATH, override=True)
                 config = MetaConfig.from_env()
                 self._json(200, {"ok": True, **get_meta_audiences(config)})
             except MetaValidationError as exc:
                 self._error(400, str(exc))
             except MetaApiError as exc:
-                self._error(502, str(exc))
+                self._meta_error(exc)
+            return
+        if path == "/api/meta/pixels":
+            try:
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                self._json(200, {"ok": True, **get_meta_pixels(config)})
+            except MetaValidationError as exc:
+                self._error(400, str(exc))
+            except MetaApiError as exc:
+                self._meta_error(exc)
+            return
+        if path == "/api/meta/pages":
+            try:
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                from ads_core.meta_service import get_meta_pages
+                self._json(200, {"ok": True, **get_meta_pages(config)})
+            except MetaValidationError as exc:
+                self._error(400, str(exc))
+            except MetaApiError as exc:
+                self._meta_error(exc)
+            return
+        if path == "/api/meta/campaigns":
+            try:
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                self._json(200, {"ok": True, **get_meta_campaigns(config)})
+            except MetaValidationError as exc:
+                self._error(400, str(exc))
+            except MetaApiError as exc:
+                self._meta_error(exc)
+            return
+        if path == "/api/meta/delivery-issues":
+            try:
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                self._json(200, {"ok": True, **get_meta_delivery_issues(config)})
+            except MetaValidationError as exc:
+                self._error(400, str(exc))
+            except MetaApiError as exc:
+                self._meta_error(exc)
+            return
+        if path == "/api/ai/usage-summary":
+            from ai_core.ai_ledger_service import load_ai_usage_ledger
+            ledger = load_ai_usage_ledger()
+            self._json(200, {"ok": True, "ledger": ledger})
             return
         if path == "/api/meta/page-posts":
             try:
-                tool.load_env(ENV_PATH)
+                tool.load_env(ENV_PATH, override=True)
                 config = MetaConfig.from_env()
                 query = parse_qs(parsed_url.query)
+                requested_page_id = query.get("page_id", [""])[0]
                 result = get_page_posts_by_date(
                     query.get("since", [""])[0],
                     query.get("until", [""])[0],
                     config,
+                    page_id=requested_page_id,
                 )
                 self._json(200, {"ok": True, **result})
             except MetaValidationError as exc:
                 self._error(400, str(exc))
             except MetaApiError as exc:
-                self._error(502, str(exc))
+                self._meta_error(exc)
             return
         if path == "/api/export/candidates":
             try:
-                tool.load_env(ENV_PATH)
+                tool.load_env(ENV_PATH, override=True)
                 database_id = (
                     os.environ.get("NOTION_DATA_SOURCE_ID")
                     or os.environ.get("NOTION_DATABASE_ID")
@@ -313,48 +577,157 @@ class ApiHandler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             return
+
+        if path.startswith("/api/"):
+            self._error(404, "Không tìm thấy API.")
+            return
         super().do_GET()
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path
         try:
-            if path == "/api/auth/approver":
-                tool.load_env(ENV_PATH)
-                configured_key = _approver_key()
-                if not configured_key:
-                    self._error(503, "Máy chủ chưa cấu hình PLANNER_APPROVER_KEY.")
-                    return
-                credentials = _read_json(self)
-                supplied_key = str(credentials.get("key") or "")
-                if not hmac.compare_digest(configured_key, supplied_key):
-                    self._error(401, "Khóa người duyệt không đúng.")
-                    return
-                token, session = _create_session(credentials.get("reviewer") or "IT/Ads Operator")
-                secure = self.headers.get("X-Forwarded-Proto", "").lower() == "https"
-                cookie = (
-                    f"{APPROVER_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; "
-                    f"Max-Age={APPROVER_SESSION_SECONDS}"
+            if path == "/api/catalogues":
+                result = create_catalogue_draft(_read_json(self))
+                self._json(201, {"ok": True, "catalogue": catalogue_detail_view(result["id"])})
+                return
+            catalogue_parts = path.strip("/").split("/")
+            if (
+                len(catalogue_parts) == 5
+                and catalogue_parts[:3] == ["api", "catalogues", "meta"]
+                and catalogue_parts[4] == "adopt"
+            ):
+                tool.load_env(ENV_PATH, override=True)
+                result = adopt_meta_catalogue(
+                    unquote(catalogue_parts[3]), MetaConfig.from_env()
                 )
-                if secure:
-                    cookie += "; Secure"
-                self._json(
-                    200,
-                    {
-                        "ok": True,
-                        "authenticated": True,
-                        "role": session["role"],
-                        "reviewer": session["reviewer"],
-                        "csrf_token": session["csrf"],
-                    },
-                    {"Set-Cookie": cookie},
+                self._json(201, {"ok": True, "catalogue": catalogue_detail_view(result["id"])})
+                return
+            if len(catalogue_parts) == 4 and catalogue_parts[:2] == ["api", "catalogues"]:
+                catalogue_id, action = unquote(catalogue_parts[2]), catalogue_parts[3]
+                if action == "products":
+                    result = upsert_catalogue_product(catalogue_id, _read_json(self))
+                    self._json(200, {"ok": True, "catalogue": catalogue_detail_view(result["id"])})
+                    return
+                if action == "media":
+                    tool.load_env(ENV_PATH, override=True)
+                    asset = add_catalogue_media(
+                        catalogue_id,
+                        sku=unquote(self.headers.get("X-Catalogue-SKU", "UNASSIGNED")),
+                        filename=unquote(self.headers.get("X-File-Name", "image")),
+                        content_type=self.headers.get("Content-Type", ""),
+                        content=_read_binary(self),
+                    )
+                    self._json(
+                        201,
+                        {
+                            "ok": True,
+                            "asset": asset,
+                            "catalogue": catalogue_detail_view(catalogue_id),
+                        },
+                    )
+                    return
+                if action == "submit":
+                    payload = _read_json(self)
+                    result = submit_catalogue_review(
+                        catalogue_id,
+                        submitted_by=payload.get("submitted_by") or "Nhân viên nội bộ",
+                    )
+                    self._json(200, {"ok": True, "catalogue": catalogue_detail_view(result["id"])})
+                    return
+                if action == "approve":
+                    session = _require_approver(self)
+                    _read_json(self)
+                    result = approve_catalogue_review(
+                        catalogue_id, reviewer=session["reviewer"]
+                    )
+                    self._json(200, {"ok": True, "catalogue": catalogue_detail_view(result["id"])})
+                    return
+                if action == "sync":
+                    _require_approver(self)
+                    _read_json(self)
+                    tool.load_env(ENV_PATH, override=True)
+                    result = sync_approved_catalogue(
+                        catalogue_id, config=MetaConfig.from_env()
+                    )
+                    self._json(200, {"ok": True, "catalogue": catalogue_detail_view(result["id"])})
+                    return
+            if (
+                len(catalogue_parts) == 5
+                and catalogue_parts[:2] == ["api", "catalogues"]
+                and catalogue_parts[3] == "media"
+                and catalogue_parts[4]
+            ):
+                payload = _read_json(self)
+                if payload.get("archive") is not True:
+                    raise CatalogueValidationError("Hãy xác nhận lưu trữ ảnh không còn sử dụng.")
+                asset = archive_catalogue_media(
+                    unquote(catalogue_parts[2]), unquote(catalogue_parts[4])
                 )
+                self._json(200, {"ok": True, "asset": asset})
+                return
+            if path == "/api/meta/credentials":
+                _require_local_machine(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                base_config = MetaConfig.from_env(use_runtime_token=False)
+                result = save_runtime_meta_access_token(
+                    payload.get("access_token"),
+                    validate_func=lambda token: validate_runtime_meta_access_token(base_config, token),
+                )
+                self._json(200, {"ok": True, "credential": result})
                 return
             if path == "/api/reviews":
-                review, deduplicated = submit_review(_read_json(self), _review_store_path())
+                review, deduplicated = submit_review(
+                    _read_json(self),
+                    _review_store_path(),
+                    meta_preview_func=_review_meta_check,
+                )
                 self._json(
                     200 if deduplicated else 201,
                     {"ok": True, "review": review, "deduplicated": deduplicated},
                 )
+                return
+            if path == "/api/ai/analyze-creative":
+                payload = _read_json(self)
+                links = payload.get("links", [])
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                from ai_core.ai_creative_service import analyze_creatives_service
+                result = analyze_creatives_service(links, config)
+                self._json(200, result)
+                return
+            if path == "/api/chatgpt/export-package":
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                artifact = build_chatgpt_package(
+                    payload.get("links"),
+                    MetaConfig.from_env(),
+                    page_hints=page_hints_from_link_metadata(
+                        payload.get("link_metadata"),
+                        payload.get("links") or [],
+                    ),
+                )
+                self._binary_download(
+                    artifact.content,
+                    artifact.filename,
+                    "application/zip",
+                    {
+                        "X-KH-Posts": str(artifact.posts_count),
+                        "X-KH-Media-Warnings": str(artifact.media_warning_count),
+                    },
+                )
+                return
+            if path == "/api/chatgpt/import-result":
+                imported = import_chatgpt_result(_read_json(self).get("result"))
+                self._json(200, {"ok": True, **imported})
+                return
+            if path == "/api/meta/delivery-issues":
+                _require_approver(self)
+                _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                self._json(200, {"ok": True, **get_meta_delivery_issues(config)})
                 return
             review_parts = path.strip("/").split("/")
             if len(review_parts) == 4 and review_parts[:2] == ["api", "reviews"]:
@@ -373,53 +746,60 @@ class ApiHandler(SimpleHTTPRequestHandler):
                     self._json(200, {"ok": True, "review": review})
                     return
                 if action == "publish":
-                    tool.load_env(ENV_PATH)
-                    config = MetaConfig.from_env()
-                    review = publish_review(
+                    tool.load_env(ENV_PATH, override=True)
+                    review = publish_review_to_meta_paused(
                         unquote(review_id),
-                        lambda review_payload: create_paused_meta_drafts(review_payload, config),
+                        action_payload,
+                        MetaConfig.from_env(),
                         _review_store_path(),
                     )
                     self._json(200, {"ok": True, "review": review})
                     return
             if path.startswith("/api/presets/"):
                 kind = path.removeprefix("/api/presets/").strip("/")
-                preset = create_preset(kind, _read_json(self))
+                preset = create_preset(kind, _read_json(self), strict=True)
                 self._json(201, {"ok": True, "preset": preset})
+                return
+            if path == "/api/meta/audiences/create":
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                result = create_and_save_meta_audience(payload, MetaConfig.from_env())
+                self._json(201, {"ok": True, **result})
                 return
             if path == "/api/planner/preview":
                 result = preview_plan(_read_json(self))
                 self._json(200, {"ok": True, "plan": result})
                 return
+            if path == "/api/planner/live-context":
+                context = save_live_planner_context(_read_json(self))
+                self._json(200, {"ok": True, "context": context})
+                return
             if path == "/api/meta/creative-previews":
                 payload = _read_json(self)
-                tool.load_env(ENV_PATH)
+                tool.load_env(ENV_PATH, override=True)
                 config = MetaConfig.from_env()
                 result = get_creative_previews(
                     payload.get("links"),
                     config,
                     refresh=payload.get("refresh") is True,
+                    page_hints=page_hints_from_link_metadata(
+                        payload.get("link_metadata"),
+                        payload.get("links") or [],
+                    ),
                 )
                 self._json(200, {"ok": True, **result})
                 return
             if path == "/api/meta/preview":
                 payload = _read_json(self)
-                tool.load_env(ENV_PATH)
+                tool.load_env(ENV_PATH, override=True)
                 config = MetaConfig.from_env()
                 result = preview_meta_plan(payload, config)
                 self._json(200, {"ok": True, "plan": result})
                 return
-            if path == "/api/meta/drafts":
-                _require_approver(self)
-                payload = _read_json(self)
-                tool.load_env(ENV_PATH)
-                config = MetaConfig.from_env()
-                result = create_paused_meta_drafts(payload, config)
-                self._json(200, {"ok": True, **result})
-                return
             if path == "/api/planner/drafts":
                 payload = _read_json(self)
-                tool.load_env(ENV_PATH)
+                tool.load_env(ENV_PATH, override=True)
                 data_source_id = (
                     os.environ.get("NOTION_DATA_SOURCE_ID")
                     or os.environ.get("NOTION_DATABASE_ID")
@@ -434,7 +814,7 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 return
             if path == "/api/export":
                 payload = _read_json(self)
-                tool.load_env(ENV_PATH)
+                tool.load_env(ENV_PATH, override=True)
                 database_id = (
                     os.environ.get("NOTION_DATA_SOURCE_ID")
                     or os.environ.get("NOTION_DATABASE_ID")
@@ -466,17 +846,40 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 result["download_url"] = f"/api/exports/{result['file_name']}"
                 self._json(200, {"ok": True, **result})
                 return
+            if path == "/api/ai-chat":
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                result = handle_ai_chat_request(payload)
+                self._json(200, {"ok": True, **result})
+                return
             self._error(404, "Không tìm thấy API.")
         except PlannerValidationError as exc:
             self._error(400, str(exc))
+
+        except LivePlannerContextError as exc:
+            self._error(400, str(exc))
+
+        except ChatGptPackageValidationError as exc:
+            self._error(400, str(exc))
+
+        except AIValidationError as exc:
+            self._error(400, str(exc))
+
         except ExportValidationError as exc:
             self._error(400, str(exc))
+
         except PresetValidationError as exc:
             self._error(400, str(exc))
+        except CatalogueValidationError as exc:
+            self._error(400, str(exc))
+        except CatalogueStorageError as exc:
+            self._error(502, str(exc))
         except MetaValidationError as exc:
             self._error(400, str(exc))
+        except MetaRuntimeCredentialError as exc:
+            self._error(400, str(exc))
         except MetaApiError as exc:
-            self._error(502, str(exc))
+            self._meta_error(exc)
         except ReviewValidationError as exc:
             self._error(409, str(exc))
         except AuthorizationError as exc:
@@ -499,19 +902,41 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 },
             )
             return
-        self._error(404, "Không tìm thấy API.")
+        try:
+            parts = path.strip("/").split("/")
+            if len(parts) == 3 and parts[:2] == ["api", "reviews"]:
+                deleted = delete_review(unquote(parts[2]), _review_store_path())
+                self._json(200, {"ok": True, "deleted": deleted})
+                return
+            if len(parts) == 4 and parts[:2] == ["api", "presets"]:
+                _, _, kind, code = parts
+                deleted = delete_preset(kind, unquote(code))
+                self._json(200, {"ok": True, "deleted": deleted})
+                return
+            self._error(404, "Không tìm thấy API.")
+        except PresetValidationError as exc:
+            self._error(400, str(exc))
+        except ReviewValidationError as exc:
+            self._error(409, str(exc))
+        except Exception as exc:
+            traceback.print_exc()
+            self._error(500, f"Không thể hoàn tất yêu cầu: {exc}")
 
     def do_PUT(self) -> None:
         path = urlparse(self.path).path
         try:
             parts = path.strip("/").split("/")
+            if len(parts) == 3 and parts[:2] == ["api", "catalogues"]:
+                result = update_catalogue_draft(unquote(parts[2]), _read_json(self))
+                self._json(200, {"ok": True, "catalogue": catalogue_detail_view(result["id"])})
+                return
             if len(parts) == 4 and parts[:2] == ["api", "presets"]:
                 _, _, kind, code = parts
-                preset = update_preset(kind, unquote(code), _read_json(self))
+                preset = update_preset(kind, unquote(code), _read_json(self), strict=True)
                 self._json(200, {"ok": True, "preset": preset})
                 return
             self._error(404, "Không tìm thấy API.")
-        except (PlannerValidationError, PresetValidationError) as exc:
+        except (PlannerValidationError, PresetValidationError, CatalogueValidationError) as exc:
             self._error(400, str(exc))
         except Exception as exc:
             traceback.print_exc()
@@ -527,7 +952,14 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
-    server = ThreadingHTTPServer((args.host, args.port), ApiHandler)
+    try:
+        server = ExclusiveThreadingHTTPServer((args.host, args.port), ApiHandler)
+    except OSError as exc:
+        raise SystemExit(
+            f"Không thể khởi động Khải Hoàn Ads tại {args.host}:{args.port}. "
+            "Cổng đang được backend khác sử dụng; hãy đóng server cũ rồi mở lại tool. "
+            f"Chi tiết hệ thống: {exc}"
+        ) from exc
     url = f"http://{args.host}:{args.port}"
     print(f"Khải Hoàn Ads đang chạy tại {url}")
     print("Nhấn Ctrl+C để dừng.")

@@ -5,6 +5,7 @@
     "test:e2e": "node scripts/run-e2e.cjs"
   },
   "devDependencies": {
-    "@playwright/test": "1.61.1"
+    "@playwright/test": "1.61.1",
+    "supabase": "^2.116.0"
   }
 }

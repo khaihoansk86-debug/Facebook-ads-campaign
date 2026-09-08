@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Khải Hoàn Ads</title>
-  <link rel="stylesheet" href="styles.css?v=20260731-1">
+  <link rel="stylesheet" href="styles.css?v=20260907-01">
 </head>
 <body>
   <a class="skip-link" href="#mainContent">Đi thẳng đến vùng làm việc</a>
@@ -12,33 +12,89 @@
     <header class="topbar">
       <div class="brand">
         <div class="brand-mark">f</div>
-        <div><strong>Khải Hoàn Ads</strong><span>Lập kế hoạch quảng cáo</span></div>
+        <div><strong>Khải Hoàn Ads</strong><span>Điều phối công việc quảng cáo</span></div>
       </div>
-      <div class="server-state" role="status" aria-live="polite"><i id="serverDot" aria-hidden="true"></i><span id="serverText">Đang kết nối máy chủ…</span></div>
+      <div class="topbar-meta">
+        <div class="server-state" role="status" aria-live="polite"><i id="serverDot" aria-hidden="true"></i><span id="serverText">Đang kết nối máy chủ…</span></div>
+        <button class="button secondary meta-connection-open" type="button" id="openMetaConnectionButton">Kết nối Meta</button>
+      </div>
     </header>
 
     <main class="planner" id="mainContent" tabindex="-1">
       <section class="page-heading">
-        <div><h1 id="pageTitle">Lập kế hoạch quảng cáo</h1><p id="pageSubtitle">Chọn các bundle đã hoàn thiện để tạo kế hoạch.</p></div>
-        <div class="page-actions">
-          <button class="button secondary hidden" id="backToPlannerButton">← Lập kế hoạch</button>
-          <button class="button secondary" id="reviewExportButton">CSV dự phòng</button>
-          <button class="button secondary" id="resetButton">Làm kế hoạch mới</button>
+        <div><h1 id="pageTitle">Phiếu giao việc Ads</h1><p id="pageSubtitle">Tóm tắt đúng ý định để Ads thủ triển khai và chủ động hoàn thiện trên Meta.</p></div>
+      </section>
+
+      <div class="app-nav-frame">
+        <div class="app-nav-scroll-frame">
+          <nav class="app-nav" aria-label="Khu vực làm việc">
+            <button class="app-nav-item active" type="button" data-app-view="planner" data-nav-group="brief">Phiếu giao việc</button>
+            <button class="app-nav-item" type="button" data-app-view="funnel">Phễu</button>
+            <button class="app-nav-item" type="button" data-app-view="reviews">Bàn giao Ads thủ</button>
+            <button class="app-nav-item" type="button" data-app-view="delivery">Kiểm tra phân phối</button>
+          </nav>
+          <span class="app-nav-cue" aria-hidden="true">Vuốt ↔</span>
+        </div>
+        <button class="button secondary app-nav-reset" type="button" id="resetButton">Làm kế hoạch mới</button>
+      </div>
+
+      <div class="app-subnav-frame" id="briefSubnavFrame">
+        <nav class="app-subnav" id="briefSubnav" aria-label="Phần trong phiếu giao việc">
+          <button class="app-subnav-item active" type="button" data-app-view="planner">Lập phiếu</button>
+          <button class="app-subnav-item" type="button" data-app-view="audiences">Tệp đối tượng</button>
+          <button class="app-subnav-item" type="button" data-app-view="placements">Vị trí quảng cáo</button>
+          <button class="app-subnav-item" type="button" data-app-view="budgets">Ngân sách</button>
+          <button class="app-subnav-item" type="button" data-app-view="catalogues">Catalogue</button>
+        </nav>
+      </div>
+
+      <section class="ai-bridge-bar" id="aiBridgeBar" aria-labelledby="aiBridgeTitle">
+        <div class="ai-bridge-copy">
+          <span class="ai-bridge-mark" aria-hidden="true">MCP</span>
+          <div class="ai-bridge-summary">
+            <strong id="aiBridgeTitle">GPT/Codex đã liên thông với Planner</strong>
+            <small id="aiBridgeHint">Context đang chọn được đồng bộ để AI hỗ trợ lập kế hoạch.</small>
+          </div>
+          <small class="live-context-status" id="liveContextStatus" role="status" aria-live="polite">Live context: đang chờ đồng bộ với GPT/MCP.</small>
+        </div>
+        <div class="ai-bridge-actions">
+          <button class="button secondary ai-bridge-help-button" type="button" id="openAiBridgeInlineButton" aria-haspopup="dialog">? Hướng dẫn</button>
         </div>
       </section>
 
-      <nav class="app-nav" aria-label="Khu vực làm việc">
-        <button class="app-nav-item active" type="button" data-app-view="planner">Planner</button>
-        <button class="app-nav-item" type="button" data-app-view="reviews">Duyệt kế hoạch</button>
-        <button class="app-nav-item" type="button" data-app-view="audiences">Tệp đối tượng</button>
-        <button class="app-nav-item" type="button" data-app-view="placements">Vị trí quảng cáo</button>
-        <button class="app-nav-item" type="button" data-app-view="budgets">Ngân sách</button>
-      </nav>
+      <section class="planner-mode-panel panel" aria-labelledby="plannerModeTitle">
+        <div class="planner-mode-heading">
+          <div><span class="eyebrow">CÁCH LẬP PHIẾU</span><h2 id="plannerModeTitle">Chọn cách bắt đầu</h2><p>Tự do, theo phễu hoặc theo nguồn dữ liệu; mọi chỉ dẫn đã thêm luôn được giữ nguyên.</p></div>
+          <div class="planner-mode-switch" role="radiogroup" aria-label="Chế độ lập kế hoạch">
+            <button class="planner-mode-button active" type="button" role="radio" aria-checked="true" data-planner-mode="free"><strong>Tự do</strong><small>Danh sách đầy đủ</small></button>
+            <button class="planner-mode-button" type="button" role="radio" aria-checked="false" data-planner-mode="funnel"><strong>Theo phễu</strong><small>Lớn · Giữa · Cuối</small></button>
+            <button class="planner-mode-button" type="button" role="radio" aria-checked="false" data-planner-mode="source"><strong>Theo nguồn dữ liệu</strong><small>Nguồn → Tệp → Flow</small></button>
+          </div>
+        </div>
+        <ol class="work-order-progress" aria-label="Bốn bước tạo phiếu giao việc">
+          <li><span>1</span><strong>Nội dung cần chạy</strong></li>
+          <li><span>2</span><strong>Ý định chính</strong></li>
+          <li><span>3</span><strong>Hướng dẫn Ads thủ</strong></li>
+          <li><span>4</span><strong>Kiểm tra và giao việc</strong></li>
+        </ol>
+        <nav class="planner-mobile-jumps" aria-label="Đi nhanh tới vùng trong Planner">
+          <button type="button" data-planner-jump="links-panel"><span>1</span>Nội dung</button>
+          <button type="button" data-planner-jump="builder-panel"><span>2</span>Ý định</button>
+          <button type="button" data-planner-jump="summary-panel"><span>3</span>Kiểm tra</button>
+        </nav>
+        <div class="planner-mode-assistant hidden" id="plannerModeAssistant" aria-live="polite"></div>
+      </section>
 
       <section class="workspace" id="plannerWorkspace">
-        <aside class="links-panel panel">
-          <div class="panel-title"><span class="step">1</span><div><h2>Bài viết</h2><p>Mỗi dòng là một đường dẫn</p></div></div>
+        <aside class="links-panel panel" tabindex="-1">
+          <div class="panel-title"><span class="step">1</span><div><h2>Nội dung cần chạy</h2><p>Lấy từ Page hoặc dán link trực tiếp</p></div></div>
           <button class="button secondary full page-posts-open" type="button" id="openPagePostsButton">Lấy bài từ Page theo ngày</button>
+          <div class="chatgpt-package-actions">
+            <button class="button secondary" type="button" id="exportChatGptPackageButton">Xuất gói cho ChatGPT</button>
+            <button class="button secondary" type="button" id="importChatGptResultButton">Nhập kết quả JSON</button>
+            <input class="hidden" type="file" id="chatGptResultFile" accept=".json,application/json">
+          </div>
+          <small class="chatgpt-package-status" id="chatGptPackageStatus">ChatGPT phân tích ZIP; tool chỉ nhập lại file JSON đã kiểm tra.</small>
           <textarea id="linksInput" placeholder="Dán các đường dẫn bài viết Facebook vào đây…"></textarea>
           <div class="link-selection-toolbar">
             <strong id="selectedLinkCount">0 bài đang chọn</strong>
@@ -50,73 +106,188 @@
           <div id="linkSelectionList" class="link-selection-list empty-state">Dán link để chọn bài cần áp dụng</div>
           <label class="field-label" for="adNameInput">Tên quảng cáo <small>chỉ dùng khi có một bài</small></label>
           <input id="adNameInput" type="text" placeholder="Có thể để trống">
+          <label class="field-label planner-core-note" for="planNoteInput">Chỉ đạo chung <small>Mục tiêu, ưu tiên và điều Ads thủ cần chú ý</small></label>
+          <textarea id="planNoteInput" class="plan-note-input" rows="3" maxlength="4000" placeholder="Ví dụ: Ưu tiên kiểm tra creative tầng 1 trước khi gửi Meta"></textarea>
           <div class="link-count" id="linkCount" role="status" aria-live="polite">Chưa có bài viết</div>
         </aside>
 
-        <section class="builder-panel panel">
-          <div class="panel-title"><span class="step">2</span><div><h2>Tạo cách chạy</h2><p>Cách chạy chỉ áp dụng cho các bài đang được chọn</p></div></div>
+        <section class="builder-panel panel" tabindex="-1">
+          <div class="panel-title"><span class="step">2</span><div><h2>Ý định chính</h2><p>Chọn hướng triển khai cho các bài đang được chọn</p></div></div>
 
           <div id="selectionStage" class="selection-stage">
             <div class="selection-column">
-              <h3>Chiến dịch</h3>
+              <h3>Mục tiêu chính</h3>
               <div id="campaignList" class="choice-list"></div>
             </div>
             <div class="selection-column grow">
-              <h3>Vị trí chuyển đổi</h3>
+              <h3>Điểm đến</h3>
               <div id="locationList" class="location-list empty-state">Chọn chiến dịch trước</div>
-              <h3 class="goal-heading">Nhóm quảng cáo</h3>
+              <h3 class="goal-heading">Cách tối ưu gợi ý</h3>
               <div id="adsetList" class="choice-list adset-list empty-state">Chọn vị trí chuyển đổi</div>
             </div>
           </div>
 
           <div id="setupStage" class="setup-stage hidden">
             <div class="selected-path"><strong id="selectedPath"></strong><button class="text-button" id="changeSelection">Đổi lựa chọn</button></div>
-            <div class="setup-grid">
-              <label>Nhóm người xem <small class="required-hint">Bắt buộc</small><select id="audienceSelect"></select></label>
-              <label>Nguồn dữ liệu <small id="datasetHint"></small><select id="datasetSelect"></select></label>
-              <label>Vị trí quảng cáo<select id="placementSelect"></select></label>
-              <fieldset class="budget-schedule-card">
-                <legend>Ngân sách và lịch chạy</legend>
-                <div class="budget-schedule-grid">
-                  <label>Mức thường dùng<select id="budgetSelect"></select></label>
-                  <label>Loại ngân sách<select id="budgetType"><option value="Ngân sách/ngày">Ngân sách/ngày</option><option value="Ngân sách trọn đời">Ngân sách trọn đời</option></select></label>
-                  <label>Số tiền <small class="required-hint">Bắt buộc</small><span class="input-suffix"><input id="budgetAmount" inputmode="decimal" placeholder="Nhập theo tiền tệ TKQC" aria-describedby="budgetHelp"><b id="budgetCurrency">TKQC</b></span><small class="field-help" id="budgetHelp">Tiền tệ cố định theo tài khoản quảng cáo; không tự quy đổi VND/USD</small></label>
-                  <label>Thời gian bắt đầu <small class="required-hint">Bắt buộc</small><input id="startTime" type="datetime-local"></label>
-                  <label class="end-time-toggle"><input id="hasEndTime" type="checkbox"> Đặt thời gian kết thúc</label>
-                  <label id="endTimeField" class="hidden">Thời gian kết thúc<input id="endTime" type="datetime-local"><small class="field-help">Bắt buộc khi dùng ngân sách trọn đời</small></label>
+            <div class="setup-grid planner-communication-setup">
+              <fieldset class="campaign-destination-card">
+                <legend>Đưa vào chiến dịch Meta</legend>
+                <div class="campaign-destination-grid">
+                  <label>Cách dùng chiến dịch<select id="campaignModeSelect"><option value="new">Tạo chiến dịch mới</option><option value="existing">Dùng chiến dịch có sẵn</option></select></label>
+                  <label id="existingCampaignField" class="hidden">Chiến dịch có sẵn<select id="existingCampaignSelect"></select><small class="field-help" id="existingCampaignHelp"></small></label>
                 </div>
               </fieldset>
+              <fieldset class="planner-preset-card planner-preset-card-wide">
+                <legend>Mẫu brief làm việc</legend>
+                <p class="planner-preset-intro">Chọn ba mẫu tóm tắt để truyền đạt ý định. Đây là chỉ dẫn cho Ads thủ, không phải bản sao toàn bộ thiết lập Meta.</p>
+                <div class="planner-preset-picker-grid">
+                  <div class="planner-preset-picker">
+                    <label>Tệp đối tượng <small class="required-hint">Bắt buộc</small><select id="audienceSelect" aria-describedby="audiencePresetPreview"></select></label>
+                    <div class="planner-preset-preview empty" id="audiencePresetPreview">Chọn tệp để xem tóm tắt bàn giao.</div>
+                  </div>
+                  <div class="planner-preset-picker">
+                    <label>Vị trí quảng cáo<select id="placementSelect" aria-describedby="placementPresetHelp placementPresetPreview"></select><small class="field-help" id="placementPresetHelp">Chọn preset đã lưu ở tab Vị trí quảng cáo.</small></label>
+                    <div class="planner-preset-preview empty" id="placementPresetPreview">Chọn vị trí để xem thiết bị, nền tảng và vị trí hiển thị.</div>
+                  </div>
+                  <div class="planner-preset-picker">
+                    <label>Ngân sách<select id="budgetSelect" aria-describedby="budgetPresetHelp budgetPresetPreview"></select><small class="field-help" id="budgetPresetHelp">Chọn preset đã lưu ở tab Ngân sách.</small></label>
+                    <div class="planner-preset-preview empty" id="budgetPresetPreview">Chọn ngân sách để xem cấp ngân sách, loại, số tiền, lịch và giá thầu.</div>
+                  </div>
+                </div>
+              </fieldset>
+              <label class="planner-dataset-field">Nguồn dữ liệu <small id="datasetHint"></small><select id="datasetSelect"></select><small class="field-help">Chỉ bắt buộc với flow cần Pixel/Dataset hoặc nguồn chuyển đổi.</small></label>
+              <fieldset class="budget-schedule-card planner-schedule-card">
+                <legend>Lịch chạy của flow</legend>
+                <div class="field-row three budget-schedule-grid">
+                  <label>Thời gian bắt đầu <small class="required-hint">Bắt buộc</small><input id="startTime" type="datetime-local"><small class="field-help">Lịch chính thức của flow này.</small></label>
+                  <label>Số ngày chạy<input id="durationDays" type="number" min="1" step="1" placeholder="Ví dụ: 30"><small class="field-help">Lấy từ preset và có thể đổi cho flow.</small></label>
+                  <label id="endTimeField">Kết thúc<input id="endTime" type="datetime-local" readonly><small class="field-help">Tự tính từ bắt đầu và số ngày.</small></label>
+                </div>
+                <div class="planner-preset-preview" id="schedulePresetPreview">Chọn ngân sách để tool tự tính lịch kết thúc khi cần.</div>
+                <div class="planner-technical-fields" aria-hidden="true">
+                  <label>Loại ngân sách<select id="budgetType" tabindex="-1"><option value="Ngân sách/ngày">Ngân sách/ngày</option><option value="Ngân sách trọn đời">Ngân sách trọn đời</option></select></label>
+                  <label>Số tiền <span class="input-suffix"><input id="budgetAmount" tabindex="-1" inputmode="decimal" placeholder="Nhập theo tiền tệ TKQC" aria-describedby="budgetHelp"><b id="budgetCurrency">TKQC</b></span><small class="field-help" id="budgetHelp">Tiền tệ cố định theo tài khoản quảng cáo; không tự quy đổi VND/USD</small></label>
+                  <label>Cấp ngân sách<select id="budgetLevel" tabindex="-1"><option value="Ad set">Ngân sách nhóm quảng cáo (Ad set)</option><option value="Campaign">Ngân sách chiến dịch (Campaign)</option></select></label>
+                  <label>Chiến lược giá thầu<select id="bidStrategy" tabindex="-1"><option value="Mức cao nhất (Highest volume)">Mức cao nhất</option><option value="Mục tiêu chi phí trên mỗi kết quả">Mục tiêu chi phí/kết quả</option><option value="Giới hạn giá thầu">Giới hạn giá thầu</option></select></label>
+                  <label id="bidValueField" class="hidden">Giá trị mục tiêu/giới hạn<input id="bidValue" tabindex="-1" inputmode="decimal" placeholder="Để trống nếu không áp dụng"></label>
+                  <label class="end-time-toggle"><input id="hasEndTime" tabindex="-1" type="checkbox"> Có thời gian kết thúc</label>
+                  <div id="frequencyField" class="budget-frequency-field hidden"><strong>Kiểm soát tần suất chiến dịch</strong><div class="budget-frequency-grid"><label>Cách kiểm soát<select id="frequencyMode" tabindex="-1"><option value="Target">Mục tiêu</option><option value="Cap">Giới hạn</option></select></label><label>Số lượt<input id="frequencyCount" tabindex="-1" type="number" min="1" step="1" placeholder="Ví dụ: 2"></label><label>Trong số ngày<input id="frequencyWindow" tabindex="-1" type="number" min="1" step="1" placeholder="Ví dụ: 7"></label></div></div>
+                </div>
+              </fieldset>
+              <details class="flow-notes-editor">
+                <summary>Hướng dẫn Ads thủ <small>Ghi rõ điều cần làm, cần kiểm tra hoặc được phép điều chỉnh</small></summary>
+                <div class="flow-notes-grid">
+                  <label>Ghi chú Content<textarea id="contentNoteInput" rows="2" maxlength="2000" placeholder="Ý tưởng, mục đích hoặc lưu ý về bài viết"></textarea></label>
+                  <label>Gợi ý của AI/GPT<textarea id="aiNoteInput" rows="2" maxlength="2000" placeholder="Dán đề xuất từ GPT/Codex để Ads thủ kiểm tra"></textarea></label>
+                  <label>Ghi chú Ads thủ<textarea id="operatorNoteInput" rows="3" maxlength="2000" placeholder="Điểm cần kiểm tra hoặc chỉnh trước khi chạy"></textarea></label>
+                  <label>Trạng thái bàn giao<select id="handoffStatusSelect"><option value="DRAFT">Đang soạn</option><option value="READY_FOR_REVIEW">Sẵn sàng bàn giao</option><option value="NEEDS_CHANGES">Cần chỉnh sửa</option><option value="CONFIRMED">Đã xác nhận</option></select></label>
+                </div>
+              </details>
             </div>
-            <button class="button primary full" id="addFlowButton">+ Thêm cách chạy vào kế hoạch</button>
+            <button class="button primary full" id="addFlowButton">+ Thêm chỉ dẫn vào phiếu</button>
           </div>
         </section>
 
-        <aside class="summary-panel panel">
-          <div class="panel-title"><span class="step">3</span><div><h2>Kế hoạch</h2><p id="summaryText">0 bài · 0 cách chạy · 0 mục</p></div></div>
-          <div class="readiness" id="readiness" role="status" aria-live="polite">Còn thiếu bài viết và cách chạy</div>
-          <h3>Cách chạy đã thêm</h3>
-          <div id="flowList" class="flow-list empty-state">Chưa có cách chạy</div>
-          <h3>Bài viết & thiết lập</h3>
+        <aside class="summary-panel panel" tabindex="-1">
+          <div class="panel-title"><span class="step">3</span><div><h2>Kiểm tra và giao việc</h2><p id="summaryText">0 bài · 0 chỉ dẫn · 0 mục</p></div></div>
+          <div class="readiness" id="readiness" role="status" aria-live="polite">Còn thiếu nội dung và chỉ dẫn</div>
+          <h3>Chỉ dẫn đã thêm</h3>
+          <div id="flowList" class="flow-list empty-state">Chưa có chỉ dẫn nào</div>
+          <h3>Nội dung được giao</h3>
           <div id="articleList" class="article-list empty-state">Dán đường dẫn bài viết để bắt đầu</div>
         </aside>
       </section>
 
+      <section class="funnel-view hidden" id="funnelView" aria-live="polite">
+        <div class="funnel-loading">Đang dựng sơ đồ phễu…</div>
+      </section>
+
+      <section class="catalogue-view hidden" id="catalogueView" aria-live="polite">
+        <aside class="panel catalogue-sidebar">
+          <div class="catalogue-sidebar-heading">
+            <div><span>SUPABASE ↔ META</span><h2>Catalogue sản phẩm</h2><p id="catalogueWorkspaceStatus">Đang đọc dữ liệu…</p></div>
+            <button class="button primary" type="button" id="newCatalogueButton">+ Tạo Catalogue</button>
+          </div>
+          <button class="button secondary full" type="button" id="refreshCataloguesButton">Làm mới từ Meta</button>
+          <section class="catalogue-list-section">
+            <div class="catalogue-list-title"><strong>Trong tool</strong><span id="toolCatalogueCount">0</span></div>
+            <div class="catalogue-list empty-state" id="toolCatalogueList">Chưa có Catalogue trong tool.</div>
+          </section>
+          <section class="catalogue-list-section">
+            <div class="catalogue-list-title"><strong>Hiện có trên Meta</strong><span id="metaCatalogueCount">0</span></div>
+            <div class="catalogue-list empty-state" id="metaCatalogueList">Chưa có Catalogue trên Meta.</div>
+          </section>
+        </aside>
+        <section class="panel catalogue-detail-panel">
+          <div class="catalogue-empty-detail" id="emptyCatalogueDetail">
+            <span class="catalogue-empty-icon" aria-hidden="true">▦</span>
+            <strong>Chọn Catalogue để quản lý</strong>
+            <p>Nhân viên có thể tải ảnh lên Supabase, sửa sản phẩm, xem thay đổi rồi gửi duyệt trước khi đồng bộ Meta.</p>
+          </div>
+          <div class="catalogue-detail hidden" id="catalogueDetail">
+            <header class="catalogue-detail-heading">
+              <div><span class="catalogue-status" id="catalogueDetailStatus">Bản nháp</span><h2 id="catalogueDetailName">Catalogue</h2><p id="catalogueDetailMeta"></p></div>
+              <div class="catalogue-heading-actions"><button class="button secondary" type="button" id="editCatalogueButton">Sửa thông tin</button><a class="button secondary hidden" id="openMetaCatalogueButton" target="_blank" rel="noopener noreferrer">Mở Commerce Manager</a></div>
+            </header>
+            <div class="catalogue-health-grid" id="catalogueHealthGrid"></div>
+            <section class="catalogue-diff" id="catalogueDiff"></section>
+            <div class="catalogue-tabs" role="tablist" aria-label="Chi tiết Catalogue">
+              <button class="catalogue-tab active" type="button" data-catalogue-tab="products">Sản phẩm</button>
+              <button class="catalogue-tab" type="button" data-catalogue-tab="media">Kho hình ảnh</button>
+              <button class="catalogue-tab" type="button" data-catalogue-tab="sync">Đồng bộ Meta</button>
+            </div>
+            <section class="catalogue-tab-panel" data-catalogue-panel="products">
+              <div class="catalogue-panel-heading"><div><h3>Sản phẩm</h3><p>SKU là định danh bất biến sau khi đã lên Meta.</p></div><button class="button primary" type="button" id="newCatalogueProductButton">+ Thêm sản phẩm</button></div>
+              <div class="catalogue-product-list empty-state" id="catalogueProductList">Catalogue chưa có sản phẩm.</div>
+            </section>
+            <section class="catalogue-tab-panel hidden" data-catalogue-panel="media">
+              <div class="catalogue-panel-heading"><div><h3>Kho hình ảnh Supabase</h3><p>Ảnh đang gắn SKU sẽ bị khóa để không mất URL Meta đang sử dụng.</p></div><label class="button primary catalogue-upload-button">Tải ảnh lên<input id="catalogueMediaInput" type="file" accept="image/jpeg,image/png" multiple hidden></label></div>
+              <div class="catalogue-media-list empty-state" id="catalogueMediaList">Chưa có ảnh trong Catalogue.</div>
+            </section>
+            <section class="catalogue-tab-panel hidden" data-catalogue-panel="sync">
+              <div class="catalogue-sync-panel">
+                <div><span>QUY TRÌNH KIỂM SOÁT</span><h3>Lưu tool → duyệt → đồng bộ Meta</h3><p id="catalogueSyncMessage">Mọi thay đổi được giữ trong tool cho đến khi người duyệt xác nhận.</p></div>
+                <div class="catalogue-sync-history" id="catalogueSyncHistory"></div>
+                <div class="catalogue-sync-actions">
+                  <button class="button secondary" type="button" id="submitCatalogueButton">Gửi duyệt đồng bộ</button>
+                  <button class="button secondary" type="button" id="approveCatalogueButton">Duyệt Catalogue</button>
+                  <button class="button primary" type="button" id="syncCatalogueButton">Đồng bộ lên Meta</button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </section>
+      </section>
+
       <section class="library-view hidden" id="libraryView">
         <aside class="panel library-list-panel">
-          <div class="library-heading"><div><h2 id="libraryTitle">Tệp đối tượng</h2><p id="libraryCount">0 bundle đã lưu</p></div><button class="button primary" id="newPresetButton">+ Tạo bundle</button></div>
+          <div class="library-heading"><div><h2 id="libraryTitle">Tệp đối tượng</h2><p id="libraryCount">0 mẫu brief đã lưu</p></div><button class="button primary" id="newPresetButton">+ Tạo mẫu brief</button></div>
+          <div class="preset-library-tools">
+            <label class="preset-search-field" for="presetSearchInput"><span class="sr-only">Tìm mẫu brief</span><input id="presetSearchInput" type="search" autocomplete="off" placeholder="Tìm theo tên, mã hoặc mô tả…"></label>
+            <div class="preset-filter-row">
+              <div class="preset-origin-filter" role="group" aria-label="Lọc mẫu brief theo nguồn">
+                <button class="active" type="button" data-preset-origin-filter="all" aria-pressed="true">Mọi nguồn</button>
+                <button type="button" data-preset-origin-filter="tool" aria-pressed="false">Mẫu tool</button>
+                <button type="button" data-preset-origin-filter="meta" aria-pressed="false">Từ Meta</button>
+                <button type="button" data-preset-origin-filter="user" aria-pressed="false">Tự tạo</button>
+              </div>
+              <button class="text-button hidden" type="button" id="clearPresetFiltersButton">Xóa lọc</button>
+            </div>
+            <span class="sr-only" id="presetFilterStatus" role="status" aria-live="polite">Đang tải danh sách…</span>
+          </div>
           <div class="preset-list" id="presetList"></div>
         </aside>
         <section class="panel preset-editor">
-          <div class="empty-editor" id="emptyPresetEditor"><strong>Chọn một bundle để xem và chỉnh sửa</strong><span>Hoặc tạo bundle mới để dùng trong Planner.</span></div>
+          <div class="empty-editor" id="emptyPresetEditor"><strong>Chọn một mẫu brief để xem</strong><span>Tóm tắt dùng để giao tiếp; thiết lập tham khảo chỉ mở khi cần.</span></div>
           <form class="hidden" id="presetForm">
-            <div class="editor-heading"><div><h2 id="presetFormTitle">Tạo bundle mới</h2><p>Thông tin lưu tại đây sẽ xuất hiện trong Planner.</p></div><button type="button" class="text-button" id="cancelPresetButton">Đóng</button></div>
+            <div class="editor-heading"><div><h2 id="presetFormTitle">Tạo mẫu brief mới</h2><p>Tên và mô tả ngắn sẽ xuất hiện trong phiếu giao việc.</p><span class="required-hint">* Bắt buộc · AI sẽ hỏi lại nếu chưa đủ</span></div><button type="button" class="text-button" id="cancelPresetButton">Đóng</button></div>
             <div class="preset-base-grid">
-              <label id="presetCodeField">Mã bundle <small>Chữ in hoa, số và dấu gạch dưới</small><input id="presetCode" required placeholder="VD: AUD_KHACH_MOI"></label>
+              <label id="presetCodeField">Mã mẫu <small>Chữ in hoa, số và dấu gạch dưới</small><input id="presetCode" required placeholder="VD: AUD_KHACH_MOI"></label>
               <label id="presetNameField">Tên dễ nhận biết<input id="presetName" required placeholder="VD: Khách mới Phan Thiết"></label>
               <label class="wide" id="presetSummaryField">Mô tả ngắn<textarea id="presetSummary" rows="2" placeholder="Dùng cho trường hợp nào?"></textarea></label>
             </div>
-            <div class="preset-fields" id="presetFields"></div>
-            <div class="editor-actions"><span id="presetSaveHint">Bundle sẽ được lưu và dùng ngay trong Planner.</span><button class="button primary" type="submit" id="savePresetButton">Lưu bundle</button></div>
+            <details class="preset-reference" open><summary>Thiết lập tham khảo <small>Ads thủ xem hoặc chỉnh khi cần</small></summary><div class="preset-fields" id="presetFields"></div></details>
+            <div class="editor-actions"><span id="presetSaveHint" role="status" aria-live="polite">Mẫu brief sẽ được dùng ngay trong phiếu giao việc.</span><div class="preset-edit-actions"><button class="button danger hidden" type="button" id="deletePresetButton">Xóa mẫu brief</button><button class="button secondary hidden" type="button" id="editPresetButton">Sửa mẫu brief</button><button class="text-button hidden" type="button" id="cancelPresetEditButton">Hủy sửa</button><button class="button primary" type="submit" id="savePresetButton">Lưu mẫu brief</button></div></div>
           </form>
         </section>
       </section>
@@ -124,75 +295,173 @@
       <section class="review-view hidden" id="reviewView">
         <aside class="panel review-list-panel">
           <div class="review-list-heading">
-            <div><h2>Kế hoạch đã gửi</h2><p id="reviewCount">Đang tải danh sách…</p></div>
+            <div><h2>Phiếu đã giao Ads thủ</h2><p id="reviewCount">Đang tải danh sách…</p></div>
             <button class="button secondary" type="button" id="refreshReviewsButton">Tải lại</button>
-          </div>
-          <div class="review-auth-card">
-            <div><strong id="reviewRole">Chế độ Content</strong><span id="reviewRoleHint">Có thể gửi và theo dõi kế hoạch.</span></div>
-            <button class="text-button" type="button" id="approverLoginButton">Đăng nhập người duyệt</button>
-            <button class="text-button hidden" type="button" id="approverLogoutButton">Đăng xuất</button>
           </div>
           <div class="review-filter" role="group" aria-label="Lọc trạng thái">
             <button class="review-filter-button active" type="button" data-review-filter="ALL">Tất cả</button>
-            <button class="review-filter-button" type="button" data-review-filter="PENDING_REVIEW">Chờ duyệt</button>
-            <button class="review-filter-button" type="button" data-review-filter="APPROVED">Đã duyệt</button>
+            <button class="review-filter-button" type="button" data-review-filter="PENDING_REVIEW">Mới giao</button>
+            <button class="review-filter-button" type="button" data-review-filter="APPROVED">Đã tiếp nhận</button>
           </div>
-          <div class="review-list empty-state" id="reviewList">Chưa có kế hoạch nào.</div>
+          <div class="review-list empty-state" id="reviewList">Chưa có phiếu nào.</div>
         </aside>
         <section class="panel review-detail-panel">
           <div class="empty-editor" id="emptyReviewDetail">
             <strong>Chọn một kế hoạch để kiểm tra</strong>
-            <span>Cây Campaign → Nhóm quảng cáo → Quảng cáo sẽ hiển thị tại đây.</span>
+            <span>Chọn phiếu bên trái để đọc brief và các ghi chú triển khai.</span>
           </div>
           <div class="hidden" id="reviewDetail">
             <div class="review-detail-heading">
-              <div><span class="review-status" id="reviewDetailStatus">Chờ duyệt</span><h2 id="reviewDetailTitle">Kế hoạch</h2><p id="reviewDetailMeta"></p></div>
+              <div><span class="review-status" id="reviewDetailStatus">Mới giao</span><h2 id="reviewDetailTitle">Phiếu bàn giao</h2><p id="reviewDetailMeta"></p></div>
               <div class="review-totals" id="reviewTotals"></div>
             </div>
+            <section class="review-handoff-banner" id="reviewHandoffBanner">
+              <strong>Phiếu tham khảo dành cho Ads thủ</strong>
+              <span>Không cần đăng nhập; không cần duyệt kế hoạch. Ads thủ đọc brief, chủ động thiết lập trong Ads Manager và đối chiếu các lưu ý kỹ thuật bên dưới.</span>
+            </section>
+            <div class="review-plan-note hidden" id="reviewPlanNote"></div>
             <div class="review-tree" id="reviewTree"></div>
+            <section class="review-compiler" id="reviewCompiler" aria-live="polite">
+              <div class="review-compiler-heading"><div><span>LƯU Ý KỸ THUẬT</span><strong id="reviewCompilerTitle">Thông tin hỗ trợ Ads thủ</strong></div><button class="text-button hidden" type="button" id="retryCompilerButton" tabindex="-1" aria-hidden="true">Kiểm tra lại</button></div>
+              <p id="reviewCompilerMessage">Các cảnh báo bên dưới chỉ hỗ trợ Ads thủ đối chiếu khi triển khai trong Ads Manager.</p>
+              <div class="review-compiler-details hidden" id="reviewCompilerDetails"></div>
+            </section>
             <div class="review-note hidden" id="reviewNote"></div>
-            <div class="review-actions hidden" id="reviewActions">
+            <section class="review-failures hidden" id="reviewFailures" aria-live="polite"></section>
+            <section class="review-meta-batch hidden" id="reviewMetaBatch" aria-live="polite">
+              <div>
+                <strong id="reviewMetaBatchTitle">Lô quảng cáo đã tạo trên Meta</strong>
+                <span id="reviewMetaBatchHint">Mở cả lô trong Ads Manager để kiểm tra và bật cùng lúc.</span>
+              </div>
+              <a class="button primary" id="openMetaBatchButton" href="#" target="_blank" rel="noopener noreferrer">Mở cả lô trong Ads Manager</a>
+            </section>
+            <div class="review-actions legacy-review-actions hidden" id="reviewActions" aria-hidden="true">
               <label for="reviewerNote">Ghi chú / lý do từ chối<textarea id="reviewerNote" rows="2" placeholder="Bắt buộc khi từ chối"></textarea></label>
               <div>
+                <label class="publish-mode-field hidden" id="publishModeField" for="publishModeSelect">
+                  Chế độ an toàn bắt buộc
+                  <select id="publishModeSelect">
+                    <option value="PAUSED">PAUSED · Tạo tạm dừng để kiểm tra</option>
+                  </select>
+                </label>
+                <p class="review-action-hint" id="reviewActionHint" role="status" aria-live="polite"></p>
                 <button class="button danger" type="button" id="rejectReviewButton">Từ chối</button>
                 <button class="button secondary" type="button" id="approveReviewButton">Duyệt kế hoạch</button>
-                <button class="button primary hidden" type="button" id="publishReviewButton">Tạo PAUSED trên Meta</button>
+                <button class="button primary hidden" type="button" id="publishReviewButton">Đưa lên Meta · PAUSED</button>
               </div>
             </div>
           </div>
         </section>
       </section>
 
-      <section class="export-view panel hidden" id="exportView">
-        <div class="export-header">
-          <div><h2>Bài đã hoàn thành</h2><p>Chỉ hiển thị bài đã chuyển sang Hoàn thành trên Notion và chưa được xuất.</p></div>
-          <button class="button secondary" id="refreshCandidatesButton">Tải lại từ Notion</button>
-        </div>
-        <div class="export-toolbar">
-          <label><input type="checkbox" id="selectAllCandidates"> Chọn tất cả</label>
-          <span id="candidateCount">Chưa tải danh sách</span>
-          <button class="button primary" id="exportSelectedButton" disabled>Xuất các bài đã chọn</button>
-        </div>
-        <div class="candidate-list empty-state" id="candidateList">Bấm “Tải lại từ Notion” để xem bài chờ xuất.</div>
-        <div class="export-result hidden" id="exportResult"></div>
+      <section class="delivery-view hidden" id="deliveryView">
+        <section class="panel delivery-panel">
+          <div class="delivery-heading">
+            <div>
+              <h2>Quảng cáo không phân phối</h2>
+              <p>Tool chỉ đọc và tổng hợp lỗi. Người duyệt mở Ads Manager để kiểm tra và sửa.</p>
+            </div>
+            <button class="button secondary" type="button" id="refreshDeliveryButton">Quét lại từ Meta</button>
+          </div>
+          <div class="delivery-summary" id="deliverySummary" aria-live="polite">
+            <span><b>–</b> Ads đã quét</span><span><b>–</b> Cần sửa</span><span><b>–</b> Chờ duyệt</span><span><b>–</b> Tạm dừng</span>
+          </div>
+          <div class="delivery-toolbar">
+            <div class="review-filter" role="group" aria-label="Lọc quảng cáo không phân phối">
+              <button class="review-filter-button active" type="button" data-delivery-filter="attention">Cần xem</button>
+              <button class="review-filter-button" type="button" data-delivery-filter="error">Lỗi cần sửa</button>
+              <button class="review-filter-button" type="button" data-delivery-filter="review">Đang xét duyệt</button>
+              <button class="review-filter-button" type="button" data-delivery-filter="paused">Tạm dừng</button>
+              <button class="review-filter-button" type="button" data-delivery-filter="all">Tất cả</button>
+            </div>
+            <span id="deliveryStatus" role="status">Chưa quét dữ liệu Meta.</span>
+          </div>
+          <div class="delivery-list empty-state" id="deliveryList">Bấm “Quét lại từ Meta” để kiểm tra quảng cáo.</div>
+        </section>
       </section>
 
       <footer class="actionbar" id="plannerActionbar">
-        <div><strong id="actionSummary">Chưa đủ dữ liệu</strong><span id="actionHint">Thêm bài viết và ít nhất một cách chạy</span></div>
+        <div><strong id="actionSummary">Phiếu giao việc chưa đủ</strong><span id="actionHint">Thêm nội dung và ít nhất một chỉ dẫn</span></div>
         <button class="button secondary" id="previewButton" disabled>Xem trước</button>
-        <button class="button primary" id="createDraftsButton" disabled>Gửi kế hoạch duyệt</button>
+        <button class="button primary" id="createDraftsButton" disabled>Gửi phiếu cho Ads thủ</button>
       </footer>
     </main>
   </div>
 
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
   <dialog id="previewDialog" aria-labelledby="previewTitle"><div class="dialog-head"><h2 id="previewTitle">Xem trước kế hoạch</h2><button id="closeDialog" aria-label="Đóng cửa sổ xem trước">×</button></div><div id="previewContent"></div></dialog>
+  <dialog id="catalogueFormDialog" class="catalogue-form-dialog" aria-labelledby="catalogueFormTitle">
+    <div class="dialog-head"><div><span>CATALOGUE TRONG TOOL</span><h2 id="catalogueFormTitle">Tạo Catalogue</h2><p>Lưu bản nháp trước; chưa tạo tài sản nào trên Meta.</p></div><button type="button" id="closeCatalogueFormButton" aria-label="Đóng">×</button></div>
+    <form id="catalogueForm" class="catalogue-form-body">
+      <label>Tên Catalogue <small class="required-hint">Bắt buộc</small><input id="catalogueNameInput" maxlength="120" required placeholder="Khải Hoàn Skincare · Việt Nam"></label>
+      <div class="catalogue-form-grid"><label>Business ID <small class="required-hint">Bắt buộc</small><input id="catalogueBusinessInput" required inputmode="numeric"></label><label>Tài khoản quảng cáo <small class="required-hint">Bắt buộc</small><input id="catalogueAdAccountInput" required placeholder="act_..."></label></div>
+      <div class="catalogue-form-grid"><label>Loại Catalogue<select id="catalogueVerticalInput"><option value="commerce">Thương mại điện tử</option><option value="beauty">Mỹ phẩm / chăm sóc da</option><option value="health">Chăm sóc sức khỏe</option></select></label><label>Tiền tệ<input id="catalogueCurrencyInput" value="VND" maxlength="3" required></label></div>
+      <label>Ghi chú triển khai<textarea id="catalogueNoteInput" rows="3" maxlength="2000" placeholder="Người phụ trách, nguồn dữ liệu, quy ước SKU…"></textarea></label>
+      <div class="catalogue-form-actions"><button class="button secondary" type="button" id="cancelCatalogueFormButton">Hủy</button><button class="button primary" type="submit" id="saveCatalogueButton">Lưu bản nháp</button></div>
+    </form>
+  </dialog>
+  <dialog id="catalogueProductDialog" class="catalogue-form-dialog catalogue-product-dialog" aria-labelledby="catalogueProductTitle">
+    <div class="dialog-head"><div><span>SẢN PHẨM CATALOGUE</span><h2 id="catalogueProductTitle">Thêm sản phẩm</h2><p>AI có thể gợi ý nội dung; nhân viên xác nhận SKU, giá và tồn kho.</p></div><button type="button" id="closeCatalogueProductButton" aria-label="Đóng">×</button></div>
+    <form id="catalogueProductForm" class="catalogue-form-body">
+      <div class="catalogue-form-grid"><label>SKU <small class="required-hint">Bắt buộc</small><input id="catalogueProductSku" required maxlength="80"></label><label>Tên sản phẩm <small class="required-hint">Bắt buộc</small><input id="catalogueProductName" required maxlength="150"></label></div>
+      <label>Mô tả<textarea id="catalogueProductDescription" rows="3" maxlength="5000"></textarea></label>
+      <div class="catalogue-form-grid three"><label>Giá <small class="required-hint">Bắt buộc</small><input id="catalogueProductPrice" inputmode="decimal" required></label><label>Tiền tệ<input id="catalogueProductCurrency" value="VND" maxlength="3" required></label><label>Thương hiệu <small class="required-hint">Bắt buộc</small><input id="catalogueProductBrand" required></label></div>
+      <div class="catalogue-form-grid"><label>Tồn kho<select id="catalogueProductAvailability"><option value="in stock">Còn hàng</option><option value="out of stock">Hết hàng</option><option value="preorder">Đặt trước</option><option value="available for order">Có thể đặt hàng</option><option value="discontinued">Ngừng kinh doanh</option></select></label><label>Tình trạng<select id="catalogueProductCondition"><option value="new">Mới</option><option value="used">Đã qua sử dụng</option><option value="refurbished">Tân trang</option></select></label></div>
+      <label>Link sản phẩm HTTPS <small class="required-hint">Bắt buộc</small><input id="catalogueProductUrl" type="url" required placeholder="https://..."></label>
+      <label>Ảnh chính trên Supabase <small class="required-hint">Bắt buộc trước khi gửi duyệt</small><select id="catalogueProductImage"><option value="">Chọn ảnh đã tải lên</option></select></label>
+      <div class="catalogue-form-actions"><button class="button secondary" type="button" id="cancelCatalogueProductButton">Hủy</button><button class="button primary" type="submit" id="saveCatalogueProductButton">Lưu sản phẩm</button></div>
+    </form>
+  </dialog>
+  <dialog id="aiBridgeDialog" class="ai-bridge-dialog" aria-labelledby="aiBridgeDialogTitle">
+    <div class="dialog-head">
+      <div><span class="ai-bridge-eyebrow">GPT/CODEX MCP</span><h2 id="aiBridgeDialogTitle">Cách làm việc với AI ngoài tool</h2><p>Tool giữ dữ liệu nghiệp vụ và thao tác Meta; GPT/Codex đọc tool qua MCP để đề xuất hoặc tạo bản nháp.</p></div>
+      <button type="button" id="closeAiBridgeButton" aria-label="Đóng hướng dẫn GPT/MCP">×</button>
+    </div>
+    <div class="ai-bridge-dialog-body">
+      <ol>
+        <li>Trong GPT/Codex, yêu cầu: “Đọc context Khải Hoàn Ads trước khi tư vấn”.</li>
+        <li>AI nên gọi MCP <code>get_planning_context</code> để biết campaign, tệp, vị trí, ngân sách và review hiện có.</li>
+        <li>Khi cần đọc bài, AI gọi <code>get_creative_previews</code> bằng link cụ thể; trước khi gửi duyệt, AI gọi <code>preview_meta_publish_contract</code> để dry-run hợp đồng Meta.</li>
+        <li>Khi bạn đồng ý, AI tạo bundle hoặc phiếu qua MCP; Ads thủ đọc phiếu trong tab “Bàn giao Ads thủ” rồi chủ động triển khai.</li>
+      </ol>
+      <p class="ai-bridge-dialog-note">Nếu cần phân tích media nhiều bài, dùng nút “Xuất gói cho ChatGPT”, sau đó nhập lại file JSON đã kiểm tra.</p>
+      <div class="ai-bridge-dialog-actions">
+        <button class="button primary" type="button" id="copyMcpPromptButton">Sao chép yêu cầu cho GPT/Codex</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="metaConnectionDialog" class="meta-connection-dialog" aria-labelledby="metaConnectionTitle">
+    <div class="dialog-head">
+      <div><span class="meta-connection-eyebrow">KẾT NỐI NỘI BỘ</span><h2 id="metaConnectionTitle">Access Token Meta</h2><p>Dán token System User một lần; tool kiểm tra tài khoản và Page trước khi lưu.</p></div>
+      <button type="button" id="closeMetaConnectionButton" aria-label="Đóng kết nối Meta">×</button>
+    </div>
+    <div class="meta-connection-body">
+      <section class="meta-connection-status" id="metaConnectionStatus" role="status" aria-live="polite">
+        <strong>Đang đọc trạng thái kết nối…</strong>
+        <span>Token không bao giờ được hiện lại trên giao diện.</span>
+      </section>
+      <form id="metaConnectionForm">
+        <label for="metaAccessTokenInput">Access Token System User
+          <input id="metaAccessTokenInput" type="password" autocomplete="new-password" spellcheck="false" maxlength="16000" placeholder="Dán token mới vào đây" required>
+          <small>Token mới có hiệu lực ngay, không cần sửa .env hay khởi động lại server.</small>
+        </label>
+        <div class="meta-connection-actions">
+          <small id="metaConnectionHint">Được mã hóa bằng tài khoản Windows hiện tại và lưu trong .web_state.</small>
+          <button class="button primary" type="submit" id="saveMetaAccessTokenButton">Kiểm tra và lưu token</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
   <dialog id="pagePostsDialog" class="page-posts-dialog" aria-labelledby="pagePostsTitle">
     <div class="dialog-head">
       <div><h2 id="pagePostsTitle">Lấy bài viết từ Page</h2><p>Chọn khoảng ngày, sau đó tích các bài cần đưa vào Planner.</p></div>
       <button type="button" id="closePagePostsDialog" aria-label="Đóng cửa sổ lấy bài viết">×</button>
     </div>
     <div class="page-posts-filter">
+      <label class="page-posts-page-field">Facebook Page
+        <select id="pagePostsPage" disabled><option value="">Đang tải danh sách Page…</option></select>
+        <small>Chọn đúng Page trước khi tìm; tool sẽ nhớ lựa chọn cho lần sau.</small>
+      </label>
       <label>Từ ngày<input id="pagePostsSince" type="date"></label>
       <label>Đến ngày<input id="pagePostsUntil" type="date"></label>
       <button class="button primary" type="button" id="loadPagePostsButton">Tìm bài viết</button>
@@ -200,7 +469,7 @@
     <div class="page-posts-selection-toolbar">
       <strong id="pagePostsStatus" role="status" aria-live="polite">Chọn ngày để tìm bài</strong>
       <div>
-        <button class="text-button" type="button" id="selectAllPagePosts">Chọn tất cả</button>
+        <button class="text-button" type="button" id="selectAllPagePosts">Thêm tất cả vào Planner</button>
         <button class="text-button" type="button" id="clearPagePosts">Bỏ chọn</button>
       </div>
     </div>
@@ -210,17 +479,6 @@
       <button class="button primary" type="button" id="addPagePostsButton" disabled>Thêm bài đã chọn vào Planner</button>
     </div>
   </dialog>
-  <dialog id="approverDialog" aria-labelledby="approverDialogTitle">
-    <form method="dialog" id="approverForm">
-      <div class="dialog-head"><h2 id="approverDialogTitle">Đăng nhập người duyệt</h2><button type="button" id="closeApproverDialog" aria-label="Đóng cửa sổ đăng nhập">×</button></div>
-      <div class="login-form">
-        <p>Chỉ IT/Ads Operator được duyệt và tạo quảng cáo PAUSED trên Meta.</p>
-        <label>Tên người duyệt<input id="approverName" autocomplete="name" required placeholder="VD: Hoàn - IT"></label>
-        <label>Khóa người duyệt<input id="approverKey" type="password" autocomplete="current-password" required></label>
-        <button class="button primary" type="submit" id="approverSubmitButton">Đăng nhập</button>
-      </div>
-    </form>
-  </dialog>
-  <script src="app.js?v=20260731-1"></script>
+  <script src="app.js?v=20260907-01"></script>
 </body>
 </html>
