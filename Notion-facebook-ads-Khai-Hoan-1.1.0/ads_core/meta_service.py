@@ -4,9 +4,11 @@ import hashlib
 import json
 import os
 import re
+import socket
+import ssl
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import lru_cache
@@ -17,19 +19,22 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 
+from ads_core.meta_asset_registry import MetaAssetRegistryError, resolve_template_map
+from ads_core.meta_runtime_credential_service import (
+    MetaRuntimeCredentialError,
+    load_runtime_meta_access_token,
+)
+from ads_core.meta_compiler import (
+    MetaCompilerError,
+    bind_meta_templates,
+    compile_tool_plan,
+)
 from ads_core.planner_service import preview_plan
 
 
 DEFAULT_META_LEDGER_PATH = Path(__file__).resolve().parent.parent / ".web_state" / "meta_publish_ledger.json"
 _META_LEDGER_LOCK = threading.Lock()
 
-OBJECTIVES = {
-    "AWARENESS_BASE": "OUTCOME_AWARENESS",
-    "ENG_BASE": "OUTCOME_ENGAGEMENT",
-    "TRAFFIC_BASE": "OUTCOME_TRAFFIC",
-    "LEADS_BASE": "OUTCOME_LEADS",
-    "SALES_BASE": "OUTCOME_SALES",
-}
 ZERO_DECIMAL_CURRENCIES = {
     "BIF",
     "CLP",
@@ -68,6 +73,17 @@ CUSTOM_AUDIENCE_FIELDS = (
     "id,name,subtype,description,approximate_count_lower_bound,"
     "approximate_count_upper_bound,delivery_status,operation_status,lookalike_spec"
 )
+AD_PIXEL_FIELDS = "id,name,last_fired_time,is_unavailable"
+PAGE_ENGAGEMENT_EVENTS = {
+    "page_engaged": "Đã tương tác với Trang",
+    "page_messaged": "Đã nhắn tin cho Trang",
+}
+WEBSITE_AUDIENCE_EVENTS = {
+    "PageView": "Tất cả khách truy cập website",
+    "ViewContent": "Đã xem nội dung",
+    "Lead": "Đã gửi thông tin khách hàng tiềm năng",
+    "Purchase": "Đã mua hàng",
+}
 
 
 class MetaValidationError(ValueError):
@@ -75,15 +91,101 @@ class MetaValidationError(ValueError):
 
 
 class MetaApiError(RuntimeError):
-    def __init__(self, message: str, *, code: int | None = None, subcode: int | None = None):
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: int | None = None,
+        subcode: int | None = None,
+        category: str = "META_API_ERROR",
+        user_action: str = "Kiểm tra chi tiết lỗi Meta rồi bấm Kiểm tra lại.",
+        retryable: bool = False,
+    ):
         super().__init__(message)
         self.code = code
         self.subcode = subcode
+        self.category = category
+        self.user_action = user_action
+        self.retryable = retryable
+
+
+def _meta_http_error_guidance(code: int | None) -> tuple[str, str, bool]:
+    if code == 190:
+        return (
+            "META_TOKEN_INVALID",
+            "Mở Kết nối Meta, dán lại Access Token còn hạn rồi bấm Kiểm tra lại.",
+            False,
+        )
+    if code in {10, 200, 299}:
+        return (
+            "META_PERMISSION_DENIED",
+            "Cấp lại quyền tài khoản quảng cáo/Page cho System User rồi kiểm tra lại.",
+            False,
+        )
+    if code in {4, 17, 32, 613}:
+        return (
+            "META_RATE_LIMITED",
+            "Meta đang giới hạn lượt gọi. Chờ ít phút rồi bấm Kiểm tra lại; không gửi duyệt lặp liên tục.",
+            True,
+        )
+    if code == 100:
+        return (
+            "META_REQUEST_INVALID",
+            "Đọc thông báo Meta bên dưới và sửa đúng trường Campaign/nhóm quảng cáo được nêu.",
+            False,
+        )
+    return (
+        "META_API_REJECTED",
+        "Đọc mã lỗi Meta và thông báo bên dưới, sửa tài sản hoặc cấu hình tương ứng rồi kiểm tra lại.",
+        False,
+    )
+
+
+def _meta_network_error(exc: URLError | TimeoutError, timeout: int) -> MetaApiError:
+    reason = exc.reason if isinstance(exc, URLError) else exc
+    winerror = getattr(reason, "winerror", None)
+    errno = getattr(reason, "errno", None)
+    if isinstance(reason, PermissionError) or winerror == 10013 or errno == 10013:
+        category = "META_SOCKET_BLOCKED"
+        message = (
+            "[META_SOCKET_BLOCKED] Python bị Windows Firewall hoặc phần mềm bảo mật chặn kết nối "
+            "HTTPS tới graph.facebook.com."
+        )
+        action = "Cho phép Python truy cập graph.facebook.com qua TCP 443 rồi bấm Kiểm tra lại."
+    elif isinstance(reason, (TimeoutError, socket.timeout)):
+        category = "META_NETWORK_TIMEOUT"
+        message = f"[META_NETWORK_TIMEOUT] Meta không phản hồi sau {timeout} giây."
+        action = "Kiểm tra Internet/proxy, sau đó bấm Kiểm tra lại."
+    elif isinstance(reason, socket.gaierror):
+        category = "META_DNS_ERROR"
+        message = "[META_DNS_ERROR] Máy này không phân giải được tên miền graph.facebook.com."
+        action = "Kiểm tra DNS, Internet hoặc proxy của Windows rồi bấm Kiểm tra lại."
+    elif isinstance(reason, ssl.SSLError):
+        category = "META_TLS_ERROR"
+        message = "[META_TLS_ERROR] Kết nối HTTPS tới Meta bị lỗi chứng chỉ hoặc bị phần mềm mạng chặn."
+        action = "Kiểm tra ngày giờ Windows, proxy/antivirus có chặn HTTPS hay không rồi thử lại."
+    elif isinstance(reason, ConnectionResetError):
+        category = "META_CONNECTION_RESET"
+        message = "[META_CONNECTION_RESET] Kết nối tới Meta bị ngắt giữa chừng."
+        action = "Kiểm tra mạng/proxy rồi bấm Kiểm tra lại."
+    else:
+        category = "META_NETWORK_ERROR"
+        message = (
+            "[META_NETWORK_ERROR] Không thể kết nối Meta API. Nếu vừa sửa .env, hãy khởi động lại server; "
+            "nếu không, kiểm tra mạng/proxy."
+        )
+        action = "Đảm bảo chỉ một backend chạy cổng 8000 và Python được phép truy cập TCP 443."
+    return MetaApiError(
+        message,
+        category=category,
+        user_action=action,
+        retryable=True,
+    )
 
 
 @dataclass(frozen=True)
 class MetaConfig:
-    access_token: str
+    access_token: str = field(repr=False)
     api_version: str
     ad_account_id: str
     page_id: str
@@ -91,10 +193,18 @@ class MetaConfig:
     default_adset_template_id: str
     allow_default_template: bool
     test_mode: bool
+    page_access_token: str = field(default="", repr=False)
 
     @classmethod
-    def from_env(cls) -> "MetaConfig":
+    def from_env(cls, *, use_runtime_token: bool = True) -> "MetaConfig":
         token = os.environ.get("META_ACCESS_TOKEN", "").strip()
+        if use_runtime_token:
+            try:
+                token = load_runtime_meta_access_token() or token
+            except MetaRuntimeCredentialError as exc:
+                raise MetaValidationError(
+                    "Access Token lưu trong tool không đọc được. Hãy mở Kết nối Meta và lưu lại token."
+                ) from exc
         account = os.environ.get("META_AD_ACCOUNT_ID", "").strip()
         if account and not account.startswith("act_"):
             account = f"act_{account}"
@@ -105,15 +215,23 @@ class MetaConfig:
             raise MetaValidationError("META_ADSET_TEMPLATE_MAP phải là JSON hợp lệ.") from exc
         if not isinstance(template_map, dict):
             raise MetaValidationError("META_ADSET_TEMPLATE_MAP phải là một JSON object.")
+        try:
+            template_map = resolve_template_map(
+                account,
+                {str(key): str(value) for key, value in template_map.items() if value},
+            )
+        except MetaAssetRegistryError as exc:
+            raise MetaValidationError(str(exc)) from exc
         return cls(
             access_token=token,
             api_version=os.environ.get("META_API_VERSION", "v25.0").strip() or "v25.0",
             ad_account_id=account,
             page_id=os.environ.get("META_PAGE_ID", "").strip(),
-            adset_template_map={str(key): str(value) for key, value in template_map.items() if value},
+            adset_template_map=template_map,
             default_adset_template_id=os.environ.get("META_TEMPLATE_ADSET_ID", "").strip(),
             allow_default_template=os.environ.get("META_ALLOW_DEFAULT_TEMPLATE", "").lower() in {"1", "true", "yes"},
             test_mode=os.environ.get("META_TEST_MODE", "true").lower() not in {"0", "false", "no"},
+            page_access_token=os.environ.get("META_PAGE_ACCESS_TOKEN", "").strip(),
         )
 
     def validate(self, *, require_page: bool = False) -> None:
@@ -127,22 +245,17 @@ class MetaConfig:
         if missing:
             raise MetaValidationError(f"Thiếu cấu hình Meta backend: {', '.join(missing)}.")
 
-    def template_for(self, adset_code: str) -> str:
-        template_id = self.adset_template_map.get(adset_code)
-        if template_id:
-            return template_id
-        if self.allow_default_template and self.default_adset_template_id:
-            return self.default_adset_template_id
-        raise MetaValidationError(
-            f"Chưa ánh xạ ad set mẫu Meta cho {adset_code}. "
-            "Hãy thêm ID vào META_ADSET_TEMPLATE_MAP trước khi tạo."
-        )
-
-
 class MetaClient:
-    def __init__(self, config: MetaConfig, timeout: int = 30, access_token: str | None = None):
+    def __init__(
+        self,
+        config: MetaConfig,
+        timeout: int = 30,
+        access_token: str | None = None,
+        write_timeout: int = 90,
+    ):
         self.config = config
         self.timeout = timeout
+        self.write_timeout = max(timeout, write_timeout)
         self._access_token = access_token or config.access_token
 
     def request(self, method: str, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -168,8 +281,9 @@ class MetaClient:
                 "Accept": "application/json",
             },
         )
+        request_timeout = self.timeout if method.upper() == "GET" else self.write_timeout
         try:
-            with urlopen(request, timeout=self.timeout) as response:
+            with urlopen(request, timeout=request_timeout) as response:
                 result = json.loads(response.read().decode("utf-8"))
         except HTTPError as exc:
             try:
@@ -178,13 +292,17 @@ class MetaClient:
                 response_data = {}
             error = response_data.get("error") or {}
             message = error.get("error_user_msg") or error.get("message") or f"Meta API trả về HTTP {exc.code}."
+            category, user_action, retryable = _meta_http_error_guidance(error.get("code"))
             raise MetaApiError(
-                str(message),
+                f"[{category}] {message}",
                 code=error.get("code"),
                 subcode=error.get("error_subcode"),
+                category=category,
+                user_action=user_action,
+                retryable=retryable,
             ) from exc
         except (URLError, TimeoutError) as exc:
-            raise MetaApiError("Không thể kết nối Meta API.") from exc
+            raise _meta_network_error(exc, request_timeout) from exc
         if not isinstance(result, dict):
             raise MetaApiError("Meta API trả về dữ liệu không hợp lệ.")
         return result
@@ -201,7 +319,12 @@ class MetaClient:
     def with_access_token(self, access_token: str) -> "MetaClient":
         if not access_token:
             raise MetaValidationError("Meta không cấp Page Access Token cho Page đã chọn.")
-        return MetaClient(self.config, timeout=self.timeout, access_token=access_token)
+        return MetaClient(
+            self.config,
+            timeout=self.timeout,
+            access_token=access_token,
+            write_timeout=self.write_timeout,
+        )
 
 
 def _safe_account(account: dict[str, Any], config: MetaConfig) -> dict[str, Any]:
@@ -222,6 +345,7 @@ def get_meta_status(config: MetaConfig, client: MetaClient | None = None, *, ver
         "test_mode": config.test_mode,
         "account_id": config.ad_account_id,
         "page_configured": bool(config.page_id),
+        "page_read_token_configured": bool(config.page_access_token),
         "template_codes": sorted(config.adset_template_map),
         "default_template_enabled": bool(config.allow_default_template and config.default_adset_template_id),
     }
@@ -376,28 +500,87 @@ def _read_objects_by_ids(
     }
 
 
-def resolve_existing_posts(
+def _clean_page_hints(
     links: list[str],
+    page_hints: dict[str, str] | None,
+    default_page_id: str,
+) -> dict[str, str]:
+    raw_hints = page_hints if isinstance(page_hints, dict) else {}
+    cleaned: dict[str, str] = {}
+    for link in links:
+        page_id = str(raw_hints.get(link) or default_page_id or "").strip()
+        if not page_id:
+            raise MetaValidationError(f"Chưa xác định được Page cho bài viết: {link}")
+        if len(page_id) > 128 or not re.fullmatch(r"[A-Za-z0-9._-]+", page_id):
+            raise MetaValidationError(f"Page ID không hợp lệ cho bài viết {link}.")
+        cleaned[link] = page_id
+    return cleaned
+
+
+def page_hints_from_link_metadata(
+    raw_metadata: Any,
+    links: list[str] | None = None,
+) -> dict[str, str]:
+    if not isinstance(raw_metadata, dict):
+        return {}
+    allowed = set(links or raw_metadata.keys())
+    return {
+        str(link): str(entry.get("page_id") or "").strip()
+        for link, entry in raw_metadata.items()
+        if link in allowed
+        and isinstance(entry, dict)
+        and str(entry.get("page_id") or "").strip()
+    }
+
+
+def _page_names_from_link_metadata(
+    raw_metadata: Any,
+    links: list[str],
+) -> dict[str, str]:
+    if not isinstance(raw_metadata, dict):
+        return {}
+    return {
+        link: str((raw_metadata.get(link) or {}).get("page_name") or "").strip()[:200]
+        for link in links
+        if isinstance(raw_metadata.get(link), dict)
+        and str((raw_metadata.get(link) or {}).get("page_name") or "").strip()
+    }
+
+
+def _validate_story_page(link: str, story_id: str, expected_page_id: str) -> str:
+    clean_story_id = str(story_id or "").strip()
+    if "_" not in clean_story_id:
+        return clean_story_id
+    actual_page_id = clean_story_id.split("_", 1)[0]
+    if actual_page_id != expected_page_id:
+        raise MetaValidationError(
+            f"Bài viết {link} được ghi nhận thuộc Page {expected_page_id} nhưng Meta trả về story ID "
+            f"của Page {actual_page_id}. Hãy chọn lại đúng bài/Page trước khi gửi duyệt."
+        )
+    return clean_story_id
+
+
+def _resolve_posts_for_page(
+    links: list[str],
+    page_id: str,
     config: MetaConfig,
     client: MetaClient,
-    *,
-    strict: bool = True,
 ) -> dict[str, str]:
     resolved: dict[str, str] = {}
     opaque_references: dict[str, str] = {}
     unresolved: list[str] = []
     for link in links:
-        direct = _direct_story_id(link, config.page_id)
+        direct = _direct_story_id(link, page_id)
         if direct and direct.startswith("pfbid"):
             opaque_references[link] = direct
         elif direct:
-            resolved[link] = direct
+            resolved[link] = _validate_story_page(link, direct, page_id)
         else:
             unresolved.append(link)
     if not unresolved and not opaque_references:
         return resolved
 
-    page_client = get_page_client(config, client)
+    page_client = get_page_client(config, client, page_id=page_id)
     if opaque_references:
         opaque_objects = _read_objects_by_ids(
             page_client,
@@ -408,25 +591,25 @@ def resolve_existing_posts(
         for link, reference in opaque_references.items():
             story_id = str((opaque_objects.get(reference) or {}).get("id") or "")
             if story_id:
-                resolved[link] = story_id
+                resolved[link] = _validate_story_page(link, story_id, page_id)
             else:
                 embed_links.append(link)
         if embed_links:
             with ThreadPoolExecutor(max_workers=min(8, len(embed_links))) as executor:
                 embed_results = executor.map(
-                    lambda item: _resolve_pfbid_via_embed(item, config.page_id),
+                    lambda item: _resolve_pfbid_via_embed(item, page_id),
                     embed_links,
                 )
                 for link, story_id in zip(embed_links, embed_results):
                     if story_id:
-                        resolved[link] = story_id
+                        resolved[link] = _validate_story_page(link, story_id, page_id)
                     else:
                         unresolved.append(link)
     if not unresolved:
         return resolved
 
     target_links = {_normalize_permalink(link): link for link in unresolved}
-    path = f"{config.page_id}/published_posts"
+    path = f"{page_id}/published_posts"
     params: dict[str, Any] = {"fields": "id,permalink_url", "limit": 100}
     for _ in range(20):
         page = page_client.get(path, **params)
@@ -436,7 +619,7 @@ def resolve_existing_posts(
             if permalink and story_id:
                 original = target_links.get(_normalize_permalink(permalink))
                 if original:
-                    resolved[original] = story_id
+                    resolved[original] = _validate_story_page(original, str(story_id), page_id)
         if all(link in resolved for link in links):
             break
         next_url = (page.get("paging") or {}).get("next")
@@ -445,6 +628,26 @@ def resolve_existing_posts(
         parsed = urlparse(next_url)
         path = parsed.path.split(f"/{config.api_version}/", 1)[-1]
         params = {key: values[-1] for key, values in parse_qs(parsed.query).items() if values}
+    return resolved
+
+
+def resolve_existing_posts(
+    links: list[str],
+    config: MetaConfig,
+    client: MetaClient,
+    *,
+    page_hints: dict[str, str] | None = None,
+    strict: bool = True,
+) -> dict[str, str]:
+    page_for_link = _clean_page_hints(links, page_hints, config.page_id)
+    grouped_links: dict[str, list[str]] = {}
+    for link in links:
+        grouped_links.setdefault(page_for_link[link], []).append(link)
+
+    resolved: dict[str, str] = {}
+    for page_id, page_links in grouped_links.items():
+        resolved.update(_resolve_posts_for_page(page_links, page_id, config, client))
+
     missing = [link for link in links if link not in resolved]
     if missing and strict:
         raise MetaValidationError(
@@ -455,25 +658,92 @@ def resolve_existing_posts(
     return resolved
 
 
-def get_page_client(config: MetaConfig, client: MetaClient) -> MetaClient:
-    config.validate(require_page=True)
+def get_meta_pages(
+    config: MetaConfig,
+    client: MetaClient | None = None,
+) -> dict[str, Any]:
+    """Return all Facebook Pages managed by the System User token."""
+    config.validate()
+    api = client or MetaClient(config)
+    accounts = api.get(
+        "me/accounts",
+        fields="id,name,tasks,access_token,picture{url}",
+        limit=100,
+    )
+    pages = []
+    for item in accounts.get("data", []):
+        page_id = str(item.get("id") or "").strip()
+        name = str(item.get("name") or "").strip()
+        access_token = str(item.get("access_token") or "").strip()
+        if not page_id or not name:
+            continue
+        picture = ((item.get("picture") or {}).get("data") or {}).get("url") or ""
+        pages.append({
+            "id": page_id,
+            "name": name,
+            "has_token": bool(access_token),
+            "picture_url": picture,
+            "is_default": page_id == config.page_id,
+        })
+    pages.sort(key=lambda item: (not item["is_default"], item["name"].casefold()))
+    return {"account_id": config.ad_account_id, "default_page_id": config.page_id, "pages": pages}
+
+
+def validate_runtime_meta_access_token(
+    config: MetaConfig,
+    access_token: str,
+    client: MetaClient | None = None,
+) -> dict[str, Any]:
+    """Validate a candidate System User token using GET calls and return only safe fields."""
+    candidate = replace(config, access_token=str(access_token or "").strip(), page_access_token="")
+    candidate.validate()
+    api = client or MetaClient(candidate)
+    identity = api.get("me", fields="id,name")
+    account = api.get(
+        candidate.ad_account_id,
+        fields="id,name,account_status,currency,timezone_name",
+    )
+    page_result = get_meta_pages(candidate, client=api)
+    readable_pages = [page for page in page_result["pages"] if page.get("has_token")]
+    if not readable_pages:
+        raise MetaValidationError(
+            "Token hợp lệ nhưng chưa nhìn thấy Page nào có Page Access Token. Hãy cấp quyền Page cho System User."
+        )
+    if candidate.page_id and not any(page["id"] == candidate.page_id for page in readable_pages):
+        raise MetaValidationError(
+            f"Token chưa đọc được Page mặc định {candidate.page_id}. Hãy cấp quyền Page rồi thử lại."
+        )
+    return {
+        "identity": {"id": str(identity.get("id") or ""), "name": str(identity.get("name") or "")},
+        "account": _safe_account(account, candidate),
+        "default_page_id": candidate.page_id,
+        "pages": readable_pages,
+    }
+
+
+def get_page_client(config: MetaConfig, client: MetaClient, page_id: str | None = None) -> MetaClient:
+    target_page_id = str(page_id or config.page_id or "").strip()
+    if not target_page_id:
+        config.validate(require_page=True)
+    if config.page_access_token and target_page_id == config.page_id:
+        return client.with_access_token(config.page_access_token)
     accounts = client.get(
         "me/accounts",
         fields="id,name,tasks,access_token",
         limit=100,
     )
     page_asset = next(
-        (item for item in accounts.get("data", []) if str(item.get("id") or "") == config.page_id),
+        (item for item in accounts.get("data", []) if str(item.get("id") or "") == target_page_id),
         None,
     )
     if not page_asset:
         raise MetaValidationError(
-            f"System User chưa được gán quyền cho Page {config.page_id}."
+            f"System User chưa được gán quyền cho Page {target_page_id}."
         )
     page_token = str(page_asset.get("access_token") or "")
     if not page_token:
         raise MetaValidationError(
-            f"Meta không cấp Page Access Token cho Page {config.page_id}."
+            f"Meta không cấp Page Access Token cho Page {target_page_id}."
         )
     return client.with_access_token(page_token)
 
@@ -515,6 +785,228 @@ def get_meta_audiences(
     return {
         "account_id": config.ad_account_id,
         "audiences": audiences,
+    }
+
+
+def get_meta_pixels(
+    config: MetaConfig,
+    client: MetaClient | None = None,
+) -> dict[str, Any]:
+    """Return safe Pixel/Dataset assets connected to the selected ad account."""
+    config.validate()
+    api = client or MetaClient(config)
+    result = api.get(
+        f"{config.ad_account_id}/adspixels",
+        fields=AD_PIXEL_FIELDS,
+        limit=200,
+    )
+    pixels = []
+    for item in result.get("data", []):
+        pixel_id = str(item.get("id") or "").strip()
+        name = str(item.get("name") or "").strip()
+        if not pixel_id.isdigit() or not name:
+            continue
+        pixels.append(
+            {
+                "id": pixel_id,
+                "name": name,
+                "last_fired_time": item.get("last_fired_time"),
+                "is_unavailable": item.get("is_unavailable") is True,
+            }
+        )
+    pixels.sort(key=lambda item: (item["is_unavailable"], item["name"].casefold()))
+    return {"account_id": config.ad_account_id, "pixels": pixels}
+
+
+def get_meta_campaigns(
+    config: MetaConfig,
+    client: MetaClient | None = None,
+) -> dict[str, Any]:
+    """Return campaigns that can receive new ad sets in the selected ad account."""
+    config.validate()
+    api = client or MetaClient(config)
+    result = api.get(
+        f"{config.ad_account_id}/campaigns",
+        fields="id,name,status,effective_status,objective,buying_type,updated_time",
+        limit=200,
+    )
+    campaigns = []
+    for item in result.get("data", []):
+        campaign_id = str(item.get("id") or "").strip()
+        name = str(item.get("name") or "").strip()
+        effective_status = str(item.get("effective_status") or item.get("status") or "").upper()
+        if not campaign_id or not name or effective_status not in {"ACTIVE", "PAUSED"}:
+            continue
+        campaigns.append(
+            {
+                "id": campaign_id,
+                "name": name,
+                "status": str(item.get("status") or ""),
+                "effective_status": effective_status,
+                "objective": str(item.get("objective") or ""),
+                "buying_type": str(item.get("buying_type") or ""),
+                "updated_time": item.get("updated_time"),
+            }
+        )
+    campaigns.sort(key=lambda item: (item["effective_status"] != "ACTIVE", item["name"].casefold()))
+    return {"account_id": config.ad_account_id, "campaigns": campaigns}
+
+
+def create_page_engagement_audience(
+    payload: dict[str, Any],
+    config: MetaConfig,
+    client: MetaClient | None = None,
+) -> dict[str, Any]:
+    """Create one narrowly-scoped Page engagement Custom Audience.
+
+    The Page source is intentionally read from backend configuration rather
+    than accepted from the browser. This prevents an authenticated operator
+    from writing a rule for an unrelated Page or an arbitrary event rule.
+    """
+    config.validate(require_page=True)
+    if not isinstance(payload, dict):
+        raise MetaValidationError("Dữ liệu tạo tệp đối tượng không hợp lệ.")
+
+    name = str(payload.get("name") or "").strip()
+    description = str(payload.get("description") or "").strip()
+    event = str(payload.get("event") or "").strip()
+    try:
+        retention_days = int(payload.get("retention_days", 365))
+    except (TypeError, ValueError) as exc:
+        raise MetaValidationError("Số ngày lưu tệp đối tượng không hợp lệ.") from exc
+
+    if not name or len(name) > 120:
+        raise MetaValidationError("Tên tệp Meta phải có từ 1 đến 120 ký tự.")
+    if len(description) > 1000:
+        raise MetaValidationError("Mô tả tệp Meta không được dài quá 1000 ký tự.")
+    if event not in PAGE_ENGAGEMENT_EVENTS:
+        raise MetaValidationError("Loại tương tác Page chưa được tool hỗ trợ.")
+    if retention_days < 1 or retention_days > 365:
+        raise MetaValidationError("Thời gian lưu tệp Page phải từ 1 đến 365 ngày.")
+    if payload.get("terms_accepted") is not True:
+        raise MetaValidationError(
+            "Cần xác nhận quyền sử dụng dữ liệu và Điều khoản Custom Audience của Meta."
+        )
+
+    rule = {
+        "inclusions": {
+            "operator": "or",
+            "rules": [
+                {
+                    "event_sources": [{"id": config.page_id, "type": "page"}],
+                    "retention_seconds": retention_days * 24 * 60 * 60,
+                    "filter": {
+                        "operator": "and",
+                        "filters": [{"field": "event", "operator": "eq", "value": event}],
+                    },
+                }
+            ],
+        }
+    }
+    result = (client or MetaClient(config)).post(
+        f"{config.ad_account_id}/customaudiences",
+        name=name,
+        description=description,
+        subtype="ENGAGEMENT",
+        rule=rule,
+        prefilling=True,
+    )
+    audience_id = str(result.get("id") or "").strip()
+    if not audience_id.isdigit():
+        raise MetaApiError("Meta không trả về ID hợp lệ cho tệp đối tượng vừa tạo.")
+    return {
+        "id": audience_id,
+        "name": name,
+        "kind": "custom",
+        "subtype": "ENGAGEMENT",
+        "description": description,
+        "source": "page",
+        "event": event,
+        "event_name": PAGE_ENGAGEMENT_EVENTS[event],
+        "retention_days": retention_days,
+    }
+
+
+def create_website_custom_audience(
+    payload: dict[str, Any],
+    config: MetaConfig,
+    client: MetaClient | None = None,
+) -> dict[str, Any]:
+    """Create a Pixel-backed Website Custom Audience from explicit UI fields."""
+    config.validate()
+    if not isinstance(payload, dict):
+        raise MetaValidationError("Dữ liệu tạo tệp đối tượng không hợp lệ.")
+    name = str(payload.get("name") or "").strip()
+    description = str(payload.get("description") or "").strip()
+    pixel_id = str(payload.get("pixel_id") or "").strip()
+    event = str(payload.get("event") or "PageView").strip()
+    try:
+        retention_days = int(payload.get("retention_days", 180))
+    except (TypeError, ValueError) as exc:
+        raise MetaValidationError("Số ngày lưu tệp đối tượng không hợp lệ.") from exc
+    if not name or len(name) > 120:
+        raise MetaValidationError("Tên tệp Meta phải có từ 1 đến 120 ký tự.")
+    if len(description) > 1000:
+        raise MetaValidationError("Mô tả tệp Meta không được dài quá 1000 ký tự.")
+    if not pixel_id.isdigit():
+        raise MetaValidationError("Hãy chọn Pixel/Dataset hợp lệ từ Meta.")
+    if event not in WEBSITE_AUDIENCE_EVENTS:
+        raise MetaValidationError("Sự kiện website chưa được tool hỗ trợ.")
+    if retention_days < 1 or retention_days > 180:
+        raise MetaValidationError("Thời gian lưu tệp website phải từ 1 đến 180 ngày.")
+    if payload.get("terms_accepted") is not True:
+        raise MetaValidationError(
+            "Cần xác nhận quyền sử dụng dữ liệu và Điều khoản Custom Audience của Meta."
+        )
+
+    api = client or MetaClient(config)
+    connected_pixels = get_meta_pixels(config, api)["pixels"]
+    pixel = next(
+        (item for item in connected_pixels if item["id"] == pixel_id and not item["is_unavailable"]),
+        None,
+    )
+    if not pixel:
+        raise MetaValidationError(
+            "Pixel/Dataset đã chọn không còn khả dụng trong tài khoản quảng cáo này."
+        )
+    rule = {
+        "inclusions": {
+            "operator": "or",
+            "rules": [
+                {
+                    "event_sources": [{"id": pixel_id, "type": "pixel"}],
+                    "retention_seconds": retention_days * 24 * 60 * 60,
+                    "filter": {
+                        "operator": "and",
+                        "filters": [{"field": "event", "operator": "eq", "value": event}],
+                    },
+                }
+            ],
+        }
+    }
+    result = api.post(
+        f"{config.ad_account_id}/customaudiences",
+        name=name,
+        description=description,
+        subtype="WEBSITE",
+        rule=rule,
+        prefilling=True,
+    )
+    audience_id = str(result.get("id") or "").strip()
+    if not audience_id.isdigit():
+        raise MetaApiError("Meta không trả về ID hợp lệ cho tệp đối tượng vừa tạo.")
+    return {
+        "id": audience_id,
+        "name": name,
+        "kind": "custom",
+        "subtype": "WEBSITE",
+        "description": description,
+        "source": "website",
+        "pixel_id": pixel_id,
+        "pixel_name": pixel["name"],
+        "event": event,
+        "event_name": WEBSITE_AUDIENCE_EVENTS[event],
+        "retention_days": retention_days,
     }
 
 
@@ -591,8 +1083,25 @@ def _placement_targeting(notion_values: dict[str, Any]) -> dict[str, list[str]]:
 
 def _audience_id(value: Any) -> str:
     raw = str(value or "").strip()
+    if not raw:
+        return ""
     candidate = raw.split(":", 1)[0].strip()
-    return candidate if candidate.isdigit() else ""
+    if candidate.isdigit():
+        return candidate
+    match = re.search(r"\b(\d{10,20})\b", raw)
+    if match:
+        return match.group(1)
+    return ""
+
+
+def _audience_ids(value: Any) -> list[str]:
+    result: list[str] = []
+    for item in re.split(r"[,;\n]+", str(value or "")):
+        match = re.match(r"^\s*(\d{10,20})\s*(?::|$)", item)
+        audience_id = match.group(1) if match else ""
+        if audience_id and audience_id not in result:
+            result.append(audience_id)
+    return result
 
 
 def _audience_targeting(notion_values: dict[str, Any]) -> dict[str, Any]:
@@ -605,9 +1114,9 @@ def _audience_targeting(notion_values: dict[str, Any]) -> dict[str, Any]:
     targeting: dict[str, Any] = {}
     if included_id:
         targeting["custom_audiences"] = [{"id": included_id}]
-    excluded_id = _audience_id(notion_values.get("Loại trừ đối tượng"))
-    if excluded_id:
-        targeting["excluded_custom_audiences"] = [{"id": excluded_id}]
+    excluded_ids = _audience_ids(notion_values.get("Loại trừ đối tượng"))
+    if excluded_ids:
+        targeting["excluded_custom_audiences"] = [{"id": audience_id} for audience_id in excluded_ids]
     return targeting
 
 
@@ -631,39 +1140,39 @@ def _merge_placement_targeting(
     return targeting
 
 
-def _flow_intent(flow: dict[str, Any], currency: str, config: MetaConfig) -> dict[str, Any]:
-    objective = OBJECTIVES.get(flow["campaign_code"])
-    if not objective:
-        raise MetaValidationError(f"Chưa hỗ trợ mục tiêu Meta cho {flow['campaign_code']}.")
-    custom = flow.get("custom_budget_values") or {}
-    if "Ngân sách trọn đời" in custom:
-        budget_field = "lifetime_budget"
-        amount = custom["Ngân sách trọn đời"]
-    elif "Ngân sách/ngày" in custom:
-        budget_field = "daily_budget"
-        amount = custom["Ngân sách/ngày"]
-    else:
-        raise MetaValidationError("Mỗi cách chạy phải có ngân sách tùy chỉnh.")
-    return {
-        "position": flow["position"],
-        "campaign_code": flow["campaign_code"],
-        "campaign_name": flow["campaign_name"],
-        "objective": objective,
-        "adset_code": flow["adset_code"],
-        "adset_name": flow["adset_name"],
-        "source_adset_id": config.template_for(flow["adset_code"]),
-        "budget_field": budget_field,
-        "budget_major": str(amount),
-        "budget_minor": _minor_amount(amount, currency),
-        "currency": currency,
-        "start_time": flow.get("start_time"),
-        "end_time": flow.get("end_time"),
-        "targeting_overrides": {
-            **_placement_targeting(flow.get("notion_values") or {}),
-            **_audience_targeting(flow.get("notion_values") or {}),
-        },
-        "status": "PAUSED",
+def _requested_publish_status(payload: dict[str, Any], config: MetaConfig) -> str:
+    publish_status = str(payload.get("publish_status") or "PAUSED").strip().upper()
+    if publish_status != "PAUSED":
+        raise MetaValidationError(
+            "Tool chỉ được tạo tài sản Meta ở trạng thái PAUSED để người duyệt kiểm tra trong Ads Manager."
+        )
+    return "PAUSED"
+
+
+def _require_messaging_capability(
+    flows: list[dict[str, Any]],
+    config: MetaConfig,
+    api: MetaClient,
+) -> None:
+    requires_messaging = any(
+        str(((flow.get("source_adset") or {}).get("create_spec") or {}).get("destination_type") or "").upper()
+        == "MESSENGER"
+        for flow in flows
+    )
+    if not requires_messaging:
+        return
+    debug = api.get("debug_token", input_token=config.access_token)
+    scopes = {
+        str(scope or "").strip()
+        for scope in ((debug.get("data") or {}).get("scopes") or [])
+        if scope
     }
+    if "pages_messaging" not in scopes:
+        raise MetaValidationError(
+            "Token Meta hiện tại thiếu quyền pages_messaging nên App không thể tạo quảng cáo "
+            "nhắn tin. Hãy tạo lại System User Access Token có pages_messaging rồi kiểm tra lại; "
+            "tool sẽ tiếp tục lô META_PARTIAL mà không tạo trùng các ads đã thành công."
+        )
 
 
 def preview_meta_plan(
@@ -672,6 +1181,7 @@ def preview_meta_plan(
     client: MetaClient | None = None,
 ) -> dict[str, Any]:
     config.validate()
+    publish_status = _requested_publish_status(payload, config)
     plan = preview_plan(payload)
     api = client or MetaClient(config)
     account = api.get(
@@ -683,20 +1193,96 @@ def preview_meta_plan(
     currency = str(account.get("currency") or "").upper()
     if not currency:
         raise MetaValidationError("Không đọc được đơn vị tiền tệ của tài khoản quảng cáo.")
-    stories = resolve_existing_posts(plan["links"], config, api)
-    flows = []
-    for planned_flow in plan["flows"]:
-        flow = _flow_intent(planned_flow, currency, config)
+    page_hints = page_hints_from_link_metadata(payload.get("link_metadata"), plan["links"])
+    page_for_link = _clean_page_hints(plan["links"], page_hints, config.page_id)
+    page_names = _page_names_from_link_metadata(payload.get("link_metadata"), plan["links"])
+    stories = resolve_existing_posts(
+        plan["links"],
+        config,
+        api,
+        page_hints=page_hints,
+    )
+    try:
+        compiled = compile_tool_plan(
+            plan,
+            currency=currency,
+            template_map=config.adset_template_map,
+            minor_amount=_minor_amount,
+            targeting_translator=lambda values: {
+                **_placement_targeting(values),
+                **_audience_targeting(values),
+            },
+            allow_partial=True,
+        )
+    except MetaCompilerError as exc:
+        raise MetaValidationError(str(exc)) from exc
+    flows = compiled["flows"]
+    planned_by_position = {flow["position"]: flow for flow in plan["flows"]}
+    for flow in [*flows, *(compiled.get("blocked_flows") or [])]:
+        planned_flow = planned_by_position[flow["position"]]
         flow["links"] = [
-            {"url": link, "object_story_id": stories[link]}
+            {
+                "url": link,
+                "object_story_id": stories[link],
+                "page_id": page_for_link[link],
+                "page_name": page_names.get(link, ""),
+            }
             for link in planned_flow["links"]
         ]
-        flows.append(flow)
+    existing_campaigns: dict[str, dict[str, Any]] = {}
+    for campaign_id in {
+        str(flow["meta_campaign_id"])
+        for flow in [*flows, *(compiled.get("blocked_flows") or [])]
+        if flow["campaign_mode"] == "existing" and flow.get("meta_campaign_id")
+    }:
+        campaign = api.get(
+            campaign_id,
+            fields="id,name,account_id,status,effective_status,objective,buying_type",
+        )
+        if str(campaign.get("id") or "") != campaign_id:
+            raise MetaValidationError(f"Không đọc được chiến dịch Meta {campaign_id}.")
+        account_id = str(campaign.get("account_id") or "")
+        if account_id and not account_id.startswith("act_"):
+            account_id = f"act_{account_id}"
+        if not account_id or account_id != config.ad_account_id:
+            raise MetaValidationError(f"Chiến dịch Meta {campaign_id} không thuộc tài khoản đang chọn.")
+        effective_status = str(campaign.get("effective_status") or campaign.get("status") or "").upper()
+        if effective_status not in {"ACTIVE", "PAUSED"}:
+            raise MetaValidationError(f"Chiến dịch Meta {campaign_id} không còn sử dụng được.")
+        existing_campaigns[campaign_id] = campaign
+    for flow in [*flows, *(compiled.get("blocked_flows") or [])]:
+        if flow["campaign_mode"] != "existing":
+            continue
+        campaign = existing_campaigns[str(flow["meta_campaign_id"])]
+        if campaign.get("objective") and campaign["objective"] != flow["objective"]:
+            raise MetaValidationError(
+                f"Chiến dịch Meta {campaign.get('name') or flow['meta_campaign_id']} không cùng mục tiêu "
+                f"{flow['objective']}."
+            )
+        campaign_effective_status = str(
+            campaign.get("effective_status") or campaign.get("status") or ""
+        ).upper()
+        if publish_status == "ACTIVE" and campaign_effective_status != "ACTIVE":
+            raise MetaValidationError(
+                f"Chiến dịch Meta {campaign.get('name') or flow['meta_campaign_id']} đang tạm dừng. "
+                "Để Đăng và chạy, hãy chọn chiến dịch đang ACTIVE hoặc tạo chiến dịch mới."
+            )
+        flow["existing_campaign"] = {
+            "id": str(campaign.get("id") or flow["meta_campaign_id"]),
+            "name": str(campaign.get("name") or ""),
+            "status": str(campaign.get("status") or ""),
+            "effective_status": str(campaign.get("effective_status") or ""),
+            "objective": str(campaign.get("objective") or ""),
+        }
     templates: dict[str, dict[str, Any]] = {}
     for template_id in {flow["source_adset_id"] for flow in flows}:
-        template = api.get(template_id, fields=ADSET_TEMPLATE_FIELDS)
+        try:
+            template = api.get(template_id, fields=ADSET_TEMPLATE_FIELDS)
+        except Exception:
+            template = {}
         if not template.get("id"):
-            raise MetaValidationError(f"Không đọc được ad set mẫu Meta {template_id}.")
+            templates[template_id] = {}
+            continue
         template_account = template.get("account_id")
         if isinstance(template_account, dict):
             template_account = template_account.get("id")
@@ -718,27 +1304,88 @@ def preview_meta_plan(
                 if key in template and template[key] not in (None, "", [])
             },
         }
+    try:
+        compiled = bind_meta_templates(compiled, templates, allow_partial=True)
+    except MetaCompilerError as exc:
+        raise MetaValidationError(str(exc)) from exc
+    flows = compiled["flows"]
+    try:
+        _require_messaging_capability(flows, config, api)
+    except MetaValidationError as exc:
+        capability_message = str(exc)
+        capability_issue = {
+            "code": "PAGES_MESSAGING_MISSING",
+            "message": capability_message,
+            "flow_position": None,
+            "field": "pages_messaging",
+        }
+        compiled.setdefault("issues", []).append(capability_issue)
+        compiled["status"] = "READY_WITH_HANDOFF"
+        for flow in flows:
+            source_spec = ((flow.get("source_adset") or {}).get("create_spec") or {})
+            if str(source_spec.get("destination_type") or "").upper() != "MESSENGER":
+                continue
+            issue = {**capability_issue, "flow_position": flow.get("position")}
+            flow["ads_publishable"] = False
+            flow["handoff_issues"] = [issue]
     for flow in flows:
-        flow["source_adset"] = templates[flow["source_adset_id"]]
+        flow["status"] = publish_status
+        flow.setdefault("ads_publishable", True)
+    blocked_flows = compiled.get("blocked_flows") or []
+    for flow in blocked_flows:
+        flow["status"] = publish_status
     return {
         "valid": True,
-        "write_mode": "PAUSED_ONLY",
+        "write_mode": "ACTIVE" if publish_status == "ACTIVE" else "PAUSED_ONLY",
+        "publish_status": publish_status,
+        "compiler": {
+            "version": compiled["compiler_version"],
+            "knowledge_version": compiled["knowledge_version"],
+            "status": compiled["status"],
+            "checks": compiled.get("checks") or [],
+            "warnings": compiled.get("warnings") or [],
+            "issues": compiled.get("issues") or [],
+        },
         "account": _safe_account(account, config),
         "summary": {
             **plan["summary"],
-            "campaigns_count": len({flow["campaign_code"] for flow in flows}),
+            "campaigns_count": len({
+                ("existing", flow["meta_campaign_id"])
+                if flow["campaign_mode"] == "existing"
+                else ("new", flow["campaign_code"])
+                for flow in flows
+            }),
             "adsets_count": len(flows),
             "ads_count": len(plan["items"]),
         },
-        "links": [{"url": link, "object_story_id": stories[link]} for link in plan["links"]],
+        "links": [
+            {
+                "url": link,
+                "object_story_id": stories[link],
+                "page_id": page_for_link[link],
+                "page_name": page_names.get(link, ""),
+            }
+            for link in plan["links"]
+        ],
         "flows": flows,
+        "blocked_flows": blocked_flows,
     }
 
 
 def _ledger_key(payload: dict[str, Any], account_id: str) -> str:
+    non_technical_flow_fields = {
+        "id",
+        "content_note",
+        "ai_note",
+        "operator_note",
+        "handoff_status",
+    }
     clean_payload = {
-        **payload,
-        "flows": [{key: value for key, value in flow.items() if key != "id"} for flow in payload.get("flows", [])],
+        **{key: value for key, value in payload.items() if key != "plan_note"},
+        "flows": [
+            {key: value for key, value in flow.items() if key not in non_technical_flow_fields}
+            for flow in payload.get("flows", [])
+        ],
     }
     source = json.dumps(
         {"account_id": account_id, "payload": clean_payload},
@@ -772,12 +1419,149 @@ def _today_name(name: str) -> str:
     return f"{name} · {datetime.now().strftime('%Y-%m-%d')}"
 
 
+def _page_prefixed_ad_name(base_name: str, link: dict[str, Any]) -> str:
+    page_label = str(link.get("page_name") or link.get("page_id") or "Page chưa rõ").strip()
+    page_label = " ".join(page_label.split()).replace("[", "(").replace("]", ")")
+    return f"[{page_label}] {base_name}"[:255]
+
+
+def _sanitize_adset_create_params(params: dict[str, Any]) -> dict[str, Any]:
+    """Final safety pass before creating an ad set on Meta.
+
+    Some proven Meta templates can carry delivery/bidding fields that are valid
+    for the source ad set but invalid once Planner switches the new ad set to
+    automatic highest-volume bidding. Keep this close to the POST call so old
+    review snapshots or cached template specs cannot leak an invalid setting.
+    """
+    if str(params.get("bid_strategy") or "").upper() == "LOWEST_COST_WITHOUT_CAP":
+        params.pop("bid_amount", None)
+        params.pop("pacing_type", None)
+    return params
+
+
+def _translate_meta_error(message: str) -> str:
+    normalized = str(message or "").strip()
+    if not normalized:
+        return "Meta không trả về chi tiết lỗi."
+    lowered = normalized.casefold()
+    translations = (
+        (
+            "the ad's creative is incompatible with the objective of the campaign that the ad belongs to",
+            "Creative của quảng cáo không tương thích với mục tiêu chiến dịch. "
+            "Tool sẽ tạo lại creative riêng cho flow này ở lần thử tiếp theo.",
+        ),
+        (
+            "application does not have the capability to make this api call",
+            "App Meta gắn với token chưa có khả năng tạo quảng cáo nhắn tin. "
+            "Hãy cấp pages_messaging cho System User Access Token rồi thử lại lô META_PARTIAL.",
+        ),
+        (
+            "accelerated delivery is not available with automatic bidding",
+            "Meta không cho dùng phân phối tăng tốc khi chiến lược giá thầu là tự động. "
+            "Tool sẽ bỏ cấu hình phân phối tăng tốc từ nhóm quảng cáo mẫu; hãy bấm Đưa ads lỗi về Planner rồi đăng lại.",
+        ),
+        (
+            "please change to manual bidding before selecting accelerated delivery",
+            "Muốn dùng phân phối tăng tốc thì phải chuyển sang giá thầu thủ công, nhưng Planner hiện ưu tiên giá thầu tự động mức cao nhất.",
+        ),
+    )
+    translated = [
+        vietnamese
+        for english, vietnamese in translations
+        if english in lowered
+    ]
+    if translated:
+        return " ".join(translated)
+    return normalized
+
+
+def _creative_failure_requires_refresh(error: Any) -> bool:
+    if not isinstance(error, dict):
+        return False
+    try:
+        subcode = int(error.get("subcode") or 0)
+    except (TypeError, ValueError):
+        subcode = 0
+    message = str(error.get("message") or "").casefold()
+    return subcode == 1487891 or "creative is incompatible" in message
+
+
+def _creative_create_params(flow: dict[str, Any], story_id: str, flow_key: str) -> dict[str, Any]:
+    params: dict[str, Any] = {
+        "name": f"Planner existing post · {story_id} · flow {flow_key}",
+        "object_story_id": story_id,
+    }
+    source_spec = (flow.get("source_adset") or {}).get("create_spec") or {}
+    if (
+        str(source_spec.get("destination_type") or "").upper() == "MESSENGER"
+        or str(flow.get("adset_code") or "").startswith("ENG_MESSAGE_")
+    ):
+        params["call_to_action_type"] = "MESSAGE_PAGE"
+    return params
+
+
+def _safe_meta_failure(
+    exc: Exception,
+    *,
+    stage: str,
+    flow: dict[str, Any],
+    link: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    message = str(exc or "Meta không trả về chi tiết lỗi.").strip()[:1000]
+    message = re.sub(r"(?i)(access[_ -]?token|bearer)\s*[=:]?\s*\S+", r"\1=[đã ẩn]", message)
+    message = _translate_meta_error(message)
+    failure = {
+        "stage": stage,
+        "message": message or "Meta không trả về chi tiết lỗi.",
+        "flow_position": flow.get("position"),
+        "campaign_name": flow.get("campaign_name"),
+        "adset_name": flow.get("adset_name"),
+        "link": (link or {}).get("url"),
+        "object_story_id": (link or {}).get("object_story_id"),
+    }
+    if isinstance(exc, MetaApiError):
+        failure["code"] = exc.category or "META_API_ERROR"
+        failure["meta_code"] = exc.code
+        failure["subcode"] = exc.subcode
+        failure["retryable"] = bool(exc.retryable)
+        failure["user_action"] = str(exc.user_action or "").strip()
+    return failure
+
+
+def _published_object_counts(objects: dict[str, Any]) -> dict[str, int]:
+    campaigns: set[str] = set()
+    adsets: set[str] = set()
+    creatives: set[str] = set()
+    ads: set[str] = set()
+    for flow in objects.values():
+        campaign_id = str(flow.get("campaign_id") or "")
+        adset_id = str(flow.get("adset_id") or "")
+        if campaign_id:
+            campaigns.add(campaign_id)
+        if adset_id:
+            adsets.add(adset_id)
+        for ad_state in (flow.get("ads") or {}).values():
+            creative_id = str(ad_state.get("creative_id") or "")
+            ad_id = str(ad_state.get("ad_id") or "")
+            if creative_id:
+                creatives.add(creative_id)
+            if ad_id:
+                ads.add(ad_id)
+    return {
+        "campaigns": len(campaigns),
+        "adsets": len(adsets),
+        "creatives": len(creatives),
+        "ads": len(ads),
+    }
+
+
 def create_paused_meta_drafts(
     payload: dict[str, Any],
     config: MetaConfig,
     client: MetaClient | None = None,
     ledger_path: Path = DEFAULT_META_LEDGER_PATH,
 ) -> dict[str, Any]:
+    publish_status = _requested_publish_status(payload, config)
     api = client or MetaClient(config)
     operation_key = _ledger_key(payload, config.ad_account_id)
     ad_name = str(payload.get("ad_name") or "").strip()
@@ -786,7 +1570,12 @@ def create_paused_meta_drafts(
         existing_operation = ledger["operations"].get(operation_key)
         if existing_operation and existing_operation.get("status") == "completed":
             existing_flows = existing_operation.get("flows", {})
-            existing_ads = sum(len(flow.get("ads", {})) for flow in existing_flows.values())
+            existing_ads = sum(
+                1
+                for flow in existing_flows.values()
+                for ad_state in flow.get("ads", {}).values()
+                if ad_state.get("ad_id")
+            )
             return {
                 "operation_key": operation_key,
                 "status": "skipped",
@@ -794,6 +1583,8 @@ def create_paused_meta_drafts(
                 "created": 0,
                 "skipped": existing_ads,
                 "failed": 0,
+                "write_mode": "ACTIVE" if publish_status == "ACTIVE" else "PAUSED_ONLY",
+                "object_counts": _published_object_counts(existing_flows),
                 "objects": existing_flows,
             }
         preview = preview_meta_plan(payload, config, api)
@@ -807,38 +1598,97 @@ def create_paused_meta_drafts(
                 "flows": {},
             },
         )
-        creative_by_story = {
-            story_id: str(ad_state["creative_id"])
-            for saved_flow in operation.get("flows", {}).values()
-            for story_id, ad_state in saved_flow.get("ads", {}).items()
-            if ad_state.get("creative_id")
-        }
-        try:
-            for flow in preview["flows"]:
-                flow_key = str(flow["position"])
-                state = operation["flows"].setdefault(flow_key, {"ads": {}})
-                campaigns = operation.setdefault("campaigns", {})
-                campaign_state = campaigns.setdefault(flow["campaign_code"], {})
+        failures: list[dict[str, Any]] = []
+        created_ads = 0
+        skipped_ads = 0
+        publish_flows = [*preview.get("flows", []), *preview.get("blocked_flows", [])]
+        for flow in publish_flows:
+            flow_key = str(flow["position"])
+            state = operation["flows"].setdefault(flow_key, {"ads": {}})
+            state.update(
+                {
+                    "campaign_name": flow["campaign_name"],
+                    "adset_name": flow["adset_name"],
+                }
+            )
+            campaigns = operation.setdefault("campaigns", {})
+            campaign_key = (
+                f"existing:{flow['meta_campaign_id']}"
+                if flow["campaign_mode"] == "existing"
+                else f"new:{flow['campaign_code']}"
+            )
+            campaign_state = campaigns.setdefault(campaign_key, {})
+            flow_issues = list(flow.get("issues") or flow.get("handoff_issues") or [])
+            publish_level = str(flow.get("publish_level") or "full")
+            if not flow.get("objective"):
+                for link in flow.get("links") or []:
+                    issue = flow_issues[0] if flow_issues else {}
+                    failure = {
+                        "stage": "compiler",
+                        "message": issue.get("message") or "Không xác định được objective Meta để tạo campaign.",
+                        "code": issue.get("code") or "CAMPAIGN_OBJECTIVE_MISSING",
+                        "flow_position": flow.get("position"),
+                        "campaign_name": flow.get("campaign_name"),
+                        "adset_name": flow.get("adset_name"),
+                        "link": link.get("url"),
+                        "object_story_id": link.get("object_story_id"),
+                    }
+                    failures.append(failure)
+                state["handoff_required"] = True
+                state["handoff_issues"] = flow_issues
+                _write_ledger(Path(ledger_path), ledger)
+                continue
+            try:
                 if not campaign_state.get("campaign_id"):
-                    campaign = api.post(
-                        f"{config.ad_account_id}/campaigns",
-                        name=_today_name(flow["campaign_name"]),
-                        objective=flow["objective"],
-                        status="PAUSED",
-                        special_ad_categories=[],
-                        is_adset_budget_sharing_enabled=False,
-                    )
-                    campaign_state["campaign_id"] = str(campaign["id"])
+                    if flow["campaign_mode"] == "existing":
+                        campaign_state["campaign_id"] = str(flow["meta_campaign_id"])
+                        campaign_state["reused"] = True
+                    else:
+                        campaign_params = {
+                            "name": _today_name(flow["campaign_name"]),
+                            "objective": flow["objective"],
+                            "status": flow["status"],
+                            "special_ad_categories": [],
+                            "is_adset_budget_sharing_enabled": False,
+                        }
+                        if flow.get("budget_level") == "Campaign":
+                            campaign_params[flow["budget_field"]] = flow["budget_minor"]
+                        campaign = api.post(
+                            f"{config.ad_account_id}/campaigns",
+                            **campaign_params,
+                        )
+                        campaign_state["campaign_id"] = str(campaign["id"])
+                        campaign_state["reused"] = False
                     _write_ledger(Path(ledger_path), ledger)
                 state["campaign_id"] = campaign_state["campaign_id"]
+                if publish_level == "campaign":
+                    state["handoff_required"] = True
+                    state["handoff_issues"] = flow_issues
+                    for link in flow.get("links") or []:
+                        issue = flow_issues[0] if flow_issues else {}
+                        failures.append(
+                            {
+                                "stage": "compiler",
+                                "message": issue.get("message") or "Ads thủ cần hoàn thiện nhóm quảng cáo trong Ads Manager.",
+                                "code": issue.get("code") or "FLOW_REQUIRES_HANDOFF",
+                                "flow_position": flow.get("position"),
+                                "campaign_name": flow.get("campaign_name"),
+                                "adset_name": flow.get("adset_name"),
+                                "link": link.get("url"),
+                                "object_story_id": link.get("object_story_id"),
+                            }
+                        )
+                    _write_ledger(Path(ledger_path), ledger)
+                    continue
                 if not state.get("adset_id"):
                     adset_params = {
                         "campaign_id": state["campaign_id"],
                         "name": _today_name(flow["adset_name"]),
-                        "status": "PAUSED",
-                        flow["budget_field"]: flow["budget_minor"],
+                        "status": flow["status"],
                         "start_time": flow["start_time"],
                     }
+                    if flow.get("budget_level") != "Campaign":
+                        adset_params[flow["budget_field"]] = flow["budget_minor"]
                     if flow.get("end_time"):
                         adset_params["end_time"] = flow["end_time"]
                     adset_params.update(flow["source_adset"]["create_spec"])
@@ -847,6 +1697,7 @@ def create_paused_meta_drafts(
                             adset_params.get("targeting") or {},
                             flow["targeting_overrides"],
                         )
+                    adset_params = _sanitize_adset_create_params(adset_params)
                     created_adset = api.post(f"{config.ad_account_id}/adsets", **adset_params)
                     state["adset_id"] = str(created_adset["id"])
                     state["adset_configured"] = True
@@ -857,32 +1708,71 @@ def create_paused_meta_drafts(
                     # start_time after a copied ad set has already started.
                     update = {
                         "name": _today_name(flow["adset_name"]),
-                        "status": "PAUSED",
-                        flow["budget_field"]: flow["budget_minor"],
+                        "status": flow["status"],
                     }
+                    if flow.get("budget_level") != "Campaign":
+                        update[flow["budget_field"]] = flow["budget_minor"]
                     if flow.get("end_time"):
                         update["end_time"] = flow["end_time"]
                     api.post(state["adset_id"], **update)
                     state["adset_configured"] = True
                     state["schedule_warning"] = "Meta giữ start_time do ad set này được tạo dở bằng cơ chế copy cũ."
                     _write_ledger(Path(ledger_path), ledger)
-                for link_index, link in enumerate(flow["links"], start=1):
-                    story_id = link["object_story_id"]
-                    ad_state = state["ads"].setdefault(story_id, {"link": link["url"]})
-                    if ad_state.get("ad_id"):
-                        continue
+                state.pop("error", None)
+            except Exception as exc:
+                stage = "campaign" if not state.get("campaign_id") else "adset"
+                for link in flow["links"]:
+                    failure = _safe_meta_failure(exc, stage=stage, flow=flow, link=link)
+                    failures.append(failure)
+                state["error"] = failures[-1] if failures else _safe_meta_failure(exc, stage=stage, flow=flow)
+                _write_ledger(Path(ledger_path), ledger)
+                continue
+
+            if not flow.get("ads_publishable", True):
+                state["handoff_required"] = True
+                state["handoff_issues"] = flow_issues
+                for link in flow.get("links") or []:
+                    issue = flow_issues[0] if flow_issues else {}
+                    failure = {
+                        "stage": "ad",
+                        "message": issue.get("message") or "Ads thủ cần hoàn thiện quảng cáo trong Ads Manager.",
+                        "code": issue.get("code") or "ADS_REQUIRE_HANDOFF",
+                        "flow_position": flow.get("position"),
+                        "campaign_name": flow.get("campaign_name"),
+                        "adset_name": flow.get("adset_name"),
+                        "link": link.get("url"),
+                        "object_story_id": link.get("object_story_id"),
+                    }
+                    failures.append(failure)
+                _write_ledger(Path(ledger_path), ledger)
+                continue
+
+            for link_index, link in enumerate(flow["links"], start=1):
+                story_id = link["object_story_id"]
+                ad_state = state["ads"].setdefault(story_id, {"link": link["url"]})
+                ad_state.update(
+                    {
+                        "page_id": str(link.get("page_id") or ""),
+                        "page_name": str(link.get("page_name") or ""),
+                    }
+                )
+                if ad_state.get("ad_id"):
+                    skipped_ads += 1
+                    ad_state.pop("error", None)
+                    continue
+                if _creative_failure_requires_refresh(ad_state.get("error")):
+                    ad_state.pop("creative_id", None)
+                stage = "creative"
+                try:
                     if not ad_state.get("creative_id"):
-                        creative_id = creative_by_story.get(story_id)
-                        if not creative_id:
-                            creative = api.post(
-                                f"{config.ad_account_id}/adcreatives",
-                                name=f"Planner existing post · {story_id}",
-                                object_story_id=story_id,
-                            )
-                            creative_id = str(creative["id"])
-                            creative_by_story[story_id] = creative_id
+                        creative = api.post(
+                            f"{config.ad_account_id}/adcreatives",
+                            **_creative_create_params(flow, story_id, flow_key),
+                        )
+                        creative_id = str(creative["id"])
                         ad_state["creative_id"] = creative_id
                         _write_ledger(Path(ledger_path), ledger)
+                    stage = "ad"
                     if len(preview["links"]) == 1 and ad_name:
                         chosen_name = (
                             ad_name
@@ -891,32 +1781,42 @@ def create_paused_meta_drafts(
                         )
                     else:
                         chosen_name = f"Bài quảng cáo {link_index} · {flow['adset_name']}"
+                    chosen_name = _page_prefixed_ad_name(chosen_name, link)
                     ad = api.post(
                         f"{config.ad_account_id}/ads",
                         name=chosen_name,
                         adset_id=state["adset_id"],
                         creative={"creative_id": ad_state["creative_id"]},
-                        status="PAUSED",
+                        status=flow["status"],
                     )
                     ad_state["ad_id"] = str(ad["id"])
+                    ad_state.pop("error", None)
+                    created_ads += 1
                     _write_ledger(Path(ledger_path), ledger)
+                except Exception as exc:
+                    failure = _safe_meta_failure(exc, stage=stage, flow=flow, link=link)
+                    ad_state["error"] = failure
+                    failures.append(failure)
+                    _write_ledger(Path(ledger_path), ledger)
+
+        operation["failures"] = failures
+        operation["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        if failures:
+            operation["status"] = "partial"
+        else:
             operation["status"] = "completed"
             operation["completed_at"] = datetime.now().isoformat(timespec="seconds")
-            _write_ledger(Path(ledger_path), ledger)
-        except Exception:
-            operation["status"] = "partial"
-            operation["updated_at"] = datetime.now().isoformat(timespec="seconds")
-            _write_ledger(Path(ledger_path), ledger)
-            raise
+        _write_ledger(Path(ledger_path), ledger)
 
-    created_ads = sum(len(flow.get("ads", {})) for flow in operation["flows"].values())
     return {
         "operation_key": operation_key,
-        "status": "created",
+        "status": "partial" if failures else "created",
         "created": created_ads,
-        "skipped": 0,
-        "failed": 0,
-        "write_mode": "PAUSED_ONLY",
+        "skipped": skipped_ads,
+        "failed": len(failures),
+        "failures": failures,
+        "write_mode": "ACTIVE" if publish_status == "ACTIVE" else "PAUSED_ONLY",
         "account": preview["account"],
+        "object_counts": _published_object_counts(operation["flows"]),
         "objects": operation["flows"],
     }

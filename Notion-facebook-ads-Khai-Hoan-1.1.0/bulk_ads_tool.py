@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 import argparse
 import json
 import os
@@ -10,7 +10,6 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
-from ads_core.facebook_csv import read_sample_csv, read_sample_rows, write_facebook_csv
 from ads_core.mapping import (
     DEFAULT_MAPPING,
     PLANNER_TEMPLATE_OVERRIDE_FIELDS,
@@ -1367,79 +1366,6 @@ def create_notion_template(parent_page_id):
     return result
 
 
-def export_command(args):
-    load_env(args.env)
-    database_id = args.database_id or os.environ.get("NOTION_DATA_SOURCE_ID") or os.environ.get("NOTION_DATABASE_ID")
-    if not database_id:
-        database_id = DEFAULT_DATA_SOURCE_ID
-
-    sample_csv = Path(args.sample_csv or os.environ.get("SAMPLE_CSV") or DEFAULT_SAMPLE_CSV)
-    if not sample_csv.is_absolute():
-        sample_csv = (Path(args.env).resolve().parent / sample_csv).resolve()
-    if not sample_csv.exists() and Path(DEFAULT_SAMPLE_CSV).exists():
-        sample_csv = Path(DEFAULT_SAMPLE_CSV)
-    template_row_index = args.template_row_index
-    if template_row_index is None:
-        template_row_index = int(os.environ.get("TEMPLATE_ROW_INDEX", "0"))
-
-    headers, sample_rows = read_sample_rows(sample_csv)
-    if not headers:
-        raise RuntimeError("File mẫu không có header")
-    if sample_rows:
-        index = min(max(template_row_index, 0), len(sample_rows) - 1)
-        template_row = dict(sample_rows[index])
-    else:
-        template_row = {}
-    pages = query_ready_pages(
-        database_id,
-        include_exported=args.include_exported,
-        ready_names=getattr(args, "ready_status_names", None),
-    )
-    if not pages:
-        print("Không có bài Ready mới trong Notion.")
-        return {"count": 0, "output": None}
-
-    rows = build_facebook_rows(pages, headers, template_row, load_mapping(args.mapping), sample_rows)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    export_dir = Path(args.env).resolve().parent / "exports"
-    output_path = args.output or export_dir / f"facebook_bulk_{timestamp}.csv"
-    output = write_facebook_csv(output_path, headers, rows)
-
-    if args.mark_exported:
-        for page in pages:
-            update_exported(page["id"], page.get("properties", {}))
-
-    save_state(Path(args.env).resolve().parent / STATE_FILE, output, len(rows))
-    supabase_synced = False
-    try:
-        supabase_synced = sync_export_to_supabase(database_id, pages, rows, output, sample_csv)
-    except Exception as exc:
-        print(f"Cảnh báo: export CSV xong nhưng sync Supabase lỗi: {exc}", file=sys.stderr)
-        try:
-            insert_sync_log(
-                {
-                    "source": "desktop",
-                    "entity_type": "ads_plan",
-                    "entity_external_id": f"desktop:{Path(output).stem}",
-                    "status": "error",
-                    "message": str(exc),
-                    "payload": {"output": str(output), "rows_count": len(rows)},
-                }
-            )
-        except Exception:
-            pass
-    message = f"Đã xuất {len(rows)} quảng cáo từ Notion."
-    notified = telegram_send(message)
-    sent_doc = telegram_send_document(output, caption=f"File CSV import Facebook ({len(rows)} bài)")
-    print(message)
-    if supabase_synced:
-        print("Đã sync dashboard Supabase.")
-    if notified:
-        print("Đã gửi thông báo Telegram.")
-    if sent_doc:
-        print("Đã gửi file CSV qua Telegram.")
-    return {"count": len(rows), "output": str(output), "supabase_synced": supabase_synced}
-
 
 def main():
     parser = argparse.ArgumentParser(description="Export bài quảng cáo từ Notion ra file Facebook bulk import.")
@@ -1449,21 +1375,11 @@ def main():
     create_parser = subparsers.add_parser("create-notion-template", help="Tạo database Notion mẫu")
     create_parser.add_argument("--parent-page-id", required=True, help="ID page Notion đã share cho integration")
 
-    export_parser = subparsers.add_parser("export", help="Xuất CSV Facebook từ bài Ready trong Notion")
-    export_parser.add_argument("--database-id", help="Notion data source ID hoặc database ID")
-    export_parser.add_argument("--sample-csv")
-    export_parser.add_argument("--output", help="File CSV đầu ra")
-    export_parser.add_argument("--mapping", help="File JSON map property Notion sang cột Facebook")
-    export_parser.add_argument("--template-row-index", type=int)
-    export_parser.add_argument("--include-exported", action="store_true", help="Xuất cả bài đã đánh dấu Exported")
-    export_parser.add_argument("--mark-exported", action="store_true", help="Đánh dấu Exported sau khi xuất")
 
     args = parser.parse_args()
     load_env(args.env)
     if args.command == "create-notion-template":
         create_notion_template(args.parent_page_id)
-    elif args.command == "export":
-        export_command(args)
 
 
 if __name__ == "__main__":

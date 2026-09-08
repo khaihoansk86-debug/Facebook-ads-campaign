@@ -103,10 +103,35 @@ def _first_attachment(post: dict[str, Any]) -> dict[str, Any]:
     return attachment
 
 
+def _all_media_urls(post: dict[str, Any]) -> list[str]:
+    attachments = ((post.get("attachments") or {}).get("data") or [])
+    if not attachments:
+        return []
+    attachment = attachments[0] if isinstance(attachments[0], dict) else {}
+    subattachments = ((attachment.get("subattachments") or {}).get("data") or [])
+    urls = []
+    if subattachments:
+        for sub in subattachments:
+            if isinstance(sub, dict):
+                media = sub.get("media") if isinstance(sub.get("media"), dict) else {}
+                image = media.get("image") if isinstance(media.get("image"), dict) else {}
+                src = _safe_http_url(image.get("src"))
+                if src:
+                    urls.append(src)
+    else:
+        media = attachment.get("media") if isinstance(attachment.get("media"), dict) else {}
+        image = media.get("image") if isinstance(media.get("image"), dict) else {}
+        src = _safe_http_url(image.get("src"))
+        if src:
+            urls.append(src)
+    return urls
+
+
 def _ready_preview(link: str, story_id: str, post: dict[str, Any]) -> dict[str, Any]:
     attachment = _first_attachment(post)
     media = attachment.get("media") if isinstance(attachment.get("media"), dict) else {}
     image = media.get("image") if isinstance(media.get("image"), dict) else {}
+    target = attachment.get("target") if isinstance(attachment.get("target"), dict) else {}
     author = post.get("from") if isinstance(post.get("from"), dict) else {}
     message = str(post.get("message") or "").strip()
     return {
@@ -118,19 +143,29 @@ def _ready_preview(link: str, story_id: str, post: dict[str, Any]) -> dict[str, 
         "message": message[:700],
         "media_type": str(attachment.get("media_type") or attachment.get("type") or "post"),
         "thumbnail_url": _safe_http_url(image.get("src")),
+        "media_items": _all_media_urls(post),
+        "media_target_id": str(target.get("id") or ""),
         "permalink_url": _safe_http_url(post.get("permalink_url")) or link,
         "created_time": str(post.get("created_time") or ""),
     }
 
 
-def _unavailable_preview(link: str, reason: str = "") -> dict[str, Any]:
+def _unavailable_preview(
+    link: str,
+    reason: str = "",
+    *,
+    page_id: str = "",
+    page_name: str = "",
+) -> dict[str, Any]:
     return {
         "link": link,
         "status": "unavailable",
         "message": "",
-        "page_name": "",
+        "page_id": page_id,
+        "page_name": page_name,
         "media_type": "",
         "thumbnail_url": "",
+        "media_items": [],
         "permalink_url": link,
         "error": reason or "Không đọc được bài viết bằng quyền Meta hiện tại.",
     }
@@ -161,57 +196,157 @@ def _page_post_range(since: Any, until: Any) -> tuple[date, date, int, int]:
     return since_date, until_date, since_timestamp, until_timestamp
 
 
+def _cached_page_posts(
+    cache_path: Path,
+    since_date: date,
+    until_date: date,
+    page_id: str,
+) -> list[dict[str, Any]]:
+    """Return previously validated previews when live Page access is unavailable."""
+    with _CACHE_LOCK:
+        cache = _read_cache(cache_path)
+    vietnam_timezone = timezone(timedelta(hours=7))
+    posts: list[dict[str, Any]] = []
+    for cached in cache.values():
+        if not isinstance(cached, dict) or cached.get("status") != "ready":
+            continue
+        cached_page_id = str(cached.get("page_id") or "").strip()
+        story_id = str(cached.get("object_story_id") or "").strip()
+        if not cached_page_id and "_" in story_id:
+            cached_page_id = story_id.split("_", 1)[0]
+        if page_id and cached_page_id and cached_page_id != page_id:
+            continue
+        created_time = str(cached.get("created_time") or "").strip()
+        try:
+            created = datetime.fromisoformat(created_time.replace("Z", "+00:00"))
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+            created_date = created.astimezone(vietnam_timezone).date()
+        except ValueError:
+            continue
+        if not since_date <= created_date <= until_date:
+            continue
+        permalink = _safe_http_url(cached.get("permalink_url") or cached.get("link"))
+        if not permalink:
+            continue
+        posts.append(
+            {
+                key: value
+                for key, value in {**cached, "permalink_url": permalink}.items()
+                if key != "cached_at"
+            }
+        )
+    posts.sort(key=lambda item: item.get("created_time") or "", reverse=True)
+    return posts[:MAX_PAGE_POSTS]
+
+
 def get_page_posts_by_date(
     since: Any,
     until: Any,
     config: MetaConfig,
     client: MetaClient | None = None,
+    page_id: str | None = None,
+    *,
+    cache_path: Path = DEFAULT_CREATIVE_PREVIEW_CACHE_PATH,
 ) -> dict[str, Any]:
     """Read published Page posts in an inclusive Vietnam-local date range."""
     since_date, until_date, since_timestamp, until_timestamp = _page_post_range(since, until)
-    config.validate(require_page=True)
     api = client or MetaClient(config)
-    page_api = get_page_client(config, api)
+
+    target_page_id = str(page_id or "").strip()
+    if not target_page_id or target_page_id.upper() == "DEFAULT":
+        target_page_id = config.page_id
+
+    if target_page_id.upper() == "ALL":
+        from ads_core.meta_service import get_meta_pages
+        try:
+            meta_pages = get_meta_pages(config, api).get("pages", [])
+            page_ids = [p["id"] for p in meta_pages if p.get("has_token")]
+        except Exception:
+            page_ids = []
+        if not page_ids and config.page_id:
+            page_ids = [config.page_id]
+    else:
+        if not target_page_id:
+            config.validate(require_page=True)
+            target_page_id = config.page_id
+        page_ids = [target_page_id]
+
     posts: list[dict[str, Any]] = []
     seen_links: set[str] = set()
-    after = ""
     truncated = False
+    page_client_errors: list[Exception] = []
+    readable_pages = 0
 
-    while len(posts) < MAX_PAGE_POSTS:
-        response = page_api.get(
-            f"{config.page_id}/published_posts",
-            fields=_PREVIEW_FIELDS,
-            since=since_timestamp,
-            until=until_timestamp,
-            limit=min(100, MAX_PAGE_POSTS - len(posts)),
-            after=after or None,
-        )
-        for raw_post in response.get("data", []):
-            if not isinstance(raw_post, dict):
-                continue
-            permalink = _safe_http_url(raw_post.get("permalink_url"))
-            story_id = str(raw_post.get("id") or "")
-            if not permalink or not story_id or permalink in seen_links:
-                continue
-            seen_links.add(permalink)
-            posts.append(_ready_preview(permalink, story_id, raw_post))
-            if len(posts) >= MAX_PAGE_POSTS:
+    for current_pid in page_ids:
+        try:
+            page_api = get_page_client(config, api, page_id=current_pid)
+        except (MetaValidationError, MetaApiError) as exc:
+            page_client_errors.append(exc)
+            continue
+        readable_pages += 1
+        after = ""
+        while len(posts) < MAX_PAGE_POSTS:
+            response = page_api.get(
+                f"{current_pid}/published_posts",
+                fields=_PREVIEW_FIELDS,
+                since=since_timestamp,
+                until=until_timestamp,
+                limit=min(100, MAX_PAGE_POSTS - len(posts)),
+                after=after or None,
+            )
+            data = response.get("data") or []
+            if not isinstance(data, list):
                 break
-        paging = response.get("paging") if isinstance(response.get("paging"), dict) else {}
-        cursors = paging.get("cursors") if isinstance(paging.get("cursors"), dict) else {}
-        next_after = str(cursors.get("after") or "")
-        has_next = bool(paging.get("next") and next_after and next_after != after)
-        if len(posts) >= MAX_PAGE_POSTS:
-            truncated = has_next
-            break
-        if not has_next:
-            break
-        after = next_after
+            for raw_post in data:
+                if not isinstance(raw_post, dict):
+                    continue
+                permalink = _safe_http_url(raw_post.get("permalink_url"))
+                story_id = str(raw_post.get("id") or "")
+                if not permalink or not story_id or permalink in seen_links:
+                    continue
+                seen_links.add(permalink)
+                posts.append(_ready_preview(permalink, story_id, raw_post))
+                if len(posts) >= MAX_PAGE_POSTS:
+                    break
+            paging = response.get("paging") if isinstance(response.get("paging"), dict) else {}
+            cursors = paging.get("cursors") if isinstance(paging.get("cursors"), dict) else {}
+            next_after = str(cursors.get("after") or "")
+            has_next = bool(paging.get("next") and next_after and next_after != after)
+            if len(posts) >= MAX_PAGE_POSTS:
+                truncated = truncated or has_next
+                break
+            if not has_next:
+                break
+            after = next_after
+
+    source = "meta"
+    warning = ""
+    if page_ids and not readable_pages and page_client_errors:
+        # Giữ nguyên văn lỗi đầu tiên: nếu chỉ in gợi ý chung chung thì nguyên nhân
+        # thật (mất mạng, sai token, thiếu quyền) bị che mất và rất khó chẩn đoán.
+        root_cause = str(page_client_errors[0]).strip()
+        posts = _cached_page_posts(cache_path, since_date, until_date, config.page_id)
+        if posts:
+            source = "cache"
+            warning = (
+                "Không đọc được Page trực tiếp do quyền đọc Page hoặc kết nối token. "
+                f"Nguyên nhân: {root_cause} "
+                "Đang hiển thị dữ liệu đã lưu trước đây; hãy xử lý nguyên nhân trên "
+                "để lấy bài mới và làm mới media."
+            )
+        else:
+            raise MetaValidationError(
+                f"Không thể đọc Page {config.page_id or target_page_id}. "
+                f"Nguyên nhân: {root_cause} "
+                "Nếu là lỗi quyền, hãy cấu hình META_PAGE_ACCESS_TOKEN của Page "
+                "hoặc cấp quyền Page cho System User."
+            )
 
     posts.sort(key=lambda item: item.get("created_time") or "", reverse=True)
-    return {
-        "page_id": config.page_id,
-        "page_name": next((post["page_name"] for post in posts if post["page_name"]), ""),
+    result = {
+        "page_id": target_page_id,
+        "page_name": "Tất cả Fanpage" if target_page_id.upper() == "ALL" else next((post["page_name"] for post in posts if post["page_name"]), ""),
         "since": since_date.isoformat(),
         "until": until_date.isoformat(),
         "posts": posts,
@@ -219,8 +354,13 @@ def get_page_posts_by_date(
             "total": len(posts),
             "truncated": truncated,
             "max_posts": MAX_PAGE_POSTS,
+            "source": source,
+            "stale": source == "cache",
         },
     }
+    if warning:
+        result["warning"] = warning
+    return result
 
 
 def _fetch_story_batch(
@@ -258,12 +398,19 @@ def get_creative_previews(
     cache_path: Path = DEFAULT_CREATIVE_PREVIEW_CACHE_PATH,
     now: float | None = None,
     refresh: bool = False,
+    allow_stale_cache: bool = False,
+    page_hints: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     links = _validate_links(raw_links)
     if not config.access_token:
         raise MetaValidationError("Backend chưa cấu hình META_ACCESS_TOKEN.")
     api = client or MetaClient(config)
     current_time = time.time() if now is None else now
+    raw_page_hints = page_hints if isinstance(page_hints, dict) else {}
+    expected_pages = {
+        link: str(raw_page_hints.get(link) or config.page_id or "").strip()
+        for link in links
+    }
 
     with _CACHE_LOCK:
         cache = _read_cache(cache_path)
@@ -272,46 +419,86 @@ def get_creative_previews(
     for link in links:
         cached = cache.get(link)
         cached_at = cached.get("cached_at") if isinstance(cached, dict) else None
+        cached_page_id = str((cached or {}).get("page_id") or "") if isinstance(cached, dict) else ""
+        cached_story_id = str((cached or {}).get("object_story_id") or "") if isinstance(cached, dict) else ""
+        if not cached_page_id and "_" in cached_story_id:
+            cached_page_id = cached_story_id.split("_", 1)[0]
+        cache_matches_page = not expected_pages[link] or cached_page_id == expected_pages[link]
         if (
             not refresh
+            and cache_matches_page
             and isinstance(cached_at, (int, float))
-            and current_time - cached_at < CREATIVE_PREVIEW_CACHE_SECONDS
+            and (
+                allow_stale_cache
+                or current_time - cached_at < CREATIVE_PREVIEW_CACHE_SECONDS
+            )
         ):
             previews[link] = {key: value for key, value in cached.items() if key != "cached_at"}
         else:
             pending.append(link)
 
-    story_by_link = {link: story_id_from_link(link, config.page_id) for link in pending}
+    story_by_link: dict[str, str | None] = {}
+    resolution_errors: dict[str, str] = {}
+    for link in pending:
+        expected_page = expected_pages[link]
+        story_id = story_id_from_link(link, expected_page)
+        if story_id and "_" in story_id and story_id.split("_", 1)[0] != expected_page:
+            resolution_errors[link] = (
+                f"Bài viết được ghi nhận thuộc Page {expected_page} nhưng link trỏ tới Page "
+                f"{story_id.split('_', 1)[0]}."
+            )
+            story_id = None
+        story_by_link[link] = story_id
     unresolved = [
         link
         for link, story_id in story_by_link.items()
-        if not story_id or story_id.startswith("pfbid")
+        if link not in resolution_errors and (not story_id or story_id.startswith("pfbid"))
     ]
-    resolution_error = ""
     if unresolved:
         try:
-            story_by_link.update(resolve_existing_posts(unresolved, config, api, strict=False))
+            story_by_link.update(
+                resolve_existing_posts(
+                    unresolved,
+                    config,
+                    api,
+                    page_hints={link: expected_pages[link] for link in unresolved},
+                    strict=False,
+                )
+            )
         except (MetaValidationError, MetaApiError) as exc:
-            resolution_error = str(exc)
+            for link in unresolved:
+                resolution_errors[link] = str(exc)
 
-    links_by_story: dict[str, list[str]] = {}
+    links_by_page_story: dict[str, dict[str, list[str]]] = {}
     for link in pending:
         story_id = story_by_link.get(link)
         if story_id:
-            links_by_story.setdefault(story_id, []).append(link)
+            page_id = expected_pages[link]
+            links_by_page_story.setdefault(page_id, {}).setdefault(story_id, []).append(link)
         else:
-            previews[link] = _unavailable_preview(link, resolution_error)
+            previews[link] = _unavailable_preview(
+                link,
+                resolution_errors.get(link, ""),
+                page_id=expected_pages[link],
+            )
 
-    story_ids = list(links_by_story)
-    content_api = api
-    if story_ids and config.page_id:
+    for page_id, links_by_story in links_by_page_story.items():
         try:
-            content_api = get_page_client(config, api)
-        except (MetaValidationError, MetaApiError):
-            content_api = api
-    for offset in range(0, len(story_ids), GRAPH_BATCH_SIZE):
-        batch_ids = story_ids[offset : offset + GRAPH_BATCH_SIZE]
-        _fetch_story_batch(content_api, batch_ids, links_by_story, previews)
+            content_api = get_page_client(config, api, page_id=page_id)
+        except (MetaValidationError, MetaApiError) as exc:
+            for story_links in links_by_story.values():
+                for link in story_links:
+                    previews[link] = _unavailable_preview(link, str(exc), page_id=page_id)
+            continue
+        story_ids = list(links_by_story)
+        for offset in range(0, len(story_ids), GRAPH_BATCH_SIZE):
+            batch_ids = story_ids[offset : offset + GRAPH_BATCH_SIZE]
+            _fetch_story_batch(content_api, batch_ids, links_by_story, previews)
+
+    for link in pending:
+        preview = previews.get(link)
+        if isinstance(preview, dict) and not preview.get("page_id"):
+            preview["page_id"] = expected_pages[link]
 
     with _CACHE_LOCK:
         latest_cache = _read_cache(cache_path)
@@ -321,7 +508,11 @@ def get_creative_previews(
         if latest_cache != cache:
             _write_cache(cache_path, latest_cache)
 
-    ordered = [previews.get(link) or _unavailable_preview(link) for link in links]
+    ordered = [
+        previews.get(link)
+        or _unavailable_preview(link, page_id=expected_pages[link])
+        for link in links
+    ]
     ready_count = sum(item["status"] == "ready" for item in ordered)
     return {
         "previews": ordered,

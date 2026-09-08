@@ -9,7 +9,7 @@ from pathlib import Path
 from ads_core.settings import NOTION_VERSION
 
 
-def load_env(path):
+def load_env(path, *, override=False):
     env_path = Path(path)
     if not env_path.exists():
         return
@@ -20,7 +20,10 @@ def load_env(path):
         key, value = line.split("=", 1)
         key = key.strip().lstrip("\ufeff")
         value = value.strip().strip('"').strip("'")
-        os.environ.setdefault(key, value)
+        if override:
+            os.environ[key] = value
+        else:
+            os.environ.setdefault(key, value)
 
 
 def notion_request(method, path, payload=None, notion_version=NOTION_VERSION):
