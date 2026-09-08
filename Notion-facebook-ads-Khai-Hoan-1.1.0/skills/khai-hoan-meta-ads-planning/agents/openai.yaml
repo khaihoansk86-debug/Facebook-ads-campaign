@@ -1,0 +1,6 @@
+interface:
+  display_name: "Khải Hoàn Meta Ads Planner"
+  short_description: "Phân tích tệp và lập kế hoạch Meta Ads"
+  default_prompt: "Use $khai-hoan-meta-ads-planning to analyze this audience request and draft a safe Khải Hoàn Ads plan."
+policy:
+  allow_implicit_invocation: true

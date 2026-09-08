@@ -1,0 +1,149 @@
+{
+  "schema_version": 1,
+  "knowledge_version": "1.4.2",
+  "reviewed_at": "2026-08-21",
+  "guides": {
+    "planner": {
+      "eyebrow": "LẬP KẾ HOẠCH",
+      "title": "Hiểu ba cấp Campaign, Ad set và Ad",
+      "summary": "Một kế hoạch Meta Ads đi từ mục tiêu ở Campaign, cách phân phối ở Ad set đến nội dung ở Ad. Nhiều quảng cáo chỉ nên nằm cùng nhóm khi các thiết lập cấp nhóm quảng cáo tương thích.",
+      "key_points": [
+        "Campaign xác định mục tiêu quảng cáo, cách mua và các thiết lập ngân sách hoặc giá thầu ở cấp chiến dịch.",
+        "Ad set xác định nơi chuyển đổi, mục tiêu hiệu quả, đối tượng, vị trí quảng cáo, lịch và ngân sách nhóm nếu sử dụng.",
+        "Ad chứa danh tính Trang và creative như bài viết có sẵn, hình ảnh hoặc video."
+      ],
+      "reasoning_steps": [
+        "Xác định kết quả kinh doanh để chọn đúng mục tiêu Campaign.",
+        "Chọn nơi chuyển đổi và mục tiêu hiệu quả phù hợp ở cấp Ad set.",
+        "Thiết lập đối tượng, vị trí quảng cáo, ngân sách và lịch phân phối.",
+        "Đối chiếu định dạng creative với vị trí quảng cáo trước khi gom nhiều Ad vào cùng Ad set."
+      ],
+      "suggested_prompts": [
+        "Phân tích các bài đang chọn và đề xuất flow theo phễu, nêu rõ lý do gom nhóm.",
+        "Kiểm tra kế hoạch hiện tại có đúng cấu trúc Campaign, Ad set và Ad của Meta không."
+      ],
+      "illustrations": [
+        {"file": "01-audience-builder.png", "alt": "Sơ đồ cấu trúc đối tượng trong nhóm quảng cáo", "caption": "Đối tượng là một phần của cấu hình Ad set, không phải nhãn duy nhất cho cả flow."},
+        {"file": "04-budget-and-bidding.png", "alt": "Sơ đồ ngân sách và chiến lược giá thầu", "caption": "Tách cấp ngân sách, loại ngân sách và chiến lược giá thầu trước khi gom flow."}
+      ]
+    },
+    "audiences": {
+      "eyebrow": "TỆP ĐỐI TƯỢNG",
+      "title": "Mô tả đúng cấu trúc đối tượng Meta",
+      "summary": "Một cấu hình đối tượng ở cấp Ad set có thể đồng thời chứa điều kiện thông thường, Custom Audience bao gồm, Custom Audience loại trừ và nguồn Lookalike phù hợp.",
+      "key_points": [
+        "Vị trí, tuổi, giới tính và sở thích là điều kiện thông thường.",
+        "Custom Audience phải có nguồn, điều kiện, tài sản và khoảng lưu rõ ràng.",
+        "Lookalike cần nguồn đủ điều kiện và dải phần trăm cụ thể; dải nhỏ hơn thường gần nguồn hơn."
+      ],
+      "reasoning_steps": [
+        "Tách phần bao gồm và loại trừ trước khi đặt tên tệp.",
+        "Xác định nguồn thuộc Nguồn của bạn hay Nguồn trên Meta.",
+        "Với Lookalike từ Page, đi qua Custom Audience tương tác Page làm nguồn.",
+        "Kiểm tra Page, nguồn, khoảng lưu và dải phần trăm thực tế đang khả dụng trong tài khoản."
+      ],
+      "suggested_prompts": [
+        "Từ mô tả khách hàng này, tách điều kiện thường, Custom Audience bao gồm, loại trừ và Lookalike.",
+        "Giải thích cách tạo tệp remarketing từ người đã tương tác Trang trên Meta."
+      ],
+      "illustrations": [
+        {"file": "01-audience-builder.png", "alt": "Sơ đồ màn hình tạo đối tượng", "caption": "Custom Audience nằm trong cấu hình đối tượng thống nhất của Ad set."},
+        {"file": "02-custom-audience-sources.png", "alt": "Sơ đồ các nguồn Custom Audience", "caption": "Nguồn của bạn và Nguồn trên Meta có yêu cầu thiết lập khác nhau."},
+        {"file": "03-lookalike-builder.png", "alt": "Sơ đồ tạo Lookalike", "caption": "Ghi rõ nguồn và dải như 0–1%, không gọi đó là mức giống nhau 1%."}
+      ]
+    },
+    "placements": {
+      "eyebrow": "VỊ TRÍ QUẢNG CÁO",
+      "title": "Tách thiết bị, nền tảng và vị trí hiển thị",
+      "summary": "Vị trí quảng cáo trong Meta được xem theo từng lớp: thiết bị, nền tảng, vị trí hiển thị và hệ điều hành khi lựa chọn này khả dụng.",
+      "key_points": [
+        "Thiết bị, nền tảng và vị trí hiển thị là ba quyết định khác nhau.",
+        "Feed, Reels và Kết quả tìm kiếm phải thuộc nền tảng Facebook khi Facebook được chọn.",
+        "Lựa chọn khả dụng phụ thuộc mục tiêu, nơi chuyển đổi, creative, tài khoản và cập nhật của Meta."
+      ],
+      "reasoning_steps": [
+        "Đọc loại media và nơi chuyển đổi trước khi đề xuất placement.",
+        "Chọn thiết bị rồi nền tảng, sau đó mới chọn vị trí thuộc từng nền tảng.",
+        "Kiểm tra Android/iOS và phiên bản hệ điều hành nếu Meta hiển thị lựa chọn này.",
+        "Nếu một tổ hợp không khả dụng, xem lại giới hạn của mục tiêu và creative trước khi thay đổi."
+      ],
+      "suggested_prompts": [
+        "Đề xuất placement cho các creative đang chọn và giải thích vì sao.",
+        "Soạn cấu hình chỉ Facebook trên di động, ưu tiên Feed, Reels và Kết quả tìm kiếm."
+      ],
+      "illustrations": [
+        {"file": "06-placement-planning.png", "alt": "Sơ đồ lập vị trí quảng cáo theo bốn lớp", "caption": "Đi từ thiết bị → nền tảng → vị trí → note hệ điều hành."}
+      ]
+    },
+    "budgets": {
+      "eyebrow": "NGÂN SÁCH",
+      "title": "Phân biệt tiền, giá thầu và tần suất",
+      "summary": "Ngân sách Campaign/Ad set, loại Daily/Lifetime, chiến lược giá thầu và kiểm soát tần suất là các quyết định tách biệt.",
+      "key_points": [
+        "Campaign budget phân bổ giữa các ad set; ad set budget kiểm soát tiền từng nhóm.",
+        "Mục tiêu chi phí và giới hạn giá thầu không phải số tiền ngân sách.",
+        "Mục tiêu/giới hạn tần suất cần số lần, khoảng ngày và lý do; 2 lần/7 ngày chỉ là ví dụ."
+      ],
+      "reasoning_steps": [
+        "Xác định cấp ngân sách, loại ngân sách, tiền tệ và lịch.",
+        "Chọn chiến lược giá thầu theo mục tiêu hiệu quả, không tự đặt giá trị.",
+        "Chỉ đề xuất tần suất khi cấu hình chiến dịch hỗ trợ và có lý do nghiệp vụ.",
+        "Đối chiếu lại lựa chọn thực tế Meta đang cung cấp cho mục tiêu và tài khoản quảng cáo."
+      ],
+      "suggested_prompts": [
+        "Kiểm tra ngân sách kế hoạch hiện tại và chỉ ra phần nào đang đặt ở Campaign hay Ad set.",
+        "Tư vấn giới hạn tần suất cho chiến dịch nhận biết này nhưng không tự đặt con số."
+      ],
+      "illustrations": [
+        {"file": "04-budget-and-bidding.png", "alt": "Sơ đồ ngân sách và giá thầu", "caption": "Cấp ngân sách và chiến lược giá thầu là hai lớp riêng."},
+        {"file": "05-campaign-frequency-control.png", "alt": "Sơ đồ kiểm soát tần suất chiến dịch", "caption": "Mục tiêu là trung bình mong muốn; Giới hạn là mức tối đa mong muốn theo khoảng ngày."}
+      ]
+    },
+    "reviews": {
+      "eyebrow": "CẤU TRÚC QUẢNG CÁO",
+      "title": "Kiểm tra đúng thiết lập ở từng cấp Meta",
+      "summary": "Đọc cấu trúc Campaign → Ad set → Ad giúp phát hiện thiết lập đặt sai cấp và hiểu vì sao nhiều quảng cáo được gom chung hoặc phải tách nhóm.",
+      "key_points": [
+        "Campaign: mục tiêu, buying type, ngân sách chiến dịch, chiến lược giá thầu và tần suất khi khả dụng.",
+        "Ad set: nơi chuyển đổi, mục tiêu hiệu quả, đối tượng, vị trí quảng cáo, lịch và ngân sách nhóm.",
+        "Ad: Trang đại diện, bài viết hoặc creative, định dạng media và các thành phần quảng cáo."
+      ],
+      "reasoning_steps": [
+        "Đối chiếu mục tiêu Campaign với nơi chuyển đổi và mục tiêu hiệu quả của từng Ad set.",
+        "Kiểm tra các Ad trong cùng Ad set có dùng chung audience, placement, lịch và cách tối ưu hay không.",
+        "Kiểm tra budget nằm đúng cấp Campaign hoặc Ad set và không bị tính lặp.",
+        "Kiểm tra bài viết, danh tính Trang và định dạng media của từng Ad."
+      ],
+      "suggested_prompts": [
+        "Kiểm tra cấu trúc này theo ba cấp Campaign, Ad set và Ad của Meta.",
+        "Chỉ ra quảng cáo nào không nên gom chung Ad set và giải thích lý do."
+      ],
+      "illustrations": [
+        {"file": "07-review-delivery-workflow.png", "alt": "Sơ đồ ba cấp quảng cáo và trạng thái phân phối Meta", "caption": "Campaign xác định mục tiêu; Ad set xác định cách phân phối; Ad chứa nội dung quảng cáo."}
+      ]
+    },
+    "delivery": {
+      "eyebrow": "KIỂM TRA PHÂN PHỐI",
+      "title": "Hiểu trạng thái và nguyên nhân không phân phối",
+      "summary": "Meta phân biệt trạng thái được cấu hình với trạng thái hiệu lực chịu ảnh hưởng từ Campaign, Ad set, Ad và quá trình xét duyệt. Cần đọc nguyên nhân Meta cung cấp trước khi chỉnh thiết lập.",
+      "key_points": [
+        "Ad có thể không phân phối khi chính nó hoặc Campaign/Ad set cha đang tạm dừng.",
+        "Đang xét duyệt khác với lỗi cấu hình hoặc bị từ chối theo chính sách.",
+        "Trạng thái hoạt động không bảo đảm có phân phối; còn phụ thuộc ngân sách, lịch, đối tượng, đấu giá và chất lượng."
+      ],
+      "reasoning_steps": [
+        "Kiểm tra trạng thái Campaign trước, sau đó đến Ad set và Ad.",
+        "Phân biệt tạm dừng, đang xét duyệt, cảnh báo, lỗi và từ chối.",
+        "Đọc lý do hoặc chẩn đoán Meta hiển thị thay vì suy đoán nguyên nhân.",
+        "Chỉ thay đổi đúng cấp đang gây cản trở và kiểm tra lại sau khi Meta cập nhật trạng thái."
+      ],
+      "suggested_prompts": [
+        "Giải thích các trạng thái phân phối Meta đang hiển thị và ưu tiên thứ tự kiểm tra.",
+        "Phân biệt quảng cáo đang xét duyệt, bị tạm dừng, lỗi cấu hình và bị từ chối."
+      ],
+      "illustrations": [
+        {"file": "07-review-delivery-workflow.png", "alt": "Sơ đồ ba cấp quảng cáo và trạng thái phân phối Meta", "caption": "Trạng thái hiệu lực của Ad có thể chịu ảnh hưởng từ Campaign, Ad set và quá trình xét duyệt Meta."}
+      ]
+    }
+  }
+}

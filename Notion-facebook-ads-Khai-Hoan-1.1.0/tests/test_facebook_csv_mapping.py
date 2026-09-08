@@ -12,7 +12,7 @@ class FacebookCsvMappingTests(unittest.TestCase):
         ]
         values = {
             "Tên nhóm QC": "Tương tác | Trên quảng cáo | Lượt xem video",
-            "Mẫu đối tượng": "Khách lạnh Phan Thiết",
+            "Mẫu đối tượng": "Phểu người dùng Phan Thiết",
         }
         selected, matched = tool.choose_template_row(values, sample_rows, sample_rows[0])
         self.assertTrue(matched)

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-labelledby="title desc">
+  <title id="title">Sơ đồ đào tạo kiểm soát tần suất chiến dịch</title>
+  <desc id="desc">Phân biệt chế độ Mục tiêu và Giới hạn, với ví dụ hai lần trong bảy ngày.</desc>
+  <rect width="1200" height="760" fill="#eef4fb"/>
+  <rect x="70" y="45" width="1060" height="665" rx="22" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+  <text x="110" y="100" font-family="Arial, sans-serif" font-size="30" font-weight="700" fill="#0f172a">Kiểm soát tần suất chiến dịch</text>
+  <text x="110" y="137" font-family="Arial, sans-serif" font-size="17" fill="#475569">Thiết lập cấp Campaign · quan sát với ngân sách chiến dịch ở Nhận biết / Lượt tương tác</text>
+
+  <rect x="110" y="175" width="980" height="70" rx="14" fill="#e0f2fe" stroke="#38bdf8"/>
+  <text x="140" y="218" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#075985">Bật kiểm soát tần suất</text>
+  <rect x="990" y="194" width="64" height="32" rx="16" fill="#168bd2"/>
+  <circle cx="1038" cy="210" r="13" fill="#ffffff"/>
+
+  <rect x="110" y="275" width="455" height="215" rx="16" fill="#f8fafc" stroke="#94a3b8"/>
+  <circle cx="145" cy="315" r="13" fill="#ffffff" stroke="#64748b" stroke-width="2"/>
+  <text x="175" y="323" font-family="Arial, sans-serif" font-size="22" font-weight="700" fill="#0f172a">Mục tiêu</text>
+  <text x="140" y="365" font-family="Arial, sans-serif" font-size="17" fill="#475569">Số lần trung bình mong muốn mỗi người</text>
+  <text x="140" y="395" font-family="Arial, sans-serif" font-size="17" fill="#475569">nhìn thấy quảng cáo trong một khoảng ngày.</text>
+  <rect x="140" y="430" width="365" height="38" rx="8" fill="#eff6ff"/>
+  <text x="160" y="455" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#1e40af">Mục tiêu trung bình · không phải trần cứng</text>
+
+  <rect x="610" y="275" width="480" height="215" rx="16" fill="#eff6ff" stroke="#3b82f6" stroke-width="2"/>
+  <circle cx="645" cy="315" r="13" fill="#ffffff" stroke="#168bd2" stroke-width="2"/>
+  <circle cx="645" cy="315" r="7" fill="#168bd2"/>
+  <text x="675" y="323" font-family="Arial, sans-serif" font-size="22" font-weight="700" fill="#0f172a">Giới hạn</text>
+  <text x="640" y="365" font-family="Arial, sans-serif" font-size="17" fill="#475569">Số lần tối đa mong muốn mỗi người</text>
+  <text x="640" y="395" font-family="Arial, sans-serif" font-size="17" fill="#475569">nhìn thấy quảng cáo trong một khoảng ngày.</text>
+  <rect x="640" y="425" width="95" height="45" rx="8" fill="#ffffff" stroke="#94a3b8"/>
+  <text x="678" y="454" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#0f172a">2</text>
+  <text x="750" y="454" font-family="Arial, sans-serif" font-size="17" fill="#334155">lần /</text>
+  <rect x="810" y="425" width="95" height="45" rx="8" fill="#ffffff" stroke="#94a3b8"/>
+  <text x="848" y="454" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#0f172a">7</text>
+  <text x="920" y="454" font-family="Arial, sans-serif" font-size="17" fill="#334155">ngày</text>
+
+  <rect x="110" y="525" width="980" height="105" rx="14" fill="#fff7ed" stroke="#fdba74"/>
+  <text x="140" y="561" font-family="Arial, sans-serif" font-size="18" font-weight="700" fill="#9a3412">AI phải ghi đủ: chế độ + số lần + khoảng ngày + lý do</text>
+  <text x="140" y="594" font-family="Arial, sans-serif" font-size="16" fill="#7c2d12">Không mặc định 2 lần / 7 ngày. Không nhầm tần suất với ngân sách hoặc giới hạn giá thầu.</text>
+  <text x="140" y="619" font-family="Arial, sans-serif" font-size="16" fill="#7c2d12">Tool hiện chỉ ghi note bàn giao; Ads thủ xác nhận khả dụng và thiết lập trên Meta.</text>
+
+  <text x="70" y="744" font-family="Arial, sans-serif" font-size="14" fill="#64748b">Sơ đồ tái dựng phục vụ đào tạo · Không phải ảnh chụp Meta · 2026-08-19</text>
+</svg>

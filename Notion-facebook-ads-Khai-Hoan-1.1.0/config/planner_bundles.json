@@ -270,6 +270,7 @@
   "adSetBundles": [
     {
       "code": "SALE_WEB_APP",
+      "funnelStage": "hot",
       "campaignBundleCode": "SALES_BASE",
       "name": "Nhiều vị trí - Trang web và ứng dụng",
       "summary": "Doanh số qua website và ứng dụng; yêu cầu đã có tập dữ liệu thu thập được trước.",
@@ -288,6 +289,7 @@
     },
     {
       "code": "SALE_WEB_SHOP",
+      "funnelStage": "hot",
       "campaignBundleCode": "SALES_BASE",
       "name": "Nhiều vị trí - Trang web và tại cửa hàng",
       "summary": "Doanh số qua website và cửa hàng; yêu cầu đã có tập dữ liệu thu thập được trước.",
@@ -306,6 +308,7 @@
     },
     {
       "code": "SALE_WEB_APP_STORE",
+      "funnelStage": "hot",
       "campaignBundleCode": "SALES_BASE",
       "name": "Nhiều vị trí - Trang web, ứng dụng và tại cửa hàng thực",
       "summary": "Doanh số qua website, ứng dụng và cửa hàng thực; yêu cầu đã có tập dữ liệu thu thập được trước.",
@@ -324,6 +327,7 @@
     },
     {
       "code": "SALE_WEB_CALL",
+      "funnelStage": "hot",
       "campaignBundleCode": "SALES_BASE",
       "name": "Nhiều vị trí - Trang web và cuộc gọi",
       "summary": "Doanh số qua website hoặc cuộc gọi, mục tiêu hiệu quả bị khóa là tối đa hóa số lượt chuyển đổi.",
@@ -343,6 +347,7 @@
     },
     {
       "code": "SALE_WEBSITE_LPV",
+      "funnelStage": "warm",
       "campaignBundleCode": "SALES_BASE",
       "name": "Trang web - Tối đa hóa số lượt xem trang đích",
       "summary": "Một vị trí là Trang web, mục tiêu là tối đa hóa số lượt xem trang đích.",
@@ -360,6 +365,7 @@
     },
     {
       "code": "SALE_WEBSITE_CONVERSIONS",
+      "funnelStage": "hot",
       "campaignBundleCode": "SALES_BASE",
       "name": "Trang web - Tối đa hóa số lượt chuyển đổi",
       "summary": "Doanh số qua website, dùng mục tiêu chuyển đổi tổng quát.",
@@ -377,6 +383,7 @@
     },
     {
       "code": "SALE_WEBSITE_VALUE",
+      "funnelStage": "hot",
       "campaignBundleCode": "SALES_BASE",
       "name": "Trang web - Tối đa hóa giá trị của lượt chuyển đổi",
       "summary": "Doanh số qua website, ưu tiên giá trị của lượt chuyển đổi khi có đủ dữ liệu.",
@@ -394,6 +401,7 @@
     },
     {
       "code": "SALE_WEBSITE_LINK_CLICKS",
+      "funnelStage": "hot",
       "campaignBundleCode": "SALES_BASE",
       "name": "Trang web - Tối đa hóa số lượt click vào liên kết",
       "summary": "Một vị trí là Trang web, mục tiêu là tối đa hóa số lượt click vào liên kết.",
@@ -411,6 +419,7 @@
     },
     {
       "code": "SALE_WEBSITE_DAILY_REACH",
+      "funnelStage": "hot",
       "campaignBundleCode": "SALES_BASE",
       "name": "Trang web - Tối đa hóa số người tiếp cận hằng ngày",
       "summary": "Một vị trí là Trang web, mục tiêu là tối đa hóa số người tiếp cận hằng ngày.",
@@ -428,6 +437,7 @@
     },
     {
       "code": "SALE_WEBSITE_IMPRESSIONS",
+      "funnelStage": "hot",
       "campaignBundleCode": "SALES_BASE",
       "name": "Trang web - Tối đa hóa số lượt hiển thị",
       "summary": "Một vị trí là Trang web, mục tiêu là tối đa hóa số lượt hiển thị.",
@@ -445,6 +455,7 @@
     },
     {
       "code": "SALE_APP_PURCHASES",
+      "funnelStage": "hot",
       "campaignBundleCode": "SALES_BASE",
       "name": "Ứng dụng - Tối đa hóa số lượt mua",
       "summary": "Một vị trí là Ứng dụng trong campaign Doanh số; chỉ dùng khi sau này có ứng dụng.",
@@ -462,6 +473,7 @@
     },
     {
       "code": "SALE_MESSAGE_CONVERSIONS",
+      "funnelStage": "hot",
       "campaignBundleCode": "SALES_BASE",
       "name": "Đích đến của tin nhắn - Tối đa hóa số lượt chuyển đổi",
       "summary": "Doanh số qua tin nhắn, tối ưu cho lượt chuyển đổi.",
@@ -482,6 +494,7 @@
     },
     {
       "code": "SALE_MESSAGE_CONVERSATIONS",
+      "funnelStage": "warm",
       "campaignBundleCode": "SALES_BASE",
       "name": "Đích đến của tin nhắn - Tối đa hóa số cuộc trò chuyện",
       "summary": "Doanh số qua tin nhắn, tối ưu cho người có khả năng trò chuyện.",
@@ -502,6 +515,7 @@
     },
     {
       "code": "SALE_MESSAGE_PURCHASES",
+      "funnelStage": "hot",
       "campaignBundleCode": "SALES_BASE",
       "name": "Đích đến của tin nhắn - Mua hàng qua tin nhắn",
       "summary": "Doanh số qua Messenger/Instagram/WhatsApp.",
@@ -522,6 +536,7 @@
     },
     {
       "code": "SALE_MESSAGE_LINK_CLICKS",
+      "funnelStage": "hot",
       "campaignBundleCode": "SALES_BASE",
       "name": "Đích đến của tin nhắn - Tối đa hóa số lượt click vào liên kết",
       "summary": "Doanh số qua tin nhắn, tối ưu cho lượt click vào liên kết.",
@@ -542,6 +557,7 @@
     },
     {
       "code": "SALE_MESSAGE_DAILY_REACH",
+      "funnelStage": "hot",
       "campaignBundleCode": "SALES_BASE",
       "name": "Đích đến của tin nhắn - Tối đa hóa số người tiếp cận hằng ngày",
       "summary": "Doanh số qua tin nhắn, tối ưu cho tiếp cận hằng ngày.",
@@ -562,6 +578,7 @@
     },
     {
       "code": "SALE_MESSAGE_IMPRESSIONS",
+      "funnelStage": "hot",
       "campaignBundleCode": "SALES_BASE",
       "name": "Đích đến của tin nhắn - Tối đa hóa số lượt hiển thị",
       "summary": "Doanh số qua tin nhắn, tối ưu cho lượt hiển thị.",
@@ -582,6 +599,7 @@
     },
     {
       "code": "SALE_CALL",
+      "funnelStage": "hot",
       "campaignBundleCode": "SALES_BASE",
       "name": "Cuộc gọi - Tối đa hóa số cuộc gọi",
       "summary": "Doanh số qua cuộc gọi tư vấn/chốt đơn.",
@@ -600,6 +618,7 @@
     },
     {
       "code": "LEAD_WEB_FORM",
+      "funnelStage": "hot",
       "campaignBundleCode": "LEADS_BASE",
       "name": "Nhiều vị trí - Trang web và mẫu phản hồi tức thì",
       "summary": "Chuyển đổi lead qua website hoặc mẫu phản hồi tức thì.",
@@ -618,6 +637,7 @@
     },
     {
       "code": "LEAD_WEB_CALL",
+      "funnelStage": "hot",
       "campaignBundleCode": "LEADS_BASE",
       "name": "Nhiều vị trí - Trang web và cuộc gọi",
       "summary": "Chuyển đổi lead qua website hoặc cuộc gọi.",
@@ -637,6 +657,7 @@
     },
     {
       "code": "LEAD_FORM_MESSENGER",
+      "funnelStage": "hot",
       "campaignBundleCode": "LEADS_BASE",
       "name": "Nhiều vị trí - Mẫu phản hồi tức thì và Messenger",
       "summary": "Chuyển đổi lead qua mẫu phản hồi tức thì hoặc Messenger.",
@@ -657,6 +678,7 @@
     },
     {
       "code": "LEAD_WEBSITE_MAX_LEADS",
+      "funnelStage": "hot",
       "campaignBundleCode": "LEADS_BASE",
       "name": "Trang web - Tăng tối đa khách hàng tiềm năng",
       "summary": "Một vị trí là Trang web, mục tiêu là tăng tối đa số khách hàng tiềm năng.",
@@ -674,6 +696,7 @@
     },
     {
       "code": "LEAD_WEBSITE_LPV",
+      "funnelStage": "warm",
       "campaignBundleCode": "LEADS_BASE",
       "name": "Trang web - Xem trang đích",
       "summary": "Một vị trí là Trang web, mục tiêu là tối đa hóa số lượt xem trang đích.",
@@ -691,6 +714,7 @@
     },
     {
       "code": "LEAD_WEBSITE_LINK_CLICKS",
+      "funnelStage": "hot",
       "campaignBundleCode": "LEADS_BASE",
       "name": "Trang web - Click liên kết",
       "summary": "Một vị trí là Trang web, mục tiêu là tối đa hóa số lượt click vào liên kết.",
@@ -708,6 +732,7 @@
     },
     {
       "code": "LEAD_WEBSITE_DAILY_REACH",
+      "funnelStage": "hot",
       "campaignBundleCode": "LEADS_BASE",
       "name": "Trang web - Tiếp cận hằng ngày",
       "summary": "Một vị trí là Trang web, mục tiêu là tối đa hóa số người tiếp cận hằng ngày.",
@@ -725,6 +750,7 @@
     },
     {
       "code": "LEAD_WEBSITE_IMPRESSIONS",
+      "funnelStage": "hot",
       "campaignBundleCode": "LEADS_BASE",
       "name": "Trang web - Lượt hiển thị",
       "summary": "Một vị trí là Trang web, mục tiêu là tối đa hóa số lượt hiển thị.",
@@ -742,6 +768,7 @@
     },
     {
       "code": "LEAD_INSTANT_FORM_MAX_LEADS",
+      "funnelStage": "hot",
       "campaignBundleCode": "LEADS_BASE",
       "name": "Mẫu phản hồi tức thì - Khách hàng tiềm năng",
       "summary": "Một vị trí là Mẫu phản hồi tức thì, mục tiêu là tối đa hóa số khách hàng tiềm năng.",
@@ -760,6 +787,7 @@
     },
     {
       "code": "LEAD_INSTANT_FORM_QUALIFIED",
+      "funnelStage": "hot",
       "campaignBundleCode": "LEADS_BASE",
       "name": "Mẫu phản hồi tức thì - Khách hàng tiềm năng đủ điều kiện",
       "summary": "Một vị trí là Mẫu phản hồi tức thì, mục tiêu là tăng tối đa số khách hàng tiềm năng đủ điều kiện.",
@@ -778,6 +806,7 @@
     },
     {
       "code": "LEAD_MESSENGER",
+      "funnelStage": "hot",
       "campaignBundleCode": "LEADS_BASE",
       "name": "Một vị trí - Messenger",
       "summary": "Chuyển mọi người đến Messenger để tạo khách hàng tiềm năng.",
@@ -798,6 +827,7 @@
     },
     {
       "code": "LEAD_INSTAGRAM",
+      "funnelStage": "hot",
       "campaignBundleCode": "LEADS_BASE",
       "name": "Một vị trí - Instagram",
       "summary": "Chuyển mọi người đến Instagram để tạo khách hàng tiềm năng.",
@@ -818,6 +848,7 @@
     },
     {
       "code": "LEAD_WHATSAPP",
+      "funnelStage": "hot",
       "campaignBundleCode": "LEADS_BASE",
       "name": "Một vị trí - WhatsApp",
       "summary": "Chuyển mọi người đến WhatsApp để tạo khách hàng tiềm năng.",
@@ -838,6 +869,7 @@
     },
     {
       "code": "LEAD_CALL",
+      "funnelStage": "hot",
       "campaignBundleCode": "LEADS_BASE",
       "name": "Một vị trí - Cuộc gọi",
       "summary": "Thu hút cuộc gọi cho doanh nghiệp.",
@@ -856,6 +888,7 @@
     },
     {
       "code": "LEAD_APP",
+      "funnelStage": "hot",
       "campaignBundleCode": "LEADS_BASE",
       "name": "Một vị trí - Ứng dụng",
       "summary": "Chuyển mọi người đến ứng dụng để tạo khách hàng tiềm năng.",
@@ -873,6 +906,7 @@
     },
     {
       "code": "AWR_REACH",
+      "funnelStage": "cold",
       "campaignBundleCode": "AWARENESS_BASE",
       "name": "Người tiếp cận quảng cáo (Reach)",
       "summary": "Mục tiêu hiệu quả là tối đa hóa số người tiếp cận quảng cáo.",
@@ -890,6 +924,7 @@
     },
     {
       "code": "AWR_IMPRESSIONS",
+      "funnelStage": "cold",
       "campaignBundleCode": "AWARENESS_BASE",
       "name": "Lượt hiển thị (Impressions)",
       "summary": "Mục tiêu hiệu quả là tối đa hóa số lượt hiển thị.",
@@ -907,6 +942,7 @@
     },
     {
       "code": "AWR_AD_RECALL",
+      "funnelStage": "cold",
       "campaignBundleCode": "AWARENESS_BASE",
       "name": "Cải thiện khả năng nhớ đến quảng cáo (Ad Recall)",
       "summary": "Mục tiêu hiệu quả là tối đa hóa độ cải thiện khả năng nhớ đến quảng cáo.",
@@ -924,6 +960,7 @@
     },
     {
       "code": "AWR_VIDEO_THRUPLAY",
+      "funnelStage": "cold",
       "campaignBundleCode": "AWARENESS_BASE",
       "name": "Lượt xem video - ThruPlay",
       "summary": "Mục tiêu hiệu quả là tối đa hóa số lượt xem ThruPlay.",
@@ -941,6 +978,7 @@
     },
     {
       "code": "AWR_VIDEO_2S_CONTINUOUS",
+      "funnelStage": "cold",
       "campaignBundleCode": "AWARENESS_BASE",
       "name": "Lượt xem video - 2 giây liên tục",
       "summary": "Mục tiêu hiệu quả là tối đa hóa số lượt phát video liên tục trong tối thiểu 2 giây.",
@@ -958,6 +996,7 @@
     },
     {
       "code": "ENG_VIDEO_COLD",
+      "funnelStage": "cold",
       "campaignBundleCode": "ENG_BASE",
       "name": "Lượt xem video (Video Views)",
       "summary": "Loại tương tác là Lượt xem video.",
@@ -980,6 +1019,7 @@
     },
     {
       "code": "ENG_VIDEO_2S_CONTINUOUS",
+      "funnelStage": "cold",
       "campaignBundleCode": "ENG_BASE",
       "name": "Lượt xem video - 2 giây liên tục (Video Views - 2s Continuous)",
       "summary": "Loại tương tác là Lượt xem video, mục tiêu là phát video liên tục tối thiểu 2 giây.",
@@ -997,6 +1037,7 @@
     },
     {
       "code": "ENG_POST_COLD",
+      "funnelStage": "cold",
       "campaignBundleCode": "ENG_BASE",
       "name": "Lượt tương tác với bài viết (Post Engagement)",
       "summary": "Loại tương tác là Lượt tương tác với bài viết.",
@@ -1018,6 +1059,7 @@
     },
     {
       "code": "ENG_EVENT_RESPONSES",
+      "funnelStage": "warm",
       "campaignBundleCode": "ENG_BASE",
       "name": "Lượt phản hồi sự kiện (Event Responses)",
       "summary": "Loại tương tác là Lượt phản hồi sự kiện.",
@@ -1035,6 +1077,7 @@
     },
     {
       "code": "ENG_EVENT_POST_ENGAGEMENT",
+      "funnelStage": "cold",
       "campaignBundleCode": "ENG_BASE",
       "name": "Phản hồi sự kiện - Tương tác bài viết (Event - Post Engagement)",
       "summary": "Loại tương tác là Lượt phản hồi sự kiện, mục tiêu là tương tác với bài viết.",
@@ -1052,6 +1095,7 @@
     },
     {
       "code": "ENG_EVENT_DAILY_REACH",
+      "funnelStage": "cold",
       "campaignBundleCode": "ENG_BASE",
       "name": "Phản hồi sự kiện - Tiếp cận hằng ngày (Event - Daily Reach)",
       "summary": "Loại tương tác là Lượt phản hồi sự kiện, mục tiêu là tiếp cận mỗi người tối đa một lần mỗi ngày.",
@@ -1069,6 +1113,7 @@
     },
     {
       "code": "ENG_EVENT_IMPRESSIONS",
+      "funnelStage": "cold",
       "campaignBundleCode": "ENG_BASE",
       "name": "Phản hồi sự kiện - Lượt hiển thị (Event - Impressions)",
       "summary": "Loại tương tác là Lượt phản hồi sự kiện, mục tiêu là tối đa hóa số lượt hiển thị.",
@@ -1086,6 +1131,7 @@
     },
     {
       "code": "ENG_REMINDERS",
+      "funnelStage": "warm",
       "campaignBundleCode": "ENG_BASE",
       "name": "Lượt đặt lời nhắc (Reminders)",
       "summary": "Loại tương tác là Lượt đặt lời nhắc.",
@@ -1103,6 +1149,7 @@
     },
     {
       "code": "ENG_MESSAGE_CONVERSATIONS",
+      "funnelStage": "warm",
       "campaignBundleCode": "ENG_BASE",
       "name": "Tin nhắn - Cuộc trò chuyện (Messaging - Conversations)",
       "summary": "Tối ưu để có nhiều cuộc trò chuyện qua tin nhắn nhất.",
@@ -1123,6 +1170,7 @@
     },
     {
       "code": "ENG_MESSAGE_LEADS",
+      "funnelStage": "hot",
       "campaignBundleCode": "ENG_BASE",
       "name": "Tin nhắn - Khách hàng tiềm năng (Messaging - Leads)",
       "summary": "Tối ưu để có nhiều khách hàng tiềm năng qua tin nhắn nhất.",
@@ -1143,6 +1191,7 @@
     },
     {
       "code": "ENG_MESSAGE_PURCHASES",
+      "funnelStage": "hot",
       "campaignBundleCode": "ENG_BASE",
       "name": "Tin nhắn - Lượt mua (Messaging - Purchases)",
       "summary": "Tối ưu để có nhiều lượt mua qua tin nhắn nhất.",
@@ -1163,6 +1212,7 @@
     },
     {
       "code": "ENG_MESSAGE_LINK_CLICKS",
+      "funnelStage": "warm",
       "campaignBundleCode": "ENG_BASE",
       "name": "Tin nhắn - Click vào liên kết (Messaging - Link Clicks)",
       "summary": "Tối ưu để có nhiều lượt click vào liên kết nhất.",
@@ -1183,6 +1233,7 @@
     },
     {
       "code": "ENG_CALLS",
+      "funnelStage": "hot",
       "campaignBundleCode": "ENG_BASE",
       "name": "Cuộc gọi (Calls)",
       "summary": "Vị trí chuyển đổi là Cuộc gọi.",
@@ -1201,6 +1252,7 @@
     },
     {
       "code": "ENG_WEBSITE_CONVERSIONS",
+      "funnelStage": "hot",
       "campaignBundleCode": "ENG_BASE",
       "name": "Trang web (Website)",
       "summary": "Vị trí chuyển đổi là Trang web.",
@@ -1218,6 +1270,7 @@
     },
     {
       "code": "ENG_WEBSITE_LANDING_PAGE_VIEWS",
+      "funnelStage": "warm",
       "campaignBundleCode": "ENG_BASE",
       "name": "Trang web - Xem trang đích (Website - Landing Page Views)",
       "summary": "Vị trí chuyển đổi là Trang web, mục tiêu là tối đa hóa số lượt xem trang đích.",
@@ -1235,6 +1288,7 @@
     },
     {
       "code": "ENG_WEBSITE_LINK_CLICKS",
+      "funnelStage": "warm",
       "campaignBundleCode": "ENG_BASE",
       "name": "Trang web - Click liên kết (Website - Link Clicks)",
       "summary": "Vị trí chuyển đổi là Trang web, mục tiêu là tối đa hóa số lượt click vào liên kết.",
@@ -1252,6 +1306,7 @@
     },
     {
       "code": "ENG_WEBSITE_DAILY_REACH",
+      "funnelStage": "cold",
       "campaignBundleCode": "ENG_BASE",
       "name": "Trang web - Tiếp cận hằng ngày (Website - Daily Reach)",
       "summary": "Vị trí chuyển đổi là Trang web, mục tiêu là tiếp cận mỗi người tối đa một lần mỗi ngày.",
@@ -1269,6 +1324,7 @@
     },
     {
       "code": "ENG_WEBSITE_IMPRESSIONS",
+      "funnelStage": "cold",
       "campaignBundleCode": "ENG_BASE",
       "name": "Trang web - Lượt hiển thị (Website - Impressions)",
       "summary": "Vị trí chuyển đổi là Trang web, mục tiêu là tối đa hóa số lượt hiển thị.",
@@ -1286,6 +1342,7 @@
     },
     {
       "code": "ENG_APP_ENGAGEMENT",
+      "funnelStage": "warm",
       "campaignBundleCode": "ENG_BASE",
       "name": "Ứng dụng (App)",
       "summary": "Vị trí chuyển đổi là Ứng dụng.",
@@ -1303,6 +1360,7 @@
     },
     {
       "code": "ENG_IG_FB_VISITS",
+      "funnelStage": "warm",
       "campaignBundleCode": "ENG_BASE",
       "name": "Instagram hoặc Facebook (Instagram or Facebook)",
       "summary": "Vị trí chuyển đổi là Instagram hoặc Facebook.",
@@ -1321,6 +1379,7 @@
     },
     {
       "code": "ENG_IG_FB_PAGE_LIKES",
+      "funnelStage": "warm",
       "campaignBundleCode": "ENG_BASE",
       "name": "Instagram hoặc Facebook - Thích Trang (Instagram/Facebook - Page Likes)",
       "summary": "Vị trí chuyển đổi là Instagram hoặc Facebook, mục tiêu là tối đa hóa số lượt thích Trang.",
@@ -1339,6 +1398,7 @@
     },
     {
       "code": "TRF_WEB_LPV",
+      "funnelStage": "warm",
       "campaignBundleCode": "TRAFFIC_BASE",
       "name": "Trang web - Xem trang đích (Website - Landing Page Views)",
       "summary": "Dùng khi kéo người dùng về website và ưu tiên người có khả năng xem được trang đích.",
@@ -1355,6 +1415,7 @@
     },
     {
       "code": "TRF_WEB_CLICK",
+      "funnelStage": "warm",
       "campaignBundleCode": "TRAFFIC_BASE",
       "name": "Trang web - Click liên kết (Website - Link Clicks)",
       "summary": "Dùng khi muốn tối đa số lượt click vào link đích.",
@@ -1371,6 +1432,7 @@
     },
     {
       "code": "TRF_WEB_DAILY_REACH",
+      "funnelStage": "cold",
       "campaignBundleCode": "TRAFFIC_BASE",
       "name": "Trang web - Tiếp cận hằng ngày (Website - Daily Reach)",
       "summary": "Dùng khi kéo lưu lượng về website nhưng giới hạn mỗi người nhìn thấy quảng cáo tối đa 1 lần mỗi ngày.",
@@ -1387,6 +1449,7 @@
     },
     {
       "code": "TRF_WEB_CONVERSATIONS",
+      "funnelStage": "warm",
       "campaignBundleCode": "TRAFFIC_BASE",
       "name": "Trang web - Cuộc trò chuyện (Website - Conversations)",
       "summary": "Dùng khi vị trí chuyển đổi là trang web nhưng mục tiêu hiệu quả là tối đa hóa số cuộc trò chuyện.",
@@ -1403,6 +1466,7 @@
     },
     {
       "code": "TRF_WEB_IMPRESSIONS",
+      "funnelStage": "cold",
       "campaignBundleCode": "TRAFFIC_BASE",
       "name": "Trang web - Lượt hiển thị (Website - Impressions)",
       "summary": "Dùng khi kéo lưu lượng về website nhưng ưu tiên tối đa hóa số lượt hiển thị.",
@@ -1419,6 +1483,7 @@
     },
     {
       "code": "TRF_APP_EVENTS",
+      "funnelStage": "warm",
       "campaignBundleCode": "TRAFFIC_BASE",
       "name": "Ứng dụng - Tương tác với ứng dụng (App Engagement)",
       "summary": "Dùng khi chuyển lưu lượng truy cập đến ứng dụng và ưu tiên người có khả năng tương tác với ứng dụng.",
@@ -1436,6 +1501,7 @@
     },
     {
       "code": "TRF_MESSAGE_DAILY_REACH",
+      "funnelStage": "cold",
       "campaignBundleCode": "TRAFFIC_BASE",
       "name": "Tin nhắn - Tiếp cận hằng ngày (Messaging - Daily Reach)",
       "summary": "Dùng khi chuyển lưu lượng truy cập đến tin nhắn và giới hạn mỗi người nhìn thấy quảng cáo tối đa 1 lần mỗi ngày.",
@@ -1455,6 +1521,7 @@
     },
     {
       "code": "TRF_MESSAGE_CONVO",
+      "funnelStage": "warm",
       "campaignBundleCode": "TRAFFIC_BASE",
       "name": "Tin nhắn - Cuộc trò chuyện (Messaging - Conversations)",
       "summary": "Dùng khi kéo lưu lượng truy cập về Messenger, Instagram hoặc WhatsApp.",
@@ -1474,6 +1541,7 @@
     },
     {
       "code": "TRF_MESSAGE_IMPRESSIONS",
+      "funnelStage": "cold",
       "campaignBundleCode": "TRAFFIC_BASE",
       "name": "Tin nhắn - Lượt hiển thị (Messaging - Impressions)",
       "summary": "Dùng khi chuyển lưu lượng truy cập đến tin nhắn nhưng ưu tiên tối đa hóa số lượt hiển thị.",
@@ -1493,6 +1561,7 @@
     },
     {
       "code": "TRF_PAGE_VISIT",
+      "funnelStage": "warm",
       "campaignBundleCode": "TRAFFIC_BASE",
       "name": "Instagram/Facebook - Truy cập trang (Instagram/Facebook - Page Visits)",
       "summary": "Dùng khi đẩy người dùng sang trang Facebook hoặc Instagram.",
@@ -1510,6 +1579,7 @@
     },
     {
       "code": "TRF_CALL",
+      "funnelStage": "hot",
       "campaignBundleCode": "TRAFFIC_BASE",
       "name": "Cuộc gọi - Tối đa cuộc gọi (Calls - Maximize Calls)",
       "summary": "Dùng khi muốn kéo cuộc gọi trực tiếp về doanh nghiệp.",
@@ -1535,8 +1605,8 @@
     },
     {
       "code": "DATASET_KHAI_HOAN_PIXEL",
-      "name": "Tập dữ liệu Khải Hoàn",
-      "summary": "Preset tập dữ liệu dùng cho các vị trí chuyển đổi web-related. Điền ID pixel/dataset thật trước khi import Meta.",
+      "name": "Pixel Website Khải Hoàn (Đo lường mua hàng & đăng ký)",
+      "summary": "Pixel/Dataset ghi nhận truy cập và chuyển đổi từ Website Khải Hoàn Spa/Derma.",
       "notionValues": {
         "Tập dữ liệu": ""
       }
@@ -1548,9 +1618,11 @@
       "name": "Ngân sách hằng ngày · nhập theo tiền tệ TKQC",
       "summary": "Nhập số tiền theo đơn vị cố định của tài khoản quảng cáo đang kết nối (VND hoặc USD).",
       "notionValues": {
+        "Cấp ngân sách": "Ad set",
         "Loại ngân sách": "Daily",
         "Ngân sách/ngày": "",
         "Ngân sách trọn đời": 0,
+        "Chiến lược giá thầu": "Mức cao nhất (Highest volume)",
         "Tính phí theo": "IMPRESSIONS"
       }
     },
@@ -1559,9 +1631,11 @@
       "name": "Ngân sách hằng ngày 800 PHP",
       "summary": "Thiết đặt ngân sách dùng chung cho nhóm quảng cáo.",
       "notionValues": {
+        "Cấp ngân sách": "Ad set",
         "Loại ngân sách": "Daily",
         "Ngân sách/ngày": 800,
         "Ngân sách trọn đời": 0,
+        "Chiến lược giá thầu": "Mức cao nhất (Highest volume)",
         "Tính phí theo": "IMPRESSIONS"
       }
     },
@@ -1570,9 +1644,11 @@
       "name": "Ngân sách trọn đời 50",
       "summary": "Thiết đặt ngân sách trọn đời theo template cũ.",
       "notionValues": {
+        "Cấp ngân sách": "Ad set",
         "Loại ngân sách": "Lifetime",
-        "Ngân sách trọn đời": 50,
         "Ngân sách/ngày": 0,
+        "Ngân sách trọn đời": 50,
+        "Chiến lược giá thầu": "Mức cao nhất (Highest volume)",
         "Tính phí theo": "IMPRESSIONS"
       }
     }
@@ -1616,12 +1692,22 @@
     },
     {
       "code": "PLC_FB_ALL_MOBILE",
-      "name": "Facebook mobile đầy đủ",
+      "name": "Facebook mobile feed",
       "summary": "Placement Facebook mobile mở rộng, không gồm Messenger.",
       "notionValues": {
         "Nền tảng quảng cáo": "Facebook",
-        "Vị trí Facebook": "feed, instream_video, story, search, facebook_reels, facebook_reels_overlay, notification",
-        "Vị trí Messenger": "",
+        "Vị trí Facebook": "feed, facebook_reels, search, story",
+        "Thiết bị": "Di động",
+        "Mở rộng nhắm chọn": "custom_audience: Off, lookalike: Off"
+      }
+    },
+    {
+      "code": "PLC_MSH1WWS3",
+      "name": "di động",
+      "summary": "Chỉ Facebook trên di động; gồm Bảng feed, Reels và Kết quả tìm kiếm.",
+      "notionValues": {
+        "Nền tảng quảng cáo": "Facebook",
+        "Vị trí Facebook": "feed, facebook_reels, search",
         "Thiết bị": "Di động",
         "Mở rộng nhắm chọn": "custom_audience: Off, lookalike: Off"
       }
@@ -1630,22 +1716,19 @@
   "audiencePresets": [
     {
       "code": "AUD_BROAD_PHAN_THIET",
-      "name": "Khách lạnh Phan Thiết (Broad Phan Thiet)",
+      "funnelStage": "cold",
+      "name": "Phểu người dùng Phan Thiết",
       "summary": "Tệp rộng cơ bản cho khách lạnh tại Phan Thiết.",
       "notionValues": {
-        "Mẫu đối tượng": "Khách lạnh Phan Thiết",
-        "Đối tượng tuỳ chỉnh": "",
+        "Mẫu đối tượng": "Phểu người dùng Phan Thiết",
+        "Loại tệp đối tượng": "Tệp rộng",
         "Vị trí địa lý": "Phan Thiet, Bình Thuận Province, Vietnam +25km",
+        "Tuổi kiểm soát min": 18,
+        "Ngôn ngữ": "Tiếng Việt",
         "Tuổi min": 18,
         "Tuổi max": 45,
         "Giới tính": "Nữ",
-        "Ngôn ngữ": "Tiếng Việt",
-        "Thiết bị": "Di động",
-        "Nền tảng quảng cáo": "Facebook + Messenger",
-        "Vị trí Facebook": "feed, story, search, facebook_reels",
-        "Vị trí Messenger": "story",
-        "Mở rộng tệp": "Tắt",
-        "Mở rộng nhắm chọn": "custom_audience: Off, lookalike: Off"
+        "Loại trừ đối tượng": "120241583371660657:Đã tương tác bài viết và nhắn tin"
       },
       "notes": [
         "Dùng chung cho các nhóm prospecting cơ bản.",
@@ -1654,22 +1737,20 @@
     },
     {
       "code": "AUD_ENGAGED_PAGE_365D",
-      "name": "Đã tương tác page 365 ngày (Engaged Page 365D)",
+      "funnelStage": "warm",
+      "name": "Đã tương tác page 365 ngày (Phểu tầng 2)",
       "summary": "Tệp remarketing cho người đã tương tác với page trong 1 năm.",
       "notionValues": {
-        "Mẫu đối tượng": "Đã tương tác Page 1 năm",
-        "Đối tượng tuỳ chỉnh": "120246010546010657:Đã tt với trang 1 năm",
+        "Mẫu đối tượng": "Đã tương tác page 365 ngày (Phểu tầng 2)",
+        "Loại tệp đối tượng": "Đối tượng tùy chỉnh",
         "Vị trí địa lý": "Phan Thiet, Bình Thuận Province, Vietnam +25km",
+        "Tuổi kiểm soát min": 18,
+        "Ngôn ngữ": "Tiếng Việt",
+        "Đối tượng tuỳ chỉnh": "120241583371660657:Đã tương tác bài viết và nhắn tin",
         "Tuổi min": 18,
         "Tuổi max": 45,
         "Giới tính": "Nữ",
-        "Ngôn ngữ": "Tiếng Việt",
-        "Thiết bị": "Di động",
-        "Nền tảng quảng cáo": "Facebook + Messenger",
-        "Vị trí Facebook": "feed, story, search, facebook_reels",
-        "Vị trí Messenger": "story",
-        "Mở rộng tệp": "Tắt",
-        "Mở rộng nhắm chọn": "custom_audience: Off, lookalike: Off"
+        "Loại trừ đối tượng": "120246011914780657:Đã gửi tin nhắn 1 năm"
       },
       "notes": [
         "Dùng cho các nhóm social proof hoặc nhắc lại người đã từng tương tác page."
@@ -1677,25 +1758,49 @@
     },
     {
       "code": "AUD_MESSAGE_365D",
-      "name": "Đã gửi tin nhắn 365 ngày (Message 365D)",
+      "funnelStage": "hot",
+      "name": "remaketing và phểu tầng 3",
       "summary": "Tệp remarketing cho người đã gửi tin nhắn trong 1 năm.",
       "notionValues": {
-        "Mẫu đối tượng": "Đã gửi tin nhắn 1 năm",
-        "Đối tượng tuỳ chỉnh": "120246011914780657:Đã gửi tin nhắn 1 năm",
+        "Mẫu đối tượng": "remaketing và phểu tầng 3",
+        "Loại tệp đối tượng": "Đối tượng tùy chỉnh",
         "Vị trí địa lý": "Phan Thiet, Bình Thuận Province, Vietnam +25km",
+        "Tuổi kiểm soát min": 18,
+        "Ngôn ngữ": "Tiếng Việt",
+        "Đối tượng tuỳ chỉnh": "120246011914780657:Đã gửi tin nhắn 1 năm",
         "Tuổi min": 18,
         "Tuổi max": 45,
-        "Giới tính": "Nữ",
-        "Ngôn ngữ": "Tiếng Việt",
-        "Thiết bị": "Di động",
-        "Nền tảng quảng cáo": "Facebook + Messenger",
-        "Vị trí Facebook": "feed, story, search, facebook_reels",
-        "Vị trí Messenger": "story",
-        "Mở rộng tệp": "Tắt",
-        "Mở rộng nhắm chọn": "custom_audience: Off, lookalike: Off"
+        "Giới tính": "Nữ"
       },
       "notes": [
         "Ưu tiên dùng cho nhóm kéo lại người đã nhắn tin hoặc upsell."
+      ]
+    }
+  ],
+  "funnelBlueprints": [
+    {
+      "code": "FUNNEL_MSG_3T",
+      "name": "Phễu tin nhắn 3 tầng",
+      "summary": "Nhận biết → tương tác → nhắn tin, có sẵn ghi chú chuỗi loại trừ.",
+      "stages": [
+        {
+          "funnelStage": "cold",
+          "campaignCode": "ENG_BASE",
+          "adsetCode": "ENG_VIDEO_COLD",
+          "audienceCode": "AUD_BROAD_PHAN_THIET"
+        },
+        {
+          "funnelStage": "warm",
+          "campaignCode": "ENG_BASE",
+          "adsetCode": "ENG_EVENT_RESPONSES",
+          "audienceCode": "AUD_ENGAGED_PAGE_365D"
+        },
+        {
+          "funnelStage": "hot",
+          "campaignCode": "ENG_BASE",
+          "adsetCode": "ENG_MESSAGE_LEADS",
+          "audienceCode": "AUD_MESSAGE_365D"
+        }
       ]
     }
   ]

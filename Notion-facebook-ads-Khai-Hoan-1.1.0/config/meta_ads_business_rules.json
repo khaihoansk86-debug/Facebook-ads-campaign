@@ -1,0 +1,185 @@
+{
+  "schema_version": 1,
+  "knowledge_version": "1.4.2",
+  "reviewed_at": "2026-08-21",
+  "meta_compiler": {
+    "compiler_version": "1.0.0",
+    "campaign_objectives": {
+      "AWARENESS_BASE": "OUTCOME_AWARENESS",
+      "ENG_BASE": "OUTCOME_ENGAGEMENT",
+      "TRAFFIC_BASE": "OUTCOME_TRAFFIC",
+      "LEADS_BASE": "OUTCOME_LEADS",
+      "SALES_BASE": "OUTCOME_SALES"
+    },
+    "adset_contracts": {
+      "ENG_POST_COLD": {
+        "performance_goal": "Tối đa hóa lượt tương tác với bài viết",
+        "optimization_goals": ["POST_ENGAGEMENT"],
+        "billing_events": ["IMPRESSIONS"],
+        "destination_types": ["ON_POST"]
+      },
+      "ENG_VIDEO_COLD": {
+        "performance_goal": "Tối đa hóa số lượt xem ThruPlay",
+        "optimization_goals": ["THRUPLAY"],
+        "billing_events": ["IMPRESSIONS"],
+        "destination_types": ["ON_VIDEO"]
+      },
+      "ENG_MESSAGE_CONVERSATIONS": {
+        "performance_goal": "Tối đa hóa số cuộc trò chuyện",
+        "optimization_goals": ["CONVERSATIONS"],
+        "billing_events": ["IMPRESSIONS"]
+      },
+      "LEAD_MESSENGER": {
+        "performance_goal": "Tối đa hóa số khách hàng tiềm năng",
+        "optimization_goals": ["LEAD_GENERATION"],
+        "billing_events": ["IMPRESSIONS"],
+        "destination_types": ["MESSENGER"],
+        "template_overrides": {
+          "optimization_goal": "LEAD_GENERATION",
+          "billing_event": "IMPRESSIONS",
+          "destination_type": "MESSENGER"
+        }
+      }
+    }
+  },
+  "audience_builder": {
+    "standard_components": [
+      "custom_audience_include",
+      "custom_audience_exclude",
+      "location",
+      "age",
+      "gender",
+      "detailed_targeting",
+      "language"
+    ],
+    "create_new_options": ["custom_audience", "lookalike_audience"]
+  },
+  "custom_audience_sources": {
+    "your_sources": ["website", "customer_list", "app_activity", "offline_activity", "catalog"],
+    "meta_sources": [
+      "video",
+      "instagram_profile",
+      "lead_form",
+      "event",
+      "instant_experience",
+      "facebook_page",
+      "shopping",
+      "facebook_listing"
+    ]
+  },
+  "lookalike_audience": {
+    "source_selector": ["eligible_data_source", "existing_eligible_audience"],
+    "create_source_options": ["custom_audience", "value_based_custom_audience"],
+    "page_source_chain": ["facebook_page", "page_based_custom_audience", "lookalike_source"],
+    "size_range_percent": {"min": 0, "max": 10},
+    "one_percent_meaning": "The 0-1% population band ranked most similar to the source; not a 1% similarity score.",
+    "location_policy": "Use ad set location in the interface recorded on 2026-08-18; do not require country selection during Lookalike creation."
+  },
+  "budget_and_bidding": {
+    "budget_scopes": ["campaign", "adset"],
+    "budget_types": ["daily", "lifetime"],
+    "adset_budget_sharing": {
+      "optional": true,
+      "maximum_share_percent_described_by_ui": 20
+    },
+    "campaign_bid_strategy_choices": [
+      "highest_volume",
+      "cost_per_result_goal",
+      "other_bid_cap"
+    ],
+    "campaign_frequency_control": {
+      "observed_with_campaign_budget": true,
+      "observed_objectives": ["awareness", "engagement"],
+      "modes": ["target", "cap"],
+      "required_values": ["impressions", "interval_days"],
+      "example_only": {"mode": "cap", "impressions": 2, "interval_days": 7},
+      "availability_requires_operator_confirmation": true
+    },
+    "implementation_status": {
+      "campaign_budget_publish": false,
+      "adset_budget_publish": true,
+      "adset_budget_sharing_selection": false,
+      "highest_volume_mapping": true,
+      "advanced_bid_strategy_mapping": false,
+      "campaign_frequency_control_publish": false
+    }
+  },
+  "placement_planning": {
+    "layers": ["device", "platform", "position", "operating_system_handoff_note"],
+    "observed_device_choices": ["all", "mobile"],
+    "platforms": ["facebook", "instagram", "messenger", "audience_network"],
+    "common_facebook_positions_observed": ["feed", "reels", "search_results"],
+    "availability_requires_operator_confirmation": true,
+    "operating_system_note_publish": false
+  },
+  "inference_rules": [
+    {
+      "id": "AUD-001",
+      "rule": "Location, age, gender and detailed targeting are standard audience conditions; do not call the whole setup a Custom Audience."
+    },
+    {
+      "id": "AUD-002",
+      "rule": "A Custom Audience used only for exclusion does not become the single type of the whole audience setup."
+    },
+    {
+      "id": "AUD-003",
+      "rule": "A setup may combine standard conditions, included Custom Audiences and excluded Custom Audiences."
+    },
+    {
+      "id": "AUD-004",
+      "rule": "A Lookalike requires an eligible source and an explicit size band. In the interface recorded on 2026-08-18, location comes from the ad set. Unknown values must be requested or marked for operator confirmation."
+    },
+    {
+      "id": "AUD-005",
+      "rule": "A Page-engagement Lookalike normally uses a Page-based Custom Audience as its source; do not claim that a raw Page is always directly selectable."
+    },
+    {
+      "id": "AUD-006",
+      "rule": "A 0-1% Lookalike is the population band ranked most similar to the source, not a one-percent similarity score. Larger bands are broader."
+    },
+    {
+      "id": "BUD-001",
+      "rule": "Budget scope, budget type, amount/currency and schedule are separate decisions. Campaign budget is stored at campaign level; ad set budget is stored per ad set."
+    },
+    {
+      "id": "BUD-002",
+      "rule": "When ad set budget sharing is enabled, the UI says Meta may share up to 20% with other ad sets in the campaign. Do not treat this as full campaign budget."
+    },
+    {
+      "id": "BID-001",
+      "rule": "Highest volume, cost per result goal and bid cap are distinct bid strategies. Target cost or bid cap values are not budgets."
+    },
+    {
+      "id": "BID-002",
+      "rule": "The current tool only publishes daily or lifetime budget at ad set level and does not have tested mappings for campaign budget, budget sharing selection or advanced bid strategies. AI must mark these as operator handoff."
+    },
+    {
+      "id": "FREQ-001",
+      "rule": "Campaign frequency control is separate from budget and bid strategy. The observed campaign-budget interface exposes Target and Cap modes for Awareness and Engagement; actual availability must be confirmed by the operator."
+    },
+    {
+      "id": "FREQ-002",
+      "rule": "Target means a desired average repetition over an interval; Cap means a desired maximum repetition over an interval. Never reuse the illustrated 2 impressions per 7 days as a default without user instruction."
+    },
+    {
+      "id": "FREQ-003",
+      "rule": "The current tool does not publish campaign frequency control. AI may recommend it only as an explicit operator handoff with mode, impressions, interval days and rationale."
+    },
+    {
+      "id": "PLC-001",
+      "rule": "Device, platform, position and operating-system handoff note are separate placement decisions. A position must belong to a selected platform."
+    },
+    {
+      "id": "PLC-002",
+      "rule": "Placement availability depends on objective, creative, account and current Meta support. Unknown combinations require operator confirmation; never invent a replacement mapping."
+    },
+    {
+      "id": "PLC-003",
+      "rule": "Android or iOS requirements remain operator handoff notes until the backend has a tested Meta mapping. AI must not claim that notes are published."
+    },
+    {
+      "id": "SAFE-001",
+      "rule": "AI creates drafts only. Meta writes require human approval and all created assets remain PAUSED."
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-labelledby="title desc">
+  <title id="title">Cấu trúc quảng cáo và trạng thái phân phối Meta</title>
+  <desc id="desc">Sơ đồ ba cấp Campaign, Ad set, Ad và các trạng thái phân phối thường cần kiểm tra trong Meta Ads.</desc>
+  <rect width="1200" height="760" fill="#eef4fb"/>
+  <rect x="65" y="45" width="1070" height="665" rx="22" fill="#fff" stroke="#cbd5e1" stroke-width="2"/>
+  <text x="105" y="102" font-family="Arial" font-size="30" font-weight="700" fill="#0f172a">Cấu trúc quảng cáo và trạng thái phân phối Meta</text>
+  <text x="105" y="140" font-family="Arial" font-size="17" fill="#475569">Đọc đúng cấp thiết lập trước khi tìm nguyên nhân quảng cáo không phân phối</text>
+
+  <rect x="105" y="200" width="210" height="190" rx="17" fill="#eff6ff" stroke="#60a5fa"/>
+  <text x="135" y="245" font-family="Arial" font-size="19" font-weight="700" fill="#1e3a8a">1 · Campaign</text>
+  <text x="135" y="285" font-family="Arial" font-size="16" fill="#334155">Mục tiêu quảng cáo</text>
+  <text x="135" y="315" font-family="Arial" font-size="16" fill="#334155">Budget + giá thầu</text>
+  <text x="135" y="345" font-family="Arial" font-size="16" fill="#334155">Tần suất nếu có</text>
+
+  <path d="M327 295h48" stroke="#64748b" stroke-width="3"/><path d="m369 287 10 8-10 8" fill="none" stroke="#64748b" stroke-width="3"/>
+  <rect x="390" y="200" width="210" height="190" rx="17" fill="#f5f3ff" stroke="#a78bfa"/>
+  <text x="420" y="245" font-family="Arial" font-size="19" font-weight="700" fill="#581c87">2 · Ad set</text>
+  <text x="420" y="285" font-family="Arial" font-size="16" fill="#334155">Nơi chuyển đổi</text>
+  <text x="420" y="315" font-family="Arial" font-size="16" fill="#334155">Audience + placement</text>
+  <text x="420" y="345" font-family="Arial" font-size="16" fill="#334155">Tối ưu + lịch chạy</text>
+
+  <path d="M612 295h48" stroke="#64748b" stroke-width="3"/><path d="m654 287 10 8-10 8" fill="none" stroke="#64748b" stroke-width="3"/>
+  <rect x="675" y="200" width="210" height="190" rx="17" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="705" y="245" font-family="Arial" font-size="19" font-weight="700" fill="#065f46">3 · Ad</text>
+  <text x="705" y="285" font-family="Arial" font-size="16" fill="#334155">Danh tính Trang</text>
+  <text x="705" y="315" font-family="Arial" font-size="16" fill="#334155">Bài viết / creative</text>
+  <text x="705" y="345" font-family="Arial" font-size="16" fill="#334155">Hình ảnh / video</text>
+
+  <path d="M897 295h48" stroke="#64748b" stroke-width="3"/><path d="m939 287 10 8-10 8" fill="none" stroke="#64748b" stroke-width="3"/>
+  <rect x="960" y="200" width="135" height="190" rx="17" fill="#fff7ed" stroke="#fdba74"/>
+  <text x="982" y="245" font-family="Arial" font-size="18" font-weight="700" fill="#9a3412">4 · Trạng thái</text>
+  <text x="982" y="285" font-family="Arial" font-size="15" fill="#334155">Xét duyệt</text>
+  <text x="982" y="315" font-family="Arial" font-size="15" fill="#334155">Hoạt động</text>
+  <text x="982" y="345" font-family="Arial" font-size="15" fill="#334155">Lỗi / từ chối</text>
+
+  <rect x="105" y="445" width="990" height="150" rx="16" fill="#0f2746"/>
+  <text x="140" y="488" font-family="Arial" font-size="20" font-weight="700" fill="#dbeafe">Cách đọc trạng thái hiệu lực</text>
+  <text x="140" y="526" font-family="Arial" font-size="16" fill="#c7d8ef">Ad có thể không phân phối vì chính Ad, Ad set hoặc Campaign cha đang tạm dừng hay có lỗi.</text>
+  <text x="140" y="561" font-family="Arial" font-size="16" fill="#fcd34d">Đang xét duyệt khác lỗi cấu hình và bị từ chối · luôn đọc lý do Meta hiển thị trước khi sửa</text>
+  <text x="65" y="744" font-family="Arial" font-size="14" fill="#64748b">Sơ đồ kiến thức Meta Ads tái dựng phục vụ đào tạo · Không phải ảnh chụp Meta · 2026-08-19</text>
+</svg>

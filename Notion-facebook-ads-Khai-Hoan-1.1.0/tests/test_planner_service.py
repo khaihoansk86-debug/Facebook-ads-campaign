@@ -1,6 +1,8 @@
 import unittest
+from copy import deepcopy
 
-from ads_core.planner_service import PlannerValidationError, preview_plan
+from ads_core.planner_catalog import load_planner_bundles
+from ads_core.planner_service import PlannerValidationError, preview_plan, public_catalog
 
 
 class PlannerServiceTests(unittest.TestCase):
@@ -23,6 +25,257 @@ class PlannerServiceTests(unittest.TestCase):
     def test_two_links_one_flow_create_two_items(self):
         result = preview_plan(self.base_payload())
         self.assertEqual(result["summary"], {"links_count": 2, "flows_count": 1, "items_count": 2})
+
+    def test_campaign_budget_and_frequency_are_preserved(self):
+        payload = self.base_payload()
+        payload["flows"][0].update(
+            {
+                "budget_level": "Campaign",
+                "bid_strategy": "Mức cao nhất (Highest volume)",
+                "frequency_mode": "Cap",
+                "frequency_count": 2,
+                "frequency_window_days": 7,
+            }
+        )
+        result = preview_plan(payload)
+        flow = result["flows"][0]
+        self.assertEqual(flow["budget_level"], "Campaign")
+        self.assertEqual(flow["frequency_mode"], "Cap")
+        self.assertEqual(flow["frequency_count"], 2)
+        self.assertEqual(flow["frequency_window_days"], 7)
+
+    def test_duration_derives_stop_time_for_lifetime_budget(self):
+        payload = self.base_payload()
+        payload["flows"][0].update(
+            {
+                "custom_budget_values": {"Ngân sách trọn đời": 2400},
+                "start_time": "2026-08-20T09:00",
+                "duration_days": 30,
+            }
+        )
+        flow = preview_plan(payload)["flows"][0]
+        self.assertEqual(flow["end_time"], "2026-09-19T09:00+07:00")
+
+    def test_notes_and_handoff_status_are_normalized_without_changing_items(self):
+        payload = self.base_payload()
+        payload["plan_note"] = "  Ưu tiên kiểm tra creative trước khi gửi Meta.  "
+        payload["flows"][0].update(
+            {
+                "content_note": "  Hook về kết quả khách hàng.  ",
+                "ai_note": "  Nên thử thêm tầng xem video.  ",
+                "operator_note": "  Kiểm tra lại lịch chạy.  ",
+                "handoff_status": "READY_FOR_REVIEW",
+            }
+        )
+
+        result = preview_plan(payload)
+        flow = result["flows"][0]
+
+        self.assertEqual(result["plan_note"], "Ưu tiên kiểm tra creative trước khi gửi Meta.")
+        self.assertEqual(flow["content_note"], "Hook về kết quả khách hàng.")
+        self.assertEqual(flow["ai_note"], "Nên thử thêm tầng xem video.")
+        self.assertEqual(flow["operator_note"], "Kiểm tra lại lịch chạy.")
+        self.assertEqual(flow["handoff_status"], "READY_FOR_REVIEW")
+        self.assertEqual(result["summary"]["items_count"], 2)
+        self.assertNotIn("content_note", flow["notion_values"])
+
+    def test_custom_audience_handoff_note_is_exposed_to_review(self):
+        catalog = deepcopy(load_planner_bundles())
+        audience = next(
+            item for item in catalog["audiencePresets"] if item["code"] == "AUD_ENGAGED_PAGE_365D"
+        )
+        audience["notionValues"].pop("Đối tượng tuỳ chỉnh", None)
+        audience["notionValues"]["Nguồn đối tượng"] = "Trang Facebook"
+        audience["notionValues"]["Ghi chú đối tượng"] = (
+            "Tạo tệp người đã tương tác Page 365 ngày; loại trừ người đã nhắn tin."
+        )
+        payload = self.base_payload()
+        payload["flows"][0]["audience_codes"] = [audience["code"]]
+
+        flow = preview_plan(payload, catalog)["flows"][0]
+
+        self.assertEqual(flow["audience_source"], "Trang Facebook")
+        self.assertEqual(flow["audience_note"], audience["notionValues"]["Ghi chú đối tượng"])
+        self.assertNotIn("Đối tượng tuỳ chỉnh", flow["notion_values"])
+
+    def test_user_created_audience_can_be_used_with_any_campaign_bundle(self):
+        catalog = deepcopy(load_planner_bundles())
+        user_audience = {
+            "code": "AUD_USER_REMARKETING",
+            "name": "Remarketing · Bàn giao Ads thủ",
+            "summary": "Preset do người dùng tạo",
+            "origin": "user",
+            "notionValues": {
+                "Loại tệp đối tượng": "Đối tượng tùy chỉnh",
+                "Nguồn đối tượng": "Trang Facebook",
+                "Ghi chú đối tượng": "Người đã tương tác Page trong 365 ngày.",
+            },
+        }
+        catalog["audiencePresets"].append(user_audience)
+        self.assertNotIn(
+            user_audience["code"],
+            catalog["campaignBundles"][0]["allowedAudiencePresetCodes"],
+        )
+        payload = self.base_payload()
+        payload["flows"][0]["audience_codes"] = [user_audience["code"]]
+        payload["flows"][0]["budget_code"] = None
+        payload["flows"][0]["placement_code"] = None
+
+        flow = preview_plan(payload, catalog)["flows"][0]
+
+        self.assertEqual(flow["audiences"], [user_audience["name"]])
+        self.assertEqual(flow["audience_source"], "Trang Facebook")
+
+    def test_unknown_audience_code_is_still_rejected(self):
+        payload = self.base_payload()
+        payload["flows"][0]["audience_codes"] = ["AUD_DOES_NOT_EXIST"]
+
+        with self.assertRaisesRegex(PlannerValidationError, "nhóm người xem"):
+            preview_plan(payload)
+
+    def test_public_catalog_exposes_user_audiences_to_every_campaign(self):
+        catalog = deepcopy(load_planner_bundles())
+        user_audience = {
+            "code": "AUD_USER_NEW",
+            "name": "Tệp người dùng mới",
+            "summary": "Bàn giao Ads thủ",
+            "notionValues": {"Loại tệp đối tượng": "Tệp rộng"},
+        }
+        catalog["audiencePresets"].append(user_audience)
+
+        published = public_catalog(catalog)
+
+        self.assertTrue(published["campaigns"])
+        for campaign in published["campaigns"]:
+            self.assertIn(user_audience["code"], campaign["allowedAudiencePresetCodes"])
+
+    def test_public_catalog_always_exposes_funnel_stage_for_adsets_and_audiences(self):
+        catalog = deepcopy(load_planner_bundles())
+        catalog["adSetBundles"][0]["funnelStage"] = "cold"
+        catalog["audiencePresets"][0]["funnelStage"] = "warm"
+        if len(catalog["adSetBundles"]) > 1:
+            catalog["adSetBundles"][1].pop("funnelStage", None)
+        if len(catalog["audiencePresets"]) > 1:
+            catalog["audiencePresets"][1].pop("funnelStage", None)
+
+        published = public_catalog(catalog)
+
+        self.assertTrue(all("funnelStage" in item for item in published["adsets"]))
+        self.assertTrue(all("funnelStage" in item for item in published["audiences"]))
+        self.assertEqual(published["adsets"][0]["funnelStage"], "cold")
+        self.assertEqual(published["audiences"][0]["funnelStage"], "warm")
+        for item in published["adsets"][1:]:
+            if "funnelStage" not in next(raw for raw in catalog["adSetBundles"] if raw["code"] == item["code"]):
+                self.assertEqual(item["funnelStage"], "unknown")
+        for item in published["audiences"][1:]:
+            if "funnelStage" not in next(raw for raw in catalog["audiencePresets"] if raw["code"] == item["code"]):
+                self.assertEqual(item["funnelStage"], "unknown")
+
+    def test_public_catalog_keeps_meta_translation_separate_from_summary(self):
+        catalog = {
+            "campaignBundles": [],
+            "adSetBundles": [],
+            "audiencePresets": [
+                {
+                    "code": "AUD_ENGAGED_PAGE_365D",
+                    "name": "Đã tương tác Trang 365 ngày",
+                    "summary": "Mô tả gốc",
+                    "notionValues": {},
+                }
+            ],
+            "datasetPresets": [],
+            "budgetPresets": [],
+            "placementPresets": [],
+        }
+
+        audience = public_catalog(catalog)["audiences"][0]
+
+        self.assertEqual(audience["summary"], "Mô tả gốc")
+        self.assertIn("Dịch từ Meta", audience["metaTranslation"])
+
+    def test_public_catalog_uses_unambiguous_preset_origin_labels(self):
+        published = public_catalog()
+        audiences = {item["code"]: item for item in published["audiences"]}
+        budgets = {item["code"]: item for item in published["budgets"]}
+
+        self.assertEqual(audiences["AUD_BROAD_PHAN_THIET"]["originLabel"], "Mẫu chuẩn của tool")
+        self.assertEqual(audiences["AUD_ENGAGED_PAGE_365D"]["originLabel"], "Đồng bộ từ Meta")
+        for code in ("BUD_DAILY_ACCOUNT_CURRENCY", "BUD_DAILY_800_PHP", "BUD_LIFETIME_50"):
+            self.assertEqual(budgets[code]["originLabel"], "Mẫu chuẩn của tool")
+
+    def test_public_catalog_exposes_reviewed_funnel_blueprint_with_existing_codes(self):
+        published = public_catalog()
+
+        self.assertIn("funnelBlueprints", published)
+        blueprint = next(
+            item for item in published["funnelBlueprints"]
+            if item["code"] == "FUNNEL_MSG_3T"
+        )
+        self.assertEqual(len(blueprint["stages"]), 3)
+        self.assertEqual(
+            [stage["funnelStage"] for stage in blueprint["stages"]],
+            ["cold", "warm", "hot"],
+        )
+        self.assertEqual(
+            blueprint["summary"],
+            "Nhận biết → tương tác → nhắn tin, có sẵn ghi chú chuỗi loại trừ.",
+        )
+        campaign_codes = {item["code"] for item in published["campaigns"]}
+        adsets = {item["code"]: item for item in published["adsets"]}
+        audiences = {item["code"]: item for item in published["audiences"]}
+        for stage in blueprint["stages"]:
+            self.assertIn(stage["campaignCode"], campaign_codes)
+            self.assertIn(stage["adsetCode"], adsets)
+            self.assertIn(stage["audienceCode"], audiences)
+            self.assertEqual(adsets[stage["adsetCode"]]["funnelStage"], stage["funnelStage"])
+            self.assertEqual(audiences[stage["audienceCode"]]["funnelStage"], stage["funnelStage"])
+    def test_device_handoff_note_is_exposed_to_review(self):
+        catalog = deepcopy(load_planner_bundles())
+        placement = next(
+            item for item in catalog["placementPresets"] if item["code"] == "PLC_FB_MSG_MOBILE"
+        )
+        placement["notionValues"]["Ghi chú thiết bị"] = "Chỉ Android; iOS từ phiên bản 16."
+
+        flow = preview_plan(self.base_payload(), catalog)["flows"][0]
+
+        self.assertEqual(flow["placement_note"], "Chỉ Android; iOS từ phiên bản 16.")
+
+    def test_handoff_status_defaults_to_draft_and_rejects_unknown_value(self):
+        payload = self.base_payload()
+        self.assertEqual(preview_plan(payload)["flows"][0]["handoff_status"], "DRAFT")
+
+        payload["flows"][0]["handoff_status"] = "PUBLISHED"
+        with self.assertRaisesRegex(PlannerValidationError, "Trạng thái bàn giao"):
+            preview_plan(payload)
+
+    def test_rejects_notes_over_the_supported_limits(self):
+        payload = self.base_payload()
+        payload["plan_note"] = "x" * 4001
+        with self.assertRaisesRegex(PlannerValidationError, "Ghi chú chung"):
+            preview_plan(payload)
+
+        payload = self.base_payload()
+        payload["flows"][0]["content_note"] = "x" * 2001
+        with self.assertRaisesRegex(PlannerValidationError, "Ghi chú Content"):
+            preview_plan(payload)
+
+    def test_existing_meta_campaign_selection_is_preserved(self):
+        payload = self.base_payload()
+        payload["flows"][0].update(
+            {"campaign_mode": "existing", "meta_campaign_id": "120247593407240657"}
+        )
+
+        flow = preview_plan(payload)["flows"][0]
+
+        self.assertEqual(flow["campaign_mode"], "existing")
+        self.assertEqual(flow["meta_campaign_id"], "120247593407240657")
+
+    def test_existing_meta_campaign_requires_numeric_id(self):
+        payload = self.base_payload()
+        payload["flows"][0].update({"campaign_mode": "existing", "meta_campaign_id": "not-an-id"})
+
+        with self.assertRaisesRegex(PlannerValidationError, "Meta"):
+            preview_plan(payload)
 
     def test_each_flow_can_target_a_different_link_subset(self):
         payload = self.base_payload()
@@ -64,6 +317,13 @@ class PlannerServiceTests(unittest.TestCase):
         self.assertEqual(result["flows"][0]["notion_values"]["Ngân sách/ngày"], 1200)
         self.assertEqual(result["flows"][0]["notion_values"]["Ngân sách trọn đời"], 0)
         self.assertEqual(result["flows"][0]["notion_values"]["Loại ngân sách"], "Daily")
+        self.assertEqual(result["flows"][0]["custom_budget_values"], {"Ngân sách/ngày": 1200})
+
+    def test_budget_preset_becomes_effective_budget_for_meta_compiler(self):
+        result = preview_plan(self.base_payload())
+        flow = result["flows"][0]
+        self.assertEqual(flow["custom_budget_values"], {"Ngân sách/ngày": 800})
+        self.assertEqual(flow["notion_values"]["Ngân sách/ngày"], 800)
 
     def test_lifetime_budget_clears_daily_budget(self):
         payload = self.base_payload()
