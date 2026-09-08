@@ -1,8 +1,13 @@
 # Notion -> Facebook Ads Khai Hoan
 
+> **Đường vận hành chính:** mở Planner web bằng `run_web_lan.bat`, sau đó để
+> ChatGPT/Codex làm việc qua MCP. Frontend không còn Copilot nội tuyến; MCP
+> dùng chung catalog, live context và quy trình duyệt với Planner. Planner web
+> không còn hiển thị Kiến thức nhanh hoặc luồng CSV/Notion dự phòng.
+
 Local operations tool for preparing Facebook Ads Manager bulk import files from a Notion database. It includes a Windows desktop GUI and a browser-based local planner.
 
-The workflow is designed for an ads team where a manager reviews Facebook post links in Notion, selects campaign/ad set settings, then exports one Facebook-compatible CSV file for bulk import.
+The primary workflow is a browser Planner where Content prepares a concise handoff and Ads operators implement it in Ads Manager. The Notion/CSV workflow below remains a compatibility path for older installations.
 
 ## Features
 
@@ -15,8 +20,11 @@ The workflow is designed for an ads team where a manager reviews Facebook post l
 - Mark exported Notion rows as done to avoid duplicate exports.
 - Optional Supabase sync after export for the web dashboard campaign tracker.
 - Optional Telegram notification after export.
-- Browser planner with preview, reusable presets, selective export, and safe retry protection.
-- Private ChatGPT MCP server for catalog/post lookup, preset creation, plan preview, and review submission.
+- Browser planner with preview, searchable reusable presets (including source filters), selective export, and safe retry protection.
+- Private Codex/ChatGPT MCP server for planning context, catalog/post lookup, creative previews by link, shared audience/placement/budget presets, plan preview, Meta contract dry-run, handoff submission, and operations insight.
+- Authenticated LAN MCP endpoint for employee Codex clients; each employee uses a separate Bearer token and write attribution is bound by the backend identity.
+- OAuth-protected HTTPS MCP foundation for ChatGPT Web/Desktop apps, with separate read/write scopes, a read-only planning context tool, handoff tools, and a ledger for recent Meta errors/improvement suggestions. MCP does not publish to Meta.
+- Versioned Meta Ads skill catalog exposed through MCP for ChatGPT **Scan Tools** imports.
 - Portable Windows GUI built with Python/Tkinter and PyInstaller.
 
 ## Workflow
@@ -57,6 +65,9 @@ bulk_ads_tool.py              Core Notion, Facebook CSV and export logic
 gui_app.py                    Desktop GUI
 web_app.py                    Local HTTP API and static web server
 mcp_server.py                Private stdio MCP server for ChatGPT/Secure MCP Tunnel
+ads_core/mcp_oauth.py        OAuth resource metadata, JWT/JWKS verification and identity claims
+ads_core/mcp_skill_catalog.py
+                             Approved Meta Ads skill manifest and resource digests
 run_mcp_server.bat           Windows launcher for the MCP server
 web_ui/                       Browser planner UI
 ads_core/planner_service.py   Planner validation and preview
@@ -114,16 +125,30 @@ SUPABASE_PUBLISHABLE_KEY=
 ADS_SYNC_TOKEN=
 # Optional fallback only if Supabase accepts service_role over REST.
 SUPABASE_SECRET_KEY=
+CATALOGUE_STORE_PATH=
 ```
 
 Never commit `.env`. It contains private tokens.
 
 The preferred desktop sync flow uses `SUPABASE_PUBLISHABLE_KEY` plus `ADS_SYNC_TOKEN`. The token is checked by Supabase RLS policies through the `x-sync-token` header. Do not put `ADS_SYNC_TOKEN`, `SUPABASE_SECRET_KEY`, Notion tokens, or Telegram tokens in `ads-dashboard`, Vercel public variables, or frontend code.
 
+### Catalogue workflow
+
+Tab `Catalogue` là nơi nhân viên và Ads thủ làm chung theo chuỗi:
+
+1. Đọc danh sách Catalogue hiện có trên Meta ở chế độ chỉ đọc.
+2. Tạo Catalogue mới trong tool hoặc bấm `Đưa vào tool` với Catalogue Meta cần quản lý.
+3. Tải JPEG/PNG lên bucket public `catalog-media` của Supabase; URL ổn định được gắn vào SKU.
+4. Thêm/sửa sản phẩm, xem diff theo SKU, rồi gửi duyệt.
+5. Người duyệt xác nhận đúng revision; chỉ lúc đó nút đồng bộ Meta mới mở.
+6. Sửa dữ liệu sau duyệt sẽ hủy phê duyệt cũ và bắt buộc duyệt lại.
+
+Metadata Catalogue mặc định nằm ở `.web_state/catalogue_store.json` (có thể đổi bằng `CATALOGUE_STORE_PATH`); ảnh nằm trên Supabase Storage. Ảnh đang được SKU dùng sẽ bị khóa lưu trữ và file vật lý không bị tool tự xóa. Đồng bộ chỉ tạo/cập nhật SKU thay đổi, không tự xóa sản phẩm Meta. Việc tạo Catalogue là tạo một tài sản Commerce thật và không có trạng thái `PAUSED`, nên vẫn luôn đi qua bước duyệt + xác nhận ở giao diện.
+
 ## Run The GUI
 
 ```powershell
-.\run_tool.ps1
+.\scripts\legacy\run_tool.ps1
 ```
 
 Main tabs:
@@ -137,7 +162,7 @@ Main tabs:
 ## Run The Local Web Planner
 
 ```powershell
-.\run_web.bat
+.\run_web_lan.bat
 ```
 
 Or:
@@ -148,33 +173,38 @@ python web_app.py
 
 The server binds to `127.0.0.1:8000` by default. Plans in progress are kept in browser local storage.
 
-The Planner uses a two-stage review flow before the Meta Marketing API writes:
+The current Planner UI uses a handoff flow:
 
-1. Content prepares the plan and selects `Gửi kế hoạch duyệt`.
+1. Content prepares the plan and selects `Gửi phiếu cho Ads thủ`.
 2. The server stores an immutable snapshot in `.web_state/planner_reviews.json`.
-3. IT/Ads Operator opens `Duyệt kế hoạch` and checks the Campaign → Ad set → Ads tree.
-4. Only an authenticated approver can approve/reject and create the approved plan on Meta.
-5. Campaigns, ad sets, and ads are always created as `PAUSED`.
-6. `.web_state/meta_publish_ledger.json` stores every Meta object ID after each successful step, so a retry resumes instead of creating duplicates.
-7. `CSV dự phòng` keeps the old Notion review/export workflow available during migration.
+3. Ads operators open `Bàn giao Ads thủ`, read the Campaign → Ad set → Ads tree and implement it in Ads Manager.
+4. MCP can read context, validate, manage presets and submit handoff snapshots; it cannot publish, approve, activate or delete Meta assets.
+5. Legacy review/publish endpoints and ledgers remain for historical compatibility and are not the primary frontend workflow.
 
 Configure Meta only in the backend `.env`:
 
 ```env
 META_ACCESS_TOKEN=
+META_RUNTIME_CREDENTIAL_PATH=
 META_API_VERSION=v25.0
 META_AD_ACCOUNT_ID=act_123456789
 META_PAGE_ID=123456789
 META_TEST_MODE=true
 META_ADSET_TEMPLATE_MAP={"ENG_POST_COLD":"123456789"}
 META_ALLOW_DEFAULT_TEMPLATE=false
-PLANNER_APPROVER_KEY=use-a-long-private-key
 PLANNER_SESSION_SECRET=use-another-long-random-secret
+PLANNER_INTERNAL_REVIEWER_NAME=Người duyệt nội bộ
 ```
 
-Each Planner ad-set bundle must be mapped to a proven Meta source ad set before it can publish. This deliberately blocks an unsupported bundle instead of silently copying the wrong optimization, promoted object, targeting, or placement settings. Use a System User token for the fixed backend; short-lived Graph API Explorer tokens are for testing only. Never expose `META_ACCESS_TOKEN` in Vercel or browser code.
+Trên máy chạy tool, có thể bấm **Kết nối Meta** để dán System User Access Token mà không sửa `.env`.
+Backend kiểm tra token bằng các lệnh đọc Meta, sau đó mã hóa token bằng Windows DPAPI và lưu tại
+`.web_state/meta_runtime_credential.json`. Token lưu trong tool được ưu tiên hơn `META_ACCESS_TOKEN` trong `.env`
+và có hiệu lực ngay; giao diện/API không trả token trở lại trình duyệt. Việc thay token chỉ thực hiện được qua
+`127.0.0.1` trên chính máy chạy backend.
 
-Keep `PLANNER_APPROVER_KEY` and `PLANNER_SESSION_SECRET` on the backend only. Approver sessions use a signed HttpOnly, SameSite cookie plus a CSRF token. For a Vercel frontend, proxy `/api` through the same HTTPS site (or place both behind one internal HTTPS reverse proxy); do not expose these secrets as frontend environment variables.
+Each Planner ad-set bundle needs a proven Meta source ad set for full ad-set/ad publishing. A missing or mismatched mapping is isolated to that flow: the tool may still create the safe `PAUSED` Campaign shell and publish other valid flows, while recording exactly what the Ads operator must finish in Ads Manager. It never silently substitutes a nearby optimization, promoted object, targeting, or placement. Use a System User token for the fixed backend; short-lived Graph API Explorer tokens are for testing only. Never expose `META_ACCESS_TOKEN` in Vercel or browser code.
+
+Keep `PLANNER_SESSION_SECRET` on the backend only. The LAN tool creates an internal signed HttpOnly, SameSite session automatically and still requires a CSRF token for write requests. For a Vercel frontend, add real employee authentication at the reverse proxy before exposing this mode to the Internet; do not expose backend secrets as frontend environment variables.
 
 Planner reads each mapped ad set as a configuration template and creates a new ad set directly with the requested schedule, budget, and `PAUSED` status. See [Meta ad-set copy scheduling](../docs/meta-adset-copy-scheduling.md) for the Graph API limitation that led to this design.
 
@@ -235,9 +265,9 @@ npm run test:e2e
 ## Known Limitations
 
 - Standard Page post URLs can be converted directly to `page_id_post_id`. Short links, share links, and some Reel URLs need `META_PAGE_ID` plus Page read access so the backend can resolve them.
-- Only Planner ad-set codes present in `META_ADSET_TEMPLATE_MAP` can publish. Add mappings gradually after each source ad set is regression-tested.
+- Only Planner ad-set codes present in `META_ADSET_TEMPLATE_MAP` can publish a complete Ad set → Ads branch. Unmapped branches become operator handoffs without blocking valid branches or a safe `PAUSED` Campaign shell.
 - The current local HTTP server has no employee authentication and must not be exposed directly to the public internet. Put authentication and HTTPS in front of it before office-wide deployment.
-- CSV export remains the fallback while the Meta API mappings are expanded.
+- Mã CSV/Notion cũ còn trong backend để tương thích dữ liệu lịch sử nhưng không còn là luồng vận hành trên Planner web.
 
 ## License
 

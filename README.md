@@ -17,14 +17,14 @@ Giao diện Ads Manager đi theo ba cấp và có nhiều lựa chọn kỹ thu�
 7. Chỉ sau khi duyệt, backend mới tạo tài sản Meta và luôn tạo ở trạng thái `PAUSED`.
 8. Người thật kiểm tra lần cuối trong Ads Manager, sửa quảng cáo lỗi và chủ động bật chạy.
 
-Giá trị chính không chỉ là “đăng quảng cáo nhanh”, mà là chuẩn hóa quyết định, gom đúng các ads cùng cấu hình vào cùng nhóm, giảm thao tác lặp và giữ con người ở bước kiểm soát rủi ro.
+Giá trị chính không chỉ là “đăng quảng cáo nhanh”, mà là chuẩn hóa quyết định, gom đúng các ads cùng cấu hình vào cùng nhóm, tiết kiệm đặt tên, trình bày tất cả cấu hình (Pixel, Nguồn video, Tệp đối tượng) bằng **ngôn ngữ tự nhiên con người** và giữ con người ở bước kiểm soát rủi ro.
 
 ## 2. Người dùng và vai trò
 
 | Vai trò | Trách nhiệm | Quyền chính |
 |---|---|---|
 | Content Marketing | Chuẩn bị bài, chọn link, cấu hình flow, gửi duyệt | Đọc catalog/preview, tạo kế hoạch và preset cục bộ |
-| IT/Ads Operator | Kiểm tra cấu trúc, ngân sách, đối tượng, vị trí và lỗi Meta | Đăng nhập người duyệt, duyệt/từ chối, tạo tài sản Meta `PAUSED`, quét lỗi phân phối |
+| IT/Ads Operator | Kiểm tra cấu trúc, ngân sách, đối tượng, vị trí và lỗi Meta | Duyệt/từ chối trong phiên nội bộ, tạo tài sản Meta `PAUSED`, quét lỗi phân phối |
 | Quản lý Marketing | Quyết định chiến lược phễu, ngân sách, quy tắc đặt tên và tiêu chuẩn duyệt | Xem kế hoạch và kết quả; phê chuẩn quy trình nghiệp vụ |
 | Máy backend văn phòng | Giữ token và gọi Meta/Notion/Supabase | Là nơi duy nhất được giữ bí mật và thực hiện API ghi |
 
@@ -52,36 +52,44 @@ facebook ads khaihoan/
 │  ├─ PROJECT_FEATURE_NOTE.md        # Bảng thuyết minh dự án/tính năng
 │  └─ meta-adset-copy-scheduling.md  # Ghi chú giới hạn Meta khi sao chép ad set
 ├─ Notion-facebook-ads-Khai-Hoan-1.1.0/
-│  ├─ web_app.py                     # HTTP server, API và static web
-│  ├─ web_ui/                        # Planner HTML/CSS/JavaScript
-│  ├─ ads_core/                      # Nghiệp vụ Planner, review, Meta, preset
-│  ├─ config/planner_bundles.json    # Catalog nghiệp vụ đang sử dụng
+│  ├─ web_app.py                     # HTTP server và API Dispatcher
+│  ├─ web_ui/                        # Frontend SPA HTML/CSS/JavaScript
+│  ├─ ads_core/                      # Nghiệp vụ Planner, review, Meta API, preset
+│  ├─ ai_core/                       # Backend Gemini tương thích; không còn Copilot trong frontend
+│  ├─ config/planner_bundles.json    # Catalog nghiệp vụ tĩnh
+│  ├─ .web_state/                    # Dữ liệu runtime (reviews, bundle người dùng, ledger, cache)
 │  ├─ tests/                         # Unit/API/UI-contract và Playwright
+│  ├─ scripts/                       # Các kịch bản tiện ích và test regression
 │  ├─ gui_app.py                     # GUI Windows cũ/đường dự phòng
-│  ├─ bulk_ads_tool.py               # Notion và CSV tương thích hệ thống cũ
-│  └─ mcp_server.py                  # MCP riêng, không phải luồng chính hiện tại
+│  └─ bulk_ads_tool.py               # Notion và CSV tương thích hệ thống cũ
 └─ ads-dashboard/                    # Dashboard Next.js/Supabase tách biệt
 ```
 
 Workspace có hai sản phẩm:
 
-- `Notion-facebook-ads-Khai-Hoan-1.1.0/` là ứng dụng vận hành chính. Planner web và Meta API là hướng phát triển hiện tại; GUI/Notion/CSV vẫn là đường dự phòng.
+- `Notion-facebook-ads-Khai-Hoan-1.1.0/` là ứng dụng vận hành chính. Planner web, Meta API và ChatGPT/Codex qua MCP là đường vận hành chính. Gemini chỉ còn là backend tương thích; Copilot nội tuyến đã được bỏ khỏi frontend. GUI/Notion/CSV vẫn là đường dự phòng.
 - `ads-dashboard/` là dashboard theo dõi dùng Next.js và Supabase. Nó không sở hữu logic Planner và không được chứa token Meta.
 
 ## 5. Các module quan trọng
 
 | Module | Trách nhiệm |
 |---|---|
-| `web_app.py` | Route HTTP, phục vụ frontend, session người duyệt, CSRF, ánh xạ lỗi dịch vụ thành HTTP response |
+| `web_app.py` | Route HTTP Dispatcher, phục vụ static UI, session người duyệt, CSRF token |
 | `ads_core/planner_service.py` | Chuẩn hóa/validate payload, gom flow, dựng preview kế hoạch |
-| `ads_core/planner_catalog.py` | Đọc/ghi catalog từ `config/planner_bundles.json` |
+| `ads_core/planner_catalog.py` | Đọc catalog tĩnh và hợp nhất bundle người dùng từ `.web_state/` |
 | `ads_core/creative_preview_service.py` | Lấy và cache nội dung/thumbnail/type của bài Facebook |
 | `ads_core/preset_service.py` | CRUD preset đối tượng, ngân sách và vị trí; kết nối tệp Meta vào preset Planner |
 | `ads_core/review_service.py` | Snapshot, trạng thái duyệt, publish và ledger chống tạo trùng |
-| `ads_core/meta_service.py` | Meta Graph API: Page post, campaign, audience, preview, tạo tài sản và đọc lỗi phân phối |
-| `ads_core/draft_service.py` | Tạo draft Notion an toàn và chống lặp cho đường cũ |
-| `ads_core/export_service.py` | Xuất CSV chọn lọc cho đường dự phòng |
-| `web_ui/app.js` | Trạng thái Planner, nhiều link/một flow, preview, review, preset và bảng lỗi |
+| `ads_core/meta_service.py` | Meta Graph API: Page post, campaign, audience, preview và tạo tài sản quảng cáo |
+| `ads_core/meta_delivery_service.py` | Quét ads, phân loại lỗi/chờ duyệt/tạm dừng và tạo link xử lý trong Ads Manager |
+| `ads_core/meta_audience_workflow.py` | Điều phối validate preset → tạo Custom Audience Meta → lưu ID thật vào Planner |
+| `ads_core/meta_publish_workflow.py` | Cổng publish review duy nhất, khóa chế độ `PAUSED` và giữ nguyên chế độ khi retry partial |
+| `ads_core/chatgpt_package_service.py` | Đóng gói creative/media và metadata vận chuyển cho ChatGPT Web |
+| `ai_core/ai_client.py` | Kết nối Gemini API, phân tích hình ảnh/media creative, tính toán Token & chi phí |
+| `ai_core/orchestrator.py` | Định hướng System Prompt và phân giải Intent lệnh người dùng |
+| `ai_core/ai_creative_service.py` | Đóng gói logic phân tích hình ảnh AI cho danh sách bài viết |
+| `ai_core/ai_ledger_service.py` | Quản lý sổ cái chi phí AI tích lũy tại `.web_state/ai_usage_ledger.json` |
+| `web_ui/app.js` | Trạng thái Planner SPA, preview creative, phiếu bàn giao và live context cho GPT/MCP |
 
 ## 6. Luồng dữ liệu chính
 
@@ -98,38 +106,24 @@ Facebook Page links / Page posts theo ngày
  planner_service validate và dựng cây kế hoạch
                   │
                   ▼
- review_service lưu snapshot PENDING_REVIEW
+ review_service lưu snapshot bàn giao
                   │
                   ▼
- IT/Ads Operator đăng nhập → duyệt/từ chối
-                  │
-                  ▼
- meta_service tạo/reuse Campaign → tạo Ad set → Ads
-                  │
-                  ▼
- Tất cả PAUSED + lưu Meta ID vào publish ledger
-                  │
-                  ▼
- Con người kiểm tra Ads Manager, sửa lỗi, tự bật chạy
+ Ads thủ đọc phiếu, chủ động dựng/sửa trong Ads Manager
 ```
 
-Một flow có thể áp dụng cho nhiều link. Các link cùng mục tiêu, campaign đích, đối tượng, vị trí chuyển đổi, mục tiêu hiệu quả, ngân sách/lịch và placement có thể nằm chung một ad set. Một bài cũng có thể xuất hiện trong nhiều flow để thử nhiều tầng hoặc cách chạy. Tool không ép mỗi ad thành một ad set riêng.
+Một flow có thể áp dụng cho nhiều link. Các link cùng mục tiêu, campaign đích, đối tượng, vị trí chuyển đổi, mục tiêu hiệu quả, ngân sách/lịch và placement có thể nằm chung một ad set. Tool không ép mỗi ad thành một ad set riêng.
 
-## 7. Trạng thái review và publish
+## 7. Phiếu bàn giao và dữ liệu publish cũ
 
-Luồng chuẩn:
+Luồng giao diện hiện tại kết thúc ở phiếu bàn giao cho Ads thủ. Backend vẫn giữ các trạng thái review/publish và ledger cũ để đọc dữ liệu lịch sử, nhưng MCP không quảng bá tool publish và frontend không dùng chúng làm luồng vận hành chính.
 
-```text
-PENDING_REVIEW → APPROVED → META_CREATED
-                         └→ META_PARTIAL
-PENDING_REVIEW → REJECTED
-```
-
-- Snapshot review không thay đổi theo bản nháp trên trình duyệt sau khi gửi.
-- Publish chỉ chấp nhận kế hoạch đã duyệt.
+- Snapshot bàn giao không thay đổi theo bản nháp trên trình duyệt sau khi gửi.
+- Từ cây duyệt có thể loại một bài để mở bản chỉnh sửa mới trong Planner; snapshot cũ vẫn được giữ làm lịch sử. Với kế hoạch `META_PARTIAL`, chỉ bài lỗi chưa tạo mới có thao tác này, không xóa ads đã tạo trên Meta.
+- Có thể xóa toàn bộ một snapshot khỏi lịch sử nội bộ sau bước xác nhận. Thao tác này không xóa Campaign, Ad set, Ads hay bất kỳ tài sản nào trên Meta và bị khóa khi kế hoạch đang `PUBLISHING`.
+- Endpoint publish tương thích cũ chỉ chấp nhận kế hoạch đã duyệt và vẫn nằm sau phiên web + CSRF.
 - Ledger lưu ID ngay sau từng bước thành công; khi retry sẽ bỏ qua phần đã tạo.
-- Một ad lỗi không làm mất các ad độc lập đã tạo thành công.
-- `META_PARTIAL` nghĩa là cần người vận hành đọc chi tiết, sửa nguyên nhân rồi retry phần còn thiếu.
+- Một ad lỗi không làm mất các ad độc lập đã tạo thành công (`META_PARTIAL`). Lỗi compiler hoặc Meta được gắn ngay dưới đúng nhóm quảng cáo trong cây duyệt, kèm việc Ads thủ cần làm và link mở Campaign/Ad set đã tạo trên Meta.
 
 ## 8. Các API chính
 
@@ -140,38 +134,45 @@ PENDING_REVIEW → REJECTED
 | Hệ thống | `GET /api/health`, `GET /api/config/status` | Kiểm tra server và trạng thái cấu hình không lộ secret |
 | Planner | `GET /api/planner/catalog`, `POST /api/planner/preview` | Catalog và preview đã validate |
 | Bài viết | `GET /api/meta/page-posts`, `POST /api/meta/creative-previews` | Tìm bài theo ngày và hiển thị creative |
-| Meta đọc | `GET /api/meta/status`, `/campaigns`, `/audiences` | Kiểm tra kết nối và tải tài sản có thể chọn |
+| API tương thích | `POST /api/ai-chat`, `POST /api/ai/analyze-creative`, `/api/chatgpt/*`, `/api/knowledge/*` | Giữ tương thích dữ liệu/tích hợp cũ; không hiển thị thành luồng chính trên frontend |
+| Meta đọc | `GET /api/meta/status`, `/campaigns`, `/audiences`, `/pixels` | Kiểm tra kết nối và tải campaign, tệp, Pixel/Dataset có thể chọn |
 | Preset | `GET/POST /api/presets/{kind}`, `PUT /api/presets/{kind}/{code}` | Quản lý preset Planner |
-| Review | `POST /api/reviews`, `GET /api/reviews/{id}` | Gửi và đọc snapshot duyệt |
-| Người duyệt | `POST /api/auth/approver`, `GET /api/auth/me`, `DELETE /api/auth/session` | Tạo/đọc/xóa phiên người duyệt |
+| Review | `POST /api/reviews`, `GET/DELETE /api/reviews/{id}` | Gửi, đọc hoặc xóa snapshot khỏi lịch sử nội bộ; DELETE không tác động Meta |
+| Phiên duyệt nội bộ | `GET /api/auth/me`, `DELETE /api/auth/session` | Tự cấp/đọc/xóa cookie ký số và CSRF; không có form tên/khóa |
 | Quyết định | `POST /api/reviews/{id}/approve|reject|publish` | Duyệt, từ chối và publish |
-| Meta ghi | `POST /api/meta/audiences/create`, `POST /api/meta/drafts` | Tạo tệp hoặc tài sản quảng cáo; yêu cầu người duyệt |
-| Chẩn đoán | `POST /api/meta/delivery-issues` | Đọc ads lỗi/chờ duyệt/tạm dừng, không tự sửa hoặc xóa |
+| Meta ghi | `POST /api/meta/audiences/create`, `POST /api/reviews/{id}/publish` | Tạo tệp hoặc publish đúng snapshot đã duyệt; yêu cầu phiên người duyệt và CSRF |
+| Chẩn đoán | `GET /api/meta/delivery-issues` | Nội bộ được đọc ads lỗi/chờ duyệt/tạm dừng không cần phiên người duyệt; endpoint không tự sửa hoặc xóa |
 | Dự phòng | `/api/planner/drafts`, `/api/export`, `/api/export/candidates` | Notion draft và CSV cũ |
+
+Không có endpoint ghi Meta trực tiếp từ payload mới của trình duyệt. Tài sản Campaign → Ad set → Ad chỉ được tạo từ snapshot review đã `APPROVED` và luôn ở trạng thái `PAUSED`. Prompt AI chuẩn nằm trong source; runtime không cung cấp API sửa prompt hoặc đặt lại sổ chi phí.
 
 ## 9. Tính năng hiện có
 
 - Lấy bài Page theo khoảng ngày và nhập tất cả vào Planner.
+- ChatGPT/Codex qua MCP đọc ngữ cảnh Planner, creative, catalog, phễu và kiến thức đã duyệt để đề xuất hoặc lập phiếu giao việc.
+- Backend Gemini vẫn còn để tương thích với API cũ và phân tích creative khi được gọi từ tích hợp cũ; frontend không còn khung Copilot Gemini.
+- MCP Planner dùng chung service và `.web_state` với web; cung cấp 19 tool để đọc dữ liệu, quản lý preset, dry-run và gửi phiếu. MCP không publish, duyệt, bật hoặc xóa quảng cáo Meta.
+- MCP có transport static cho LAN và nền OAuth cho HTTPS/ChatGPT app; bộ skill Meta Ads đã duyệt được phát hành qua MCP với SHA-256 để ChatGPT nhập thành snapshot đồng bộ.
 - Dán nhiều link, chọn tất cả/chọn từng bài, xóa link và tự sửa các flow liên quan.
 - Preview creative gồm Page, nội dung rút gọn, thumbnail và loại media.
 - Một flow áp dụng đồng thời cho nhiều link; duplicate/edit/delete flow.
+- Ghi chú chung cấp kế hoạch, ghi chú Content/AI/Ads thủ và trạng thái bàn giao riêng cho từng flow; tất cả đi theo preview và snapshot duyệt nhưng không làm thay đổi cấu hình Meta.
+- Live context giúp ChatGPT/Codex thấy tab, bài và flow người dùng đang thao tác qua MCP mà không cần khung Copilot hoặc thanh hướng dẫn riêng trong Planner.
 - Tạo campaign mới hoặc reuse campaign Meta cùng ad account, objective và trạng thái hợp lệ.
-- Cấu hình ngân sách ngày/trọn đời, lịch bắt đầu/kết thúc và đơn vị tiền theo ad account.
-- Thư viện preset đối tượng, ngân sách, dataset và placement.
-- Màn hình đối tượng theo tinh thần Meta: loại tệp, kiểm soát bắt buộc, gợi ý mở rộng và loại trừ.
-- Đọc/tạo Custom Audience Page Engagers hoặc Page Messagers rồi lưu thành preset.
-- Cây kiểm duyệt Campaign → Ad set → Ads.
+- Ở Planner, người dùng chọn preset tệp đối tượng, vị trí quảng cáo và ngân sách đã lưu; chi tiết cấu hình nằm ở các tab bundle riêng, Planner chỉ hiện tóm tắt bàn giao và lịch bắt đầu để Ads thủ kiểm tra nhanh.
+- Thư viện preset đối tượng, ngân sách, dataset và placement có thể tạo, sửa hoặc xóa có xác nhận. Ba tab preset có tìm kiếm theo tên/mã/mô tả và lọc nhanh theo nguồn **Mẫu chuẩn của tool**, **Đồng bộ từ Meta**, **Người dùng tạo**; bộ lọc chỉ đổi danh sách hiển thị, không đổi dữ liệu hay chi tiết đang mở. Bundle đã lưu luôn mở ở chế độ xem an toàn; người dùng phải bấm **Sửa bundle** mới có thể thay đổi từng thành phần, sau đó chọn **Lưu thay đổi** hoặc **Hủy sửa**. Nút xóa chỉ hiện trong màn hình chi tiết để danh sách dễ quét; mẫu chỉ đọc vẫn không thể sửa/xóa. Placement bắt buộc có thiết bị, nền tảng và vị trí; ghi chú Android/iOS là tùy chọn, để trống nghĩa là không giới hạn riêng hệ điều hành. Ngân sách chỉ hiện ô tiền đúng với loại ngày/trọn đời và luôn hiển thị tiền tệ của tài khoản quảng cáo. Tóm tắt placement/ngân sách luôn được dựng từ thông tin chi tiết, không dùng mô tả AI làm nguồn chuẩn.
+- Custom Audience cho Content chọn một nguồn trong hai nhóm `Nguồn của bạn` / `Nguồn trên Meta`, rồi viết note bàn giao bằng ngôn ngữ tự nhiên. Riêng nguồn **Trang web**, Pixel/Dataset bắt buộc lấy trực tiếp từ đúng ad account. Form preset không ghi trực tiếp lên Meta; Ads thủ chủ động tạo/chọn Custom Audience theo brief. Preset cũ đã gắn ID Meta vẫn dùng lại được.
+- Cây phiếu bàn giao Campaign → Ad set → Ads.
+- Trình biên dịch Meta có phiên bản nằm giữa Planner/AI và lớp ghi Meta: dịch ngôn ngữ tool thành IR, đối chiếu objective, performance goal, optimization goal, billing event, destination và template thật. Review chỉ mở nút duyệt/publish khi compiler đạt; lỗi dịch không phát sinh lệnh ghi Meta.
 - Publish an toàn `PAUSED`, ledger chống trùng và báo kết quả từng ad.
-- Bảng ads cần xử lý: lỗi, chờ duyệt, tạm dừng; ẩn ads đang hoạt động khỏe; có link Ads Manager.
-- Đường Notion/CSV và dashboard Supabase vẫn còn để dự phòng/đối chiếu.
+- Sau khi publish, mở toàn bộ Ads thành công trong một tab Ads Manager để kiểm tra và bật theo lô.
+- Bảng ads cần xử lý: lỗi, chờ duyệt, tạm dừng; ẩn ads đang hoạt động khỏe.
 
-## 10. Chưa hoàn thành hoặc không được hiểu nhầm
+## 10. Lưu ý quan trọng & Ranh giới an toàn
 
-- AI phân tích creative và tự đề xuất kế hoạch chưa phải tính năng production. Kiến trúc dự kiến dùng OpenAI Responses API + Structured Outputs ở backend, nhưng chỉ hoạt động sau khi có `OPENAI_API_KEY` và triển khai validation.
 - Công cụ không tự bật, tắt hay xóa quảng cáo thật. Việc thay đổi phân phối cuối cùng do người có quyền thực hiện trong Meta.
-- MCP/ChatGPT Web không phải hạ tầng bắt buộc và hiện không phải đường vận hành chính.
-- Không phải mọi loại Custom Audience/Lookalike của Meta đã được hỗ trợ tạo mới. Hiện ưu tiên Page engagement/messaging và đọc những tệp đã có.
-- Backend HTTP hiện phù hợp localhost/LAN tin cậy. Không public trực tiếp ra Internet khi chưa có lớp xác thực nhân viên, HTTPS, reverse proxy và kiểm soát truy cập.
+- AI Assistant đưa ra đề xuất có cấu trúc và chỉ điền bản nháp; việc lưu preset, gửi duyệt và đăng quảng cáo bắt buộc qua con người.
+- Backend HTTP hiện phù hợp localhost/LAN tin cậy. Không public trực tiếp ra Internet khi chưa có lớp xác thực nhân viên, HTTPS và reverse proxy.
 
 ## 11. Cài đặt và chạy
 
@@ -192,7 +193,7 @@ pip install -r requirements.txt
 Chạy chỉ trên máy hiện tại:
 
 ```powershell
-.\run_web.bat
+.\run_web_lan.bat
 ```
 
 Chạy trong mạng LAN văn phòng:
@@ -200,6 +201,8 @@ Chạy trong mạng LAN văn phòng:
 ```powershell
 .\run_web_lan.bat
 ```
+
+Launcher kiểm tra kết nối Gemini qua HTTPS/443 trước khi khởi động, chỉ dừng backend Khải Hoàn cũ đang chiếm cổng 8000 và mở server bằng tiến trình Windows của người vận hành. Nếu Gemini bị chặn, launcher chỉ cảnh báo và vẫn mở backend để Planner cùng các tính năng Meta tiếp tục hoạt động. Nên bấm trực tiếp file này từ File Explorer; không khởi động backend từ môi trường agent bị giới hạn mạng.
 
 Máy nhân viên truy cập `http://IP-MAY-SERVER:8000`. Windows Firewall phải cho phép TCP 8000 trong profile mạng nội bộ. Khi truy cập ngoài LAN, cần HTTPS và lớp xác thực; không mở thẳng port này ra Internet.
 
@@ -210,11 +213,12 @@ Máy nhân viên truy cập `http://IP-MAY-SERVER:8000`. Windows Firewall phải
 | `META_ACCESS_TOKEN` | System User token gọi Marketing API | Chỉ trong backend `.env` |
 | `META_AD_ACCOUNT_ID` | Tài khoản quảng cáo dạng `act_...` | Backend |
 | `META_PAGE_ID` | Page chứa bài viết có sẵn | Backend |
+| `META_PAGE_ACCESS_TOKEN` | Token đọc bài/media của Page khi Page nằm ngoài BM quảng cáo; không dùng để ghi quảng cáo | Chỉ trong backend `.env` |
 | `META_API_VERSION` | Phiên bản Graph API | Backend |
 | `META_TEST_MODE` | Chế độ bảo vệ/test của tích hợp Meta | Backend |
 | `META_ADSET_TEMPLATE_MAP` | Ánh xạ bundle Planner → ad set mẫu đã kiểm chứng | Backend |
-| `PLANNER_APPROVER_KEY` | Mật khẩu người duyệt | Backend, không dùng lại secret khác |
-| `PLANNER_SESSION_SECRET` | Ký cookie phiên duyệt | Backend, khác approver key |
+| `PLANNER_INTERNAL_REVIEWER_NAME` | Tên hiển thị trong lịch sử duyệt nội bộ | Backend; mặc định `Người duyệt nội bộ` |
+| `PLANNER_SESSION_SECRET` | Ký cookie phiên duyệt nội bộ | Backend; nên là chuỗi ngẫu nhiên dài |
 | `OPENAI_API_KEY` | Dành cho AI creative trong tương lai | Backend; hiện chưa bắt buộc |
 | `NOTION_*`, `SUPABASE_*`, `TELEGRAM_*` | Tích hợp cũ/dự phòng | Backend hoặc desktop theo cấu hình |
 
@@ -226,7 +230,7 @@ Máy nhân viên truy cập `http://IP-MAY-SERVER:8000`. Windows Firewall phải
 - Phiên người duyệt dùng cookie `HttpOnly`, `SameSite=Strict`; thao tác nhạy cảm dùng CSRF token.
 - Mọi lệnh ghi Meta phải đi qua quyền người duyệt.
 - Campaign, ad set và ad do tool tạo luôn là `PAUSED`.
-- Tạo Custom Audience cần xác nhận điều khoản rõ ràng.
+- Endpoint tạo Custom Audience cũ vẫn yêu cầu approver, CSRF và xác nhận điều khoản; giao diện nghiệp vụ chính không tự gọi endpoint này khi Content tạo note bàn giao.
 - Campaign có sẵn phải thuộc ad account đã chọn, cùng objective và ở trạng thái `ACTIVE`/`PAUSED`.
 - Không tự động xóa hay kích hoạt tài sản Meta thật.
 - Không chạy test live có ghi Meta nếu chưa được chủ dự án xác nhận rõ phạm vi.
@@ -250,11 +254,12 @@ $env:LIVE_META_TEST='1'
 node node_modules/@playwright/test/cli.js test tests/e2e/planner.live.spec.js --project='máy tính'
 ```
 
-Mốc kiểm chứng gần nhất: 66 unit/API/UI-contract tests passed; delivery dashboard 2/2 E2E (desktop + mobile); bộ Planner trước lần bổ sung gần nhất từng đạt 34/34 E2E. Có một test CSV legacy lệch tên preset cũ với catalog hiện tại; cần sửa fixture hoặc xác nhận quy tắc tên trước khi coi là regression sản phẩm.
+Mốc kiểm chứng gần nhất (08/09/2026): 342 unit/API/UI-contract tests passed; Playwright đạt 120 tests desktop/mobile, 4 live tests được skip mặc định. Luồng ghi chú/bàn giao, MCP live context, runtime bundle overlay, phễu, Catalogue, không tràn ngang và delivery diagnostics đều nằm trong bộ hồi quy.
 
 ## 15. Dữ liệu runtime và xử lý sự cố
 
-- Review và publish ledger mặc định nằm trong `.web_state/`; đây là dữ liệu runtime, không chỉnh tay khi server đang chạy.
+- Review, publish ledger và bundle người dùng mặc định nằm trong `.web_state/`; đây là dữ liệu runtime, không chỉnh tay khi server đang chạy.
+- `config/planner_bundles.json` là catalog mặc định chỉ đọc. Tạo/sửa/xóa preset được lưu dưới dạng overlay tại `.web_state/planner_user_bundles.json`, nên cập nhật code không ghi đè dữ liệu vận hành.
 - Draft Planner chưa gửi duyệt được giữ trong `localStorage` của trình duyệt.
 - Nếu đổi `.env` hoặc code backend, phải restart server Python.
 - Nếu creative không hiện: kiểm tra Page permission, Page token, link có thuộc Page cấu hình và endpoint `/api/meta/status?verify=true`.

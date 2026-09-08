@@ -27,14 +27,21 @@ Không đặt logic gọi Graph API trực tiếp trong frontend. Không đưa s
 ### Nghiệp vụ
 
 - `planner_service.py`: schema và invariant của plan/flow.
-- `planner_catalog.py`: persistence của catalog JSON.
+- `planner_catalog.py`: đọc catalog JSON tĩnh và persistence overlay bundle người dùng.
 - `preset_service.py`: validate/CRUD preset.
 - `review_service.py`: review state machine, immutable snapshot và publish ledger.
 - `meta_service.py`: adapter Meta Graph API và chuyển plan thành Meta objects.
+- `meta_delivery_service.py`: đọc danh sách ads theo cursor an toàn, chuẩn hóa lỗi phân phối và chỉ trả metadata không chứa token.
+- `meta_audience_workflow.py`: seam điều phối validate preset trước remote write, tạo tệp Meta theo nguồn được hỗ trợ và lưu preset Planner bằng ID thật.
+- `meta_publish_workflow.py`: seam publish review duy nhất; chỉ nhận `PAUSED`, giữ invariant retry và gọi publisher idempotent.
 - `creative_preview_service.py`: đọc creative, cache và fallback preview.
 - `draft_service.py`, `export_service.py`: đường Notion/CSV dự phòng.
 
-Nếu thêm hành vi, ưu tiên đặt ở module sở hữu dữ liệu thay vì thêm điều kiện rải rác trong `web_app.py` hoặc `app.js`.
+Prompt AI chuẩn được quản lý trong source. Không mở endpoint HTTP để sửa prompt hoặc đặt lại AI cost ledger trong runtime. Tương tự, không tạo endpoint nhận payload Planner mới rồi ghi thẳng Campaign/Ad set/Ad; publish phải đi qua snapshot review đã duyệt.
+
+Nếu thêm hành vi, ưu tiên đặt ở module sở hữu dữ liệu thay vì thêm điều kiện rải rác trong `web_app.py` hoặc `app.js`. HTTP handler không tự lặp/biến đổi catalog, manifest hoặc payload publish; module nghiệp vụ phải trả dữ liệu đã sẵn sàng để response.
+
+Trước khi tách tiếp nhóm đọc/query khỏi `meta_service.py`, phải đưa `MetaConfig`, `MetaClient`, `MetaApiError` và `MetaValidationError` vào một adapter nền độc lập. Không để `meta_service.py` và module read/query import vòng lẫn nhau.
 
 ## 3. Mô hình Planner
 
@@ -52,12 +59,27 @@ Một payload gồm danh sách link và danh sách `flows`. Flow là một cách
   "dataset_code": "...",
   "budget_code": "...",
   "custom_budget_values": {"Ngân sách/ngày": "..."},
+  "budget_level": "Ad set",
+  "bid_strategy": "Mức cao nhất (Highest volume)",
+  "bid_value": null,
+  "duration_days": 30,
+  "frequency_mode": "Target",
+  "frequency_count": null,
+  "frequency_window_days": null,
   "start_time": "2026-08-04T09:00",
   "end_time": null,
   "placement_code": "...",
-  "creative_mode": "existing_post"
+  "creative_mode": "existing_post",
+  "content_note": "Ý đồ nội dung từ Content",
+  "ai_note": "Gợi ý do ChatGPT/Codex qua MCP tạo",
+  "operator_note": "Điểm Ads thủ cần kiểm tra",
+  "handoff_status": "READY_FOR_REVIEW"
 }
 ```
+
+Payload cấp kế hoạch có thêm `plan_note`. Các trạng thái bàn giao flow hợp lệ là `DRAFT`, `READY_FOR_REVIEW`, `NEEDS_CHANGES`, `CONFIRMED`. Backend giới hạn `plan_note` ở 4.000 ký tự và mỗi ghi chú flow ở 2.000 ký tự.
+
+`budget_level` là `Campaign` hoặc `Ad set`; ngân sách ngày/trọn đời được lấy từ `custom_budget_values`. `frequency_*` chỉ hợp lệ khi cấp ngân sách là `Campaign` và campaign là Engagement hoặc Awareness. Khi dùng Campaign budget, publisher đặt ngân sách ở Campaign và không lặp lại ngân sách trên từng Ad set.
 
 Đây chỉ là ví dụ cấu trúc; code và catalog hiện tại là nguồn chuẩn cho code hợp lệ.
 
@@ -68,6 +90,7 @@ Một payload gồm danh sách link và danh sách `flows`. Flow là một cách
 - Không gom hai flow nếu khác campaign đích, objective, conversion location, performance goal, audience, dataset, budget/lịch hoặc placement.
 - Khi xóa link, phải xóa link khỏi mọi flow; flow không còn link phải được loại bỏ.
 - Khi sửa flow, giữ ID ổn định nếu có thể để UI và retry dễ truy vết.
+- Ghi chú và trạng thái bàn giao không phải cấu hình Meta: không đưa vào `notion_values`, không dùng làm khóa gom nhóm hoặc khóa idempotency publish. Chúng vẫn thuộc review hash vì một lần bàn giao có nội dung ghi chú khác là một phiên bản review khác.
 
 ### Campaign có sẵn
 
@@ -82,7 +105,7 @@ Không tin hoàn toàn vào ID do browser gửi lên; backend phải kiểm tra 
 
 ## 4. Catalog và preset
 
-Catalog nằm tại `config/planner_bundles.json` với các nhóm chính:
+Catalog mặc định chỉ đọc nằm tại `config/planner_bundles.json` với các nhóm chính:
 
 - `campaignBundles`
 - `adSetBundles`
@@ -90,6 +113,11 @@ Catalog nằm tại `config/planner_bundles.json` với các nhóm chính:
 - `datasetPresets`
 - `budgetPresets`
 - `placementPresets`
+
+Mọi preset do người dùng tạo, sửa hoặc xóa được lưu nguyên tử dưới dạng overlay tại
+`.web_state/planner_user_bundles.json`. `load_planner_bundles()` hợp nhất overlay với catalog tĩnh:
+upsert thay thế/thêm theo `code`, tombstone giữ việc xóa bundle mặc định, còn preset mặc định mới
+trong các bản cập nhật sau vẫn tự xuất hiện. Không ghi dữ liệu runtime trở lại thư mục `config/`.
 
 ### Khi thêm campaign/ad set bundle
 
@@ -108,12 +136,13 @@ Catalog nằm tại `config/planner_bundles.json` với các nhóm chính:
 - Detailed targeting và exclusion có thể để trống; không ép nhân viên điền khi nghiệp vụ không cần.
 - Placement phải mô tả đúng lựa chọn Meta đang hỗ trợ, đặc biệt thiết bị, nền tảng và feed/reels/search.
 - Luôn bảo toàn preset người dùng đã lưu; migration cần rõ ràng và có backup/test.
+- Test persistence phải chứng minh file catalog tĩnh không đổi và overlay vẫn kế thừa preset mặc định mới.
 
 ## 5. Tích hợp Meta
 
 ### Đọc bài và creative
 
-Backend resolve link thành `object_story_id`/`effective_object_story_id`. Link numeric có thể xử lý trực tiếp; `pfbid` hoặc permalink cần Page access và có thể phải dò `published_posts`. Preview không lấy được không nên chặn lập kế hoạch, nhưng publish bằng bài có sẵn phải resolve được story hợp lệ.
+Backend resolve link thành `object_story_id`/`effective_object_story_id`. Link numeric có thể xử lý trực tiếp; `pfbid` hoặc permalink cần Page access và có thể phải dò `published_posts`. Nếu Page nằm ngoài BM quảng cáo, cấu hình `META_PAGE_ACCESS_TOKEN` riêng để đọc bài/media/video; token này không được dùng cho tài khoản quảng cáo hay bất kỳ thao tác ghi Meta nào. Khi biến này để trống, backend giữ cơ chế cũ: lấy Page Access Token từ `/me/accounts` bằng `META_ACCESS_TOKEN`. Preview không lấy được không nên chặn lập kế hoạch, nhưng publish bằng bài có sẵn phải resolve được story hợp lệ.
 
 ### Tạo tài sản
 
@@ -127,11 +156,37 @@ Thứ tự an toàn:
 6. Ghi ID vào ledger ngay sau từng bước thành công.
 7. Trả kết quả từng phần, gồm lỗi cụ thể và số đối tượng đã tạo.
 
+Lệnh đọc Meta dùng timeout ngắn để giao diện phản hồi nhanh; lệnh ghi được chờ lâu hơn
+(mặc định 90 giây) vì Meta có thể mất thời gian tạo Creative/Ads. Nếu vẫn lỗi, kết quả
+`META_PARTIAL` phải giữ mã lỗi máy đọc được, khả năng retry, hướng xử lý và bảng tiến độ
+từng flow gồm các ID Campaign/Ad set/Creative/Ad đã tạo. Retry luôn đi qua cùng review và
+ledger; không gửi lại payload bằng đường tắt. Lỗi hợp đồng compiler không thể tự retry phải
+được ghi là bàn giao Ads thủ và không được hiển thị như một lỗi mạng có thể thử lại.
+
 Không biến publish thành một transaction giả: Meta không rollback đồng bộ ba cấp. Ledger và báo cáo partial là cơ chế phục hồi chính.
+
+### Meta Compiler
+
+`ads_core/meta_compiler.py` là seam duy nhất dịch Planner/AI sang Meta intent. Interface chính gồm hai pha:
+
+1. `compile_tool_plan(...)`: nhận output đã validate của `planner_service.py`, đọc rule có phiên bản trong `config/meta_ads_business_rules.json` và tạo IR thuần, không gọi Meta.
+2. `bind_meta_templates(...)`: gắn tài sản Meta thật và đối chiếu hợp đồng objective/performance goal với `optimization_goal`, `billing_event`, `destination_type` của ad set mẫu.
+
+`meta_service.preview_meta_plan()` điều phối đọc account, bài viết, campaign/template rồi gọi compiler. Publish luôn chạy lại cùng compiler trước bất kỳ lệnh ghi nào. Không thêm mapping Meta trực tiếp trong HTTP handler, frontend hoặc prompt AI. Hợp đồng chưa được duyệt phải chặn đúng flow đó, không fallback sang template gần giống. Dry-run và publisher chạy best-effort: flow hợp lệ vẫn được tạo; flow chưa đủ hợp đồng có thể chỉ tạo Campaign `PAUSED` an toàn rồi ghi bàn giao cho Ads thủ. Chỉ lỗi toàn cục như sai tài khoản, không xác định objective Campaign, token/account không dùng được hoặc yêu cầu khác `PAUSED` mới chặn toàn lô.
+
+Binding ad set mẫu theo từng tài khoản nằm tại `.web_state/meta_template_registry.json` và được `ads_core/meta_asset_registry.py` hợp nhất lên cấu hình môi trường. Registry chỉ áp dụng khi `account_id` khớp tuyệt đối; ID khác tài khoản vẫn bị lớp Meta validation từ chối. Đây là runtime asset binding, không phải nơi định nghĩa quy tắc nghiệp vụ.
+
+Phiên bản compiler đầu tiên hỗ trợ hợp đồng đã duyệt cho `ENG_POST_COLD`, `ENG_VIDEO_COLD` và `ENG_MESSAGE_CONVERSATIONS`. “Mức cao nhất” được chuẩn hóa sang `LOWEST_COST_WITHOUT_CAP` và loại bỏ `bid_amount`; cost goal/bid cap vẫn bị chặn đến khi có mapping được kiểm chứng.
+
+Hợp đồng `LEAD_MESSENGER` dùng Ad set Messenger thật làm nguồn targeting và ghi đè có kiểm soát ba trường semantic sang `LEAD_GENERATION` / `IMPRESSIONS` / `MESSENGER` trước khi đối chiếu. `template_overrides` chỉ chấp nhận `optimization_goal`, `billing_event` và `destination_type`; trường khác phải bị compiler chặn. Nếu token thiếu `pages_messaging`, publisher vẫn tạo Campaign và Ad set `PAUSED`, lưu ID vào ledger rồi bàn giao riêng bước Creative/Ad cho Ads thủ; retry sau khi cấp quyền sẽ tái dùng các ID này.
 
 ### Custom Audience
 
-Tạo audience là thao tác ghi Meta. Luồng HTTP cần:
+Luồng giao diện chính không clone toàn bộ trình tạo Custom Audience của Meta. Content chọn nguồn và nhập `Ghi chú đối tượng`; note đi qua Planner và hiện trong cây duyệt để Ads thủ cấu hình. Preset cũ có `Đối tượng tuỳ chỉnh` dạng `id:name` vẫn tương thích và tiếp tục map vào targeting.
+
+Hai nguồn đã có luồng tạo trực tiếp là **Trang web** và **Trang Facebook**. Với nguồn website, frontend phải lấy Pixel/Dataset từ `GET /api/meta/pixels`; backend luôn đọc lại danh sách Pixel của đúng ad account và từ chối ID không còn khả dụng trước khi tạo subtype `WEBSITE`. Các nguồn chưa được hỗ trợ sâu chỉ lưu note bàn giao.
+
+`POST /api/meta/audiences/create` là thao tác ghi Meta và luồng HTTP cần:
 
 - phiên approver hợp lệ;
 - CSRF token;
@@ -155,13 +210,13 @@ Dashboard lỗi chỉ đọc. Nó nhóm Campaign → Ad set → Ad, ưu tiên `i
 
 ### Session approver
 
-- Approver key so sánh bằng constant-time comparison.
+- `GET /api/auth/me` tự cấp phiên duyệt nội bộ, không nhận tên hoặc khóa từ trình duyệt.
 - Cookie phải là `HttpOnly`, `SameSite=Strict`; thêm `Secure` khi đi qua HTTPS.
 - Tất cả POST nhạy cảm phải kiểm tra CSRF.
-- Logout phải xóa cookie.
+- Xóa phiên phải xóa cookie; lần mở khu vực duyệt tiếp theo sẽ tự cấp phiên mới.
 - Không trả secret/signing material trong API status.
 
-Hiện ứng dụng chưa có tài khoản riêng cho mọi nhân viên. Vì vậy chỉ chạy trong LAN tin cậy hoặc đặt sau reverse proxy có HTTPS và authentication.
+Phiên tự động không định danh riêng từng nhân viên. Vì vậy chế độ này chỉ dành cho LAN tin cậy; nếu mở Internet phải đặt sau reverse proxy có HTTPS và authentication nhân viên.
 
 ## 7. API và lỗi
 
@@ -220,6 +275,27 @@ Yêu cầu:
 - Nếu AI lỗi, Planner thủ công vẫn hoạt động.
 - Không mô tả AI là “tự học” nếu chỉ lưu note. Muốn cải thiện phải có bộ dữ liệu feedback, versioned rules/evals và quy trình duyệt thay đổi skill/prompt.
 
+### Gói bàn giao ChatGPT Web
+
+- `ads_core/chatgpt_package_service.py` là nguồn chuẩn cho việc tạo manifest, tải media, giới hạn dung lượng và kiểm tra kết quả nhập.
+- ZIP chỉ chứa dữ liệu bài viết, catalog công khai, hướng dẫn, template kết quả và media đã kiểm tra MIME/checksum; tuyệt đối không chứa token hay cấu hình bí mật.
+- Một `post_id` đại diện một bài. Nhiều ảnh, poster hoặc video nằm dưới bài đó và không tự biến thành nhiều ads.
+- Chỉ tải media HTTPS từ hostname Facebook/`fbcdn.net`; tối đa 30 bài, 8 MB/ảnh, 50 MB/video và 80 MB media/gói.
+- Backend không giải nén ZIP người dùng tải lên. File nhập là JSON dưới giới hạn HTTP, phải khớp package đã xuất và được `preview_plan()` validate trước khi frontend áp dụng.
+- Import luôn tạo flow `DRAFT`, `creative_mode=existing_post`, `campaign_mode=new`; không gọi Meta và không bỏ qua review.
+
+## 9.1. MCP dùng chung trong LAN và ChatGPT app
+
+- Transport HTTP nằm trong `ads_core/mcp_http_transport.py`; `mcp_server.py` chỉ chọn transport và tiếp tục dùng các service nghiệp vụ hiện có.
+- Endpoint `/mcp` bắt buộc Bearer token riêng theo từng nhân viên. Backend phải ghi đè `requested_by`/`submitted_by` bằng identity đã xác thực; không tin tên do client hoặc mô hình gửi.
+- Không thêm tool approve, publish, activate hoặc delete Meta vào MCP. Mọi thao tác ghi Meta tiếp tục đi qua web review, CSRF, compiler và trạng thái `PAUSED`.
+- MCP LAN không được mở trực tiếp ra Internet. Cổng `8765` chỉ dành cho `LocalSubnet` trên Windows profile `Private`; triển khai Internet phải có HTTPS, reverse proxy và authentication riêng.
+- Secret `MCP_LAN_TOKENS_JSON` chỉ ở `.env`, không được commit, in log hoặc gửi xuống frontend.
+- Chế độ HTTPS dùng `MCP_AUTH_MODE=oauth`, protected-resource metadata, `securitySchemes` theo từng tool và runtime challenge `mcp/www_authenticate`. JWT phải kiểm tra RS256, issuer, audience/resource, hạn, subject, scope và organization gate khi được cấu hình.
+- Chính sách tool đọc/ghi phải có một nguồn chuẩn dùng chung giữa phần quảng bá scope và phần enforcement. Danh tính HTTP đã xác thực phải ghi đè actor do mô hình gửi; audit OAuth giữ `sub`/`org_id` nhưng không bao giờ giữ token.
+- MCP quảng bá extension `io.modelcontextprotocol/skills`. Catalog skill chỉ được đọc các file đã duyệt dưới `skills/khai-hoan-meta-ads-planning/`, trả digest SHA-256 và không nhận đường dẫn filesystem từ client.
+- Secure MCP Tunnel dùng cho pilot/developer mode riêng tư. Phát hành công khai cần MCP HTTPS ổn định, OAuth, domain verification và OpenAI review; không dùng tunnel làm endpoint công khai.
+
 ## 10. Kiểm thử
 
 ### Unit/API/UI contract
@@ -229,6 +305,17 @@ Yêu cầu:
 ```
 
 Ưu tiên chạy file test gần module sửa trước, sau đó chạy discover. Tests dùng `unittest`, không giả định `pytest` đã được cài.
+
+Trên máy vận hành đã có bundle người dùng trong `.web_state/`, phải cách ly
+fixture test khỏi runtime overlay:
+
+```powershell
+$env:PLANNER_USER_BUNDLES_PATH='disabled'
+& 'C:\Users\Admin\AppData\Local\Python\pythoncore-3.14-64\python.exe' -m unittest discover -s tests -p 'test_*.py'
+Remove-Item Env:PLANNER_USER_BUNDLES_PATH
+```
+
+Không xóa hoặc sửa `.web_state/planner_user_bundles.json` chỉ để làm test chạy qua.
 
 ### JavaScript syntax
 

@@ -14,17 +14,20 @@ Purpose:
 
 Important areas:
 
-- `gui_app.py`: Tkinter desktop UI.
-- `web_app.py` + `web_ui/`: local browser UI and HTTP API.
-- `bulk_ads_tool.py`: legacy-compatible API surface for the desktop app.
-- `ads_core/`: extracted core modules for safer gradual refactors.
+- `web_app.py` + `web_ui/`: local browser UI and HTTP API Dispatcher.
+- `ads_core/`: extracted core modules for Planner validation, Meta Graph API, delivery diagnostics, Reviews, Presets, audience creation workflow, and PAUSED-only publish workflow.
+- `ai_core/`: AI Assistant modules (Gemini API client, prompt orchestrator, creative image analysis, AI cost ledger).
+- `.web_state/`: isolated runtime state directory (reviews, meta publish ledger, creative preview cache, AI cost ledger).
 - `config/planner_bundles.json`: offline planner catalog currently in active development.
+- `scripts/`: utility scripts and regression runners.
 - `tests/`: Python unit/API tests and Playwright browser tests.
+- `gui_app.py` + `bulk_ads_tool.py`: legacy-compatible desktop app and Notion/CSV fallbacks.
 
 Rule:
 
-- Keep planner validation and export behavior in the local tool.
-- Extract small modules only when the behavior can be verified quickly.
+- Keep planner validation and Meta write behavior in the local tool.
+- Isolate runtime mutable state into `.web_state/`.
+- Keep AI Assistant modules modular inside `ai_core/`.
 
 ## Web Dashboard
 
@@ -52,10 +55,12 @@ Rule:
 ## Current Data Flow
 
 ```text
-Desktop Tool
-  -> creates planner and Notion drafts locally
-  -> exports Facebook CSV
-  -> syncs plans, items, exports, and logs to Supabase
+Local Operations Tool
+  -> imports Page posts and previews creative
+  -> creates Planner flows and immutable review snapshots
+  -> after approver + CSRF, publishes Meta assets as PAUSED only
+  -> optionally creates Notion drafts / Facebook CSV fallback
+  -> optionally syncs summaries and export logs to Supabase
 
 Supabase
   -> stores ads_plans, ads_plan_items, ads_exports, and sync_logs

@@ -4,6 +4,8 @@
 !ads-dashboard/.env.local.example
 
 .codegraph/
+.codex/
+.vscode/
 
 Notion-facebook-ads-Khai-Hoan-1.1.0/.env
 Notion-facebook-ads-Khai-Hoan-1.1.0/.env.*
@@ -12,6 +14,7 @@ Notion-facebook-ads-Khai-Hoan-1.1.0/.sync_state.json
 Notion-facebook-ads-Khai-Hoan-1.1.0/exports/
 Notion-facebook-ads-Khai-Hoan-1.1.0/Notion-Facebook-Ads-Khai-Hoan-Portable-*.zip
 Notion-facebook-ads-Khai-Hoan-1.1.0/scratch/*.html
+Notion-facebook-ads-Khai-Hoan-1.1.0/supabase/.temp/
 Notion-facebook-ads-Khai-Hoan-1.1.0/build/
 Notion-facebook-ads-Khai-Hoan-1.1.0/dist/
 Notion-facebook-ads-Khai-Hoan-1.1.0/*.spec
