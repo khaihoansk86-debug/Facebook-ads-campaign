@@ -1420,7 +1420,11 @@ test('thư viện preset tìm nhanh theo nội dung, lọc đúng nguồn và kh
   expect(desktop.overflow, 'desktop không được tràn ngang').toBeLessThanOrEqual(1);
   expect(desktop.toolbarVisible, 'desktop phải thấy thanh tìm/lọc').toBeTruthy();
   expect(desktop.toolbarHeight, 'thanh tìm/lọc desktop phải gọn').toBeLessThanOrEqual(110);
-  await page.screenshot({ path: testInfo.outputPath('thu-vien-preset-desktop.png'), fullPage: true });
+  await page.screenshot({
+    path: testInfo.outputPath('thu-vien-preset-desktop.png'),
+    fullPage: true,
+    timeout: 30_000,
+  });
 
   await page.setViewportSize({ width: 1366, height: 768 });
   const laptop = await page.locator('.library-list-panel').evaluate(element => {
