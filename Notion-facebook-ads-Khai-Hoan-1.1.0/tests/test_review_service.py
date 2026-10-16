@@ -93,6 +93,72 @@ class ReviewServiceTests(unittest.TestCase):
         self.assertEqual(review["meta_check"]["status"], "META_READY")
         self.assertEqual(len(calls), 1)
 
+    def test_notion_only_review_keeps_source_and_skips_meta_preview(self):
+        notion_payload = deepcopy(self.payload)
+        notion_payload["links"] = []
+        notion_payload["content_refs"] = [
+            {
+                "type": "notion_view",
+                "id": "notion-hot-content",
+                "url": "https://www.notion.so/khai-hoan/hot-content-123",
+                "name": "Tầng 3 — Nội dung khách nóng",
+                "page_id": "492651163923601",
+                "page_name": "Khải Hoàn Skincare",
+                "funnel_stage": "hot",
+                "scope_note": "Chọn nội dung đã hoàn thành.",
+            }
+        ]
+        notion_payload["flows"][0]["link_urls"] = []
+        notion_payload["flows"][0]["content_ref_ids"] = ["notion-hot-content"]
+        notion_payload["flows"][0]["creative_mode"] = "new_creative"
+        calls = []
+
+        review, duplicate = submit_review(
+            notion_payload,
+            self.store_path,
+            meta_preview_func=lambda snapshot: calls.append(snapshot) or {"status": "META_READY"},
+        )
+        second, second_duplicate = submit_review(
+            notion_payload,
+            self.store_path,
+            meta_preview_func=lambda snapshot: calls.append(snapshot) or {"status": "META_READY"},
+        )
+
+        ad = review["tree"][0]["adsets"][0]["ads"][0]
+        self.assertFalse(duplicate)
+        self.assertTrue(second_duplicate)
+        self.assertEqual(second["id"], review["id"])
+        self.assertEqual(review["payload"]["content_refs"][0]["id"], "notion-hot-content")
+        self.assertEqual(ad["source_type"], "notion_view")
+        self.assertEqual(ad["funnel_stage"], "hot")
+        self.assertEqual(review["meta_check"]["code"], "META_CHECK_NOT_APPLICABLE_NOTION_SOURCE")
+        self.assertEqual(calls, [])
+
+    def test_notion_article_review_keeps_article_and_parent_source_links(self):
+        payload = deepcopy(self.payload)
+        payload["links"] = []
+        payload["content_refs"] = [{
+            "type": "notion_page",
+            "id": "notion-item-one",
+            "url": "https://app.notion.com/p/article-one",
+            "name": "Article one",
+            "source_url": "https://app.notion.com/p/warm-source",
+            "source_name": "Warm source",
+            "funnel_stage": "warm",
+            "summary": "Video testimonial",
+        }]
+        payload["flows"][0]["link_urls"] = []
+        payload["flows"][0]["content_ref_ids"] = ["notion-item-one"]
+        payload["flows"][0]["creative_mode"] = "new_creative"
+
+        review, _ = submit_review(payload, self.store_path)
+        ad = review["tree"][0]["adsets"][0]["ads"][0]
+
+        self.assertEqual(ad["source_type"], "notion_page")
+        self.assertEqual(ad["link"], "https://app.notion.com/p/article-one")
+        self.assertEqual(ad["source_url"], "https://app.notion.com/p/warm-source")
+        self.assertEqual(ad["source_name"], "Warm source")
+
     def test_snapshot_and_review_tree_keep_planner_handoff_notes(self):
         self.payload["plan_note"] = "  Content cần duyệt hướng phễu.  "
         self.payload["flows"][0].update(

@@ -47,7 +47,15 @@ class PlanningContextServiceTests(unittest.TestCase):
         fake_catalog = {
             "campaigns": [{"code": "ENG_BASE", "name": "Tương tác", "objectiveName": "Lượt tương tác"}],
             "adsets": [{"code": "ENG_VIDEO_COLD", "name": "Video lạnh", "performanceGoal": "ThruPlay", "funnelStage": "cold"}],
-            "audiences": [{"code": "AUD_COLD", "name": "Nữ Phan Thiết", "originLabel": "Preset do người dùng tạo", "funnelStage": "cold"}],
+            "audiences": [{
+                "code": "AUD_COLD",
+                "name": "Nữ Phan Thiết",
+                "originLabel": "Người dùng tạo",
+                "funnelStage": "cold",
+                "metaAssetState": "linked",
+                "metaAssetLabel": "Có tài sản Meta",
+                "metaAssetDetails": "Đối tượng tùy chỉnh · Pixel/Dataset",
+            }],
             "budgets": [{"code": "BUD_50", "name": "50 USD/ngày", "summary": "Ad set daily"}],
             "placements": [{"code": "PLC_FB", "name": "Facebook Feed/Reels", "summary": "Mobile"}],
         }
@@ -74,6 +82,10 @@ class PlanningContextServiceTests(unittest.TestCase):
         self.assertEqual(context["catalog_summary"]["counts"]["audiences"], 1)
         self.assertEqual(context["catalog_summary"]["adsets"][0]["funnelStage"], "cold")
         self.assertEqual(context["catalog_summary"]["audiences"][0]["funnelStage"], "cold")
+        self.assertEqual(context["catalog_summary"]["audiences"][0]["originLabel"], "Người dùng tạo")
+        self.assertEqual(context["catalog_summary"]["audiences"][0]["metaAssetState"], "linked")
+        self.assertEqual(context["catalog_summary"]["audiences"][0]["metaAssetLabel"], "Có tài sản Meta")
+        self.assertIn("Pixel/Dataset", context["catalog_summary"]["audiences"][0]["metaAssetDetails"])
         funnel_policy = " ".join(context["next_action_policy"])
         self.assertIn("get_funnel_map", funnel_policy)
         self.assertIn("gaps", funnel_policy)
@@ -163,6 +175,62 @@ class PlanningContextServiceTests(unittest.TestCase):
             )
 
         self.assertEqual(saved["planner_mode"], "free")
+
+    def test_live_planner_context_keeps_notion_sources_and_flow_assignments(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            saved = save_live_planner_context(
+                {
+                    "session_id": "browser-notion",
+                    "content_refs": [
+                        {
+                            "type": "notion_view",
+                            "id": "notion-warm",
+                            "url": "https://www.notion.so/warm-123",
+                            "name": "Tầng 2",
+                            "funnel_stage": "warm",
+                        }
+                    ],
+                    "flows": [
+                        {
+                            "id": "flow-notion",
+                            "campaign_code": "ENG_BASE",
+                            "adset_code": "ENG_EVENT_RESPONSES",
+                            "content_ref_ids": ["notion-warm"],
+                            "creative_mode": "new_creative",
+                        }
+                    ],
+                },
+                store_path=Path(temp_dir) / "live.json",
+            )
+
+        self.assertEqual(saved["content_refs"][0]["id"], "notion-warm")
+        self.assertEqual(saved["flows"][0]["content_ref_ids"], ["notion-warm"])
+        self.assertEqual(saved["summary"]["content_refs_count"], 1)
+
+    def test_live_planner_context_keeps_notion_article_and_parent_source(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            saved = save_live_planner_context(
+                {
+                    "session_id": "browser-notion-article",
+                    "content_refs": [{
+                        "type": "notion_page",
+                        "id": "notion-item-one",
+                        "url": "https://app.notion.com/p/article-one",
+                        "name": "Article one",
+                        "source_url": "https://app.notion.com/p/warm-source",
+                        "source_name": "Warm source",
+                        "summary": "Video testimonial",
+                    }],
+                    "flows": [],
+                },
+                store_path=Path(temp_dir) / "live.json",
+            )
+
+        article = saved["content_refs"][0]
+        self.assertEqual(article["type"], "notion_page")
+        self.assertEqual(article["source_url"], "https://app.notion.com/p/warm-source")
+        self.assertEqual(article["source_name"], "Warm source")
+        self.assertEqual(article["summary"], "Video testimonial")
 
 
 if __name__ == "__main__":

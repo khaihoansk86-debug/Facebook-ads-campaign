@@ -99,13 +99,58 @@ def _clean_creative_previews(raw_previews: Any, allowed_links: list[str]) -> dic
     return result
 
 
-def _clean_flow(raw_flow: Any, allowed_links: set[str]) -> dict[str, Any] | None:
+def _clean_content_refs(raw_refs: Any) -> list[dict[str, str]]:
+    if not isinstance(raw_refs, list):
+        return []
+    result: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for raw in raw_refs[:MAX_LIVE_LINKS]:
+        if not isinstance(raw, dict):
+            continue
+        ref_id = _clean_text(raw.get("id"), 80)
+        url = _clean_link(raw.get("url"))
+        if not ref_id or not url or ref_id in seen:
+            continue
+        seen.add(ref_id)
+        result.append(
+            {
+                "type": (
+                    _clean_text(raw.get("type") or "notion_view", 20)
+                    if _clean_text(raw.get("type") or "notion_view", 20) in {"notion_view", "notion_page"}
+                    else "notion_view"
+                ),
+                "id": ref_id,
+                "url": url,
+                "name": _clean_text(raw.get("name") or "Nguồn nội dung Notion", 200),
+                "page_id": _clean_text(raw.get("page_id"), 80),
+                "page_name": _clean_text(raw.get("page_name"), 160),
+                "funnel_stage": _clean_text(raw.get("funnel_stage") or "unknown", 20),
+                "scope_note": _clean_text(raw.get("scope_note"), 1000),
+                "source_url": _clean_link(raw.get("source_url")),
+                "source_name": _clean_text(raw.get("source_name"), 200),
+                "summary": _clean_text(raw.get("summary"), 1000),
+            }
+        )
+    return result
+
+
+def _clean_flow(
+    raw_flow: Any,
+    allowed_links: set[str],
+    allowed_content_ref_ids: set[str] | None = None,
+) -> dict[str, Any] | None:
     if not isinstance(raw_flow, dict):
         return None
     assigned_links = [
         link for link in _clean_link_list(raw_flow.get("link_urls"), MAX_LIVE_LINKS)
         if link in allowed_links
     ]
+    allowed_refs = allowed_content_ref_ids or set()
+    content_ref_ids = [
+        ref_id
+        for ref_id in [_clean_text(item, 80) for item in (raw_flow.get("content_ref_ids") or [])[:MAX_LIVE_LINKS]]
+        if ref_id in allowed_refs
+    ] if isinstance(raw_flow.get("content_ref_ids"), list) else []
     flow = {
         "client_id": _clean_text(raw_flow.get("client_id") or raw_flow.get("id"), 80),
         "campaign_code": _clean_text(raw_flow.get("campaign_code"), 80),
@@ -124,8 +169,9 @@ def _clean_flow(raw_flow: Any, allowed_links: set[str]) -> dict[str, Any] | None
         "ai_note": _clean_text(raw_flow.get("ai_note"), 800),
         "operator_note": _clean_text(raw_flow.get("operator_note"), 800),
         "link_urls": assigned_links,
+        "content_ref_ids": content_ref_ids,
     }
-    return flow if flow["campaign_code"] or flow["adset_code"] or assigned_links else None
+    return flow if flow["campaign_code"] or flow["adset_code"] or assigned_links or content_ref_ids else None
 
 
 def _empty_live_store() -> dict[str, Any]:
@@ -172,10 +218,12 @@ def save_live_planner_context(
     selected = [link for link in _clean_link_list(raw_context.get("selected_links")) if link in set(links)]
     metadata = _clean_link_metadata(raw_context.get("link_metadata"), links)
     previews = _clean_creative_previews(raw_context.get("creative_previews"), links)
+    content_refs = _clean_content_refs(raw_context.get("content_refs"))
+    allowed_content_ref_ids = {item["id"] for item in content_refs}
     allowed_links = set(links)
     flows = []
     for raw_flow in list(raw_context.get("flows") or [])[:MAX_LIVE_FLOWS]:
-        clean_flow = _clean_flow(raw_flow, allowed_links)
+        clean_flow = _clean_flow(raw_flow, allowed_links, allowed_content_ref_ids)
         if clean_flow:
             flows.append(clean_flow)
 
@@ -212,6 +260,7 @@ def save_live_planner_context(
         "selected_posts": active_posts,
         "link_metadata": metadata,
         "creative_previews": previews,
+        "content_refs": content_refs,
         "flows": flows,
         "plan_note": _clean_text(raw_context.get("plan_note"), 2000),
         "ad_name": _clean_text(raw_context.get("ad_name"), 300),
@@ -220,6 +269,7 @@ def save_live_planner_context(
         else {},
         "summary": {
             "links_count": len(links),
+            "content_refs_count": len(content_refs),
             "selected_count": len(selected),
             "flows_count": len(flows),
         },
@@ -336,7 +386,19 @@ def _summarize_catalog(catalog: dict[str, Any], limit: int) -> dict[str, Any]:
         },
         "campaigns": summarize(catalog.get("campaigns"), ("code", "name", "objectiveName")),
         "adsets": summarize(catalog.get("adsets"), ("code", "name", "campaignBundleCode", "performanceGoal", "conversionLocation", "funnelStage")),
-        "audiences": summarize(catalog.get("audiences"), ("code", "name", "originLabel", "summary", "funnelStage")),
+        "audiences": summarize(
+            catalog.get("audiences"),
+            (
+                "code",
+                "name",
+                "originLabel",
+                "summary",
+                "funnelStage",
+                "metaAssetState",
+                "metaAssetLabel",
+                "metaAssetDetails",
+            ),
+        ),
         "budgets": summarize(catalog.get("budgets"), ("code", "name", "originLabel", "summary")),
         "placements": summarize(catalog.get("placements"), ("code", "name", "originLabel", "summary")),
     }

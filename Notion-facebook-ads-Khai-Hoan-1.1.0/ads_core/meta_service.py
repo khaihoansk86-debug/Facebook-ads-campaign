@@ -414,9 +414,74 @@ class _EmbedPostLinkParser(HTMLParser):
             self.links.append(href)
 
 
+class _FacebookCanonicalLinkParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.links: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {key.lower(): value for key, value in attrs if value is not None}
+        if tag.lower() == "link" and "canonical" in str(values.get("rel") or "").lower().split():
+            self.links.append(str(values.get("href") or ""))
+        if tag.lower() == "meta" and str(values.get("property") or "").lower() == "og:url":
+            self.links.append(str(values.get("content") or ""))
+
+
 def _is_facebook_host(host: str) -> bool:
     normalized = host.lower().rstrip(".")
     return normalized == "facebook.com" or normalized.endswith(".facebook.com")
+
+
+def _is_facebook_share_reel_link(link: str) -> bool:
+    parsed = urlparse(link)
+    return (
+        parsed.scheme.lower() == "https"
+        and _is_facebook_host(parsed.hostname or "")
+        and re.fullmatch(r"/share/r/[A-Za-z0-9_-]+/?", parsed.path) is not None
+    )
+
+
+@lru_cache(maxsize=512)
+def _resolve_facebook_share_link(link: str) -> str | None:
+    if not _is_facebook_share_reel_link(link):
+        return None
+    request = Request(
+        link,
+        headers={
+            "Accept": "text/html",
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT; Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 Chrome/128.0 Safari/537.36"
+            ),
+        },
+    )
+    try:
+        with urlopen(request, timeout=8) as response:
+            final_url = str(response.geturl() or "").strip()
+            raw_html = response.read(1_000_001)
+    except (HTTPError, URLError, TimeoutError, OSError):
+        return None
+    if len(raw_html) > 1_000_000:
+        return None
+
+    candidates = [final_url]
+    try:
+        parser = _FacebookCanonicalLinkParser()
+        parser.feed(raw_html.decode("utf-8"))
+        candidates.extend(parser.links)
+    except (UnicodeDecodeError, ValueError):
+        pass
+    source = _normalize_permalink(link)
+    for candidate in candidates:
+        parsed = urlparse(candidate)
+        if (
+            parsed.scheme.lower() == "https"
+            and _is_facebook_host(parsed.hostname or "")
+            and _normalize_permalink(candidate) != source
+            and re.fullmatch(r"/reel/[A-Za-z0-9._-]+/?", parsed.path, re.IGNORECASE) is not None
+        ):
+            return parsed._replace(query="", fragment="").geturl()
+    return None
 
 
 def _story_id_from_embed_html(html: str, page_id: str) -> str | None:
@@ -569,8 +634,18 @@ def _resolve_posts_for_page(
     resolved: dict[str, str] = {}
     opaque_references: dict[str, str] = {}
     unresolved: list[str] = []
+    lookup_links = {link: link for link in links}
+    share_links = [link for link in links if _is_facebook_share_reel_link(link)]
+    if share_links:
+        with ThreadPoolExecutor(max_workers=min(8, len(share_links))) as executor:
+            expanded_links = executor.map(_resolve_facebook_share_link, share_links)
+            for link, expanded in zip(share_links, expanded_links):
+                if expanded:
+                    lookup_links[link] = expanded
+
     for link in links:
-        direct = _direct_story_id(link, page_id)
+        lookup_link = lookup_links[link]
+        direct = _direct_story_id(lookup_link, page_id)
         if direct and direct.startswith("pfbid"):
             opaque_references[link] = direct
         elif direct:
@@ -597,7 +672,7 @@ def _resolve_posts_for_page(
         if embed_links:
             with ThreadPoolExecutor(max_workers=min(8, len(embed_links))) as executor:
                 embed_results = executor.map(
-                    lambda item: _resolve_pfbid_via_embed(item, page_id),
+                    lambda item: _resolve_pfbid_via_embed(lookup_links[item], page_id),
                     embed_links,
                 )
                 for link, story_id in zip(embed_links, embed_results):
@@ -608,7 +683,7 @@ def _resolve_posts_for_page(
     if not unresolved:
         return resolved
 
-    target_links = {_normalize_permalink(link): link for link in unresolved}
+    target_links = {_normalize_permalink(lookup_links[link]): link for link in unresolved}
     path = f"{page_id}/published_posts"
     params: dict[str, Any] = {"fields": "id,permalink_url", "limit": 100}
     for _ in range(20):
@@ -628,6 +703,46 @@ def _resolve_posts_for_page(
         parsed = urlparse(next_url)
         path = parsed.path.split(f"/{config.api_version}/", 1)[-1]
         params = {key: values[-1] for key, values in parse_qs(parsed.query).items() if values}
+
+    unresolved_video_links = [
+        link
+        for link in unresolved
+        if link not in resolved
+        and re.search(r"/(?:reel|videos?)/", urlparse(lookup_links[link]).path, re.IGNORECASE)
+    ]
+    if unresolved_video_links:
+        video_targets = {
+            _normalize_permalink(lookup_links[link]): link
+            for link in unresolved_video_links
+        }
+        path = f"{page_id}/videos"
+        params = {"fields": "id,post_id,permalink_url", "limit": 100}
+        try:
+            for _ in range(20):
+                page = page_client.get(path, **params)
+                for video in page.get("data", []):
+                    permalink = str(video.get("permalink_url") or "").strip()
+                    original = video_targets.get(_normalize_permalink(permalink)) if permalink else None
+                    if not original:
+                        continue
+                    story_id = str(video.get("post_id") or "").strip()
+                    if story_id.isdigit():
+                        story_id = f"{page_id}_{story_id}"
+                    if not story_id:
+                        raw_id = str(video.get("id") or "").strip()
+                        story_id = raw_id if "_" in raw_id else ""
+                    if story_id:
+                        resolved[original] = _validate_story_page(original, story_id, page_id)
+                if all(link in resolved for link in unresolved_video_links):
+                    break
+                next_url = (page.get("paging") or {}).get("next")
+                if not next_url:
+                    break
+                parsed = urlparse(next_url)
+                path = parsed.path.split(f"/{config.api_version}/", 1)[-1]
+                params = {key: values[-1] for key, values in parse_qs(parsed.query).items() if values}
+        except MetaApiError:
+            pass
     return resolved
 
 
@@ -650,10 +765,17 @@ def resolve_existing_posts(
 
     missing = [link for link in links if link not in resolved]
     if missing and strict:
+        share_guidance = ""
+        if any(_is_facebook_share_reel_link(link) for link in missing):
+            share_guidance = (
+                " Link /share/r là link chia sẻ Reel và Facebook chưa trả permalink chuẩn. "
+                "Hãy mở Reel rồi sao chép URL dạng facebook.com/reel/<ID>."
+            )
         raise MetaValidationError(
             "Không tìm thấy bài viết qua Meta API: "
             + ", ".join(missing[:3])
             + (f" (và {len(missing) - 3} link khác)" if len(missing) > 3 else "")
+            + share_guidance
         )
     return resolved
 
@@ -1180,6 +1302,10 @@ def preview_meta_plan(
     config: MetaConfig,
     client: MetaClient | None = None,
 ) -> dict[str, Any]:
+    if payload.get("content_refs"):
+        raise MetaValidationError(
+            "Nguồn Notion là link bàn giao để Ads thủ tự chọn nội dung; không thể gửi qua trình biên dịch Meta."
+        )
     config.validate()
     publish_status = _requested_publish_status(payload, config)
     plan = preview_plan(payload)

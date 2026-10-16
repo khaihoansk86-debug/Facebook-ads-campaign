@@ -374,7 +374,7 @@ if ($supabaseUrlReady -and $supabaseSecretReady) {
     Add-Check 'SẴN SÀNG' 'Supabase' 'SUPABASE_URL và SUPABASE_SECRET_KEY đều CÓ; không in giá trị.'
 }
 else {
-    Add-Check 'CẢNH BÁO' 'Supabase' 'Chưa đủ SUPABASE_URL và SUPABASE_SECRET_KEY; Catalogue upload sẽ chưa dùng được.'
+    Add-Check 'CẢNH BÁO' 'Supabase' 'Chưa đủ SUPABASE_URL và SUPABASE_SECRET_KEY; các module đồng bộ dùng Supabase sẽ chưa sẵn sàng.'
 }
 
 if ($python -and $resolvedAppRoot -and (Test-Path -LiteralPath (Join-Path $resolvedAppRoot 'mcp_server.py'))) {
@@ -382,12 +382,34 @@ if ($python -and $resolvedAppRoot -and (Test-Path -LiteralPath (Join-Path $resol
     if ($LASTEXITCODE -eq 0) {
         try {
             $mcpReport = $mcpOutput | ConvertFrom-Json -ErrorAction Stop
-            $toolCount = @($mcpReport.tools.result.tools).Count
-            if ($toolCount -eq 19) {
-                Add-Check 'SẴN SÀNG' 'MCP self-test' 'Initialize thành công và đủ đúng 19 tool.'
+            $tools = @($mcpReport.tools.result.tools)
+            $toolNames = @($tools | ForEach-Object { [string]$_.name })
+            $requiredTools = @(
+                'get_planner_catalog',
+                'get_planning_context',
+                'get_funnel_map',
+                'send_notion_sources_to_planner',
+                'submit_planner_review',
+                'get_campaign_work_items',
+                'get_meta_campaign_performance',
+                'get_meta_ads_analysis'
+            )
+            $missingTools = @($requiredTools | Where-Object { $_ -notin $toolNames })
+            $duplicateTools = @($toolNames | Group-Object | Where-Object { $_.Count -gt 1 })
+            if ($tools.Count -gt 0 -and $missingTools.Count -eq 0 -and $duplicateTools.Count -eq 0) {
+                Add-Check 'SẴN SÀNG' 'MCP self-test' ("Initialize thành công, {0} tool và đủ các tool nghiệp vụ bắt buộc." -f $tools.Count)
             }
             else {
-                Add-Check 'THIẾU' 'MCP self-test' ("MCP trả {0} tool, yêu cầu đúng 19." -f $toolCount)
+                $detail = if ($missingTools.Count -gt 0) {
+                    "Thiếu tool bắt buộc: {0}." -f ($missingTools -join ', ')
+                }
+                elseif ($duplicateTools.Count -gt 0) {
+                    "Có tên tool bị trùng: {0}." -f (($duplicateTools | ForEach-Object { $_.Name }) -join ', ')
+                }
+                else {
+                    'Danh sách tool rỗng.'
+                }
+                Add-Check 'THIẾU' 'MCP self-test' $detail
             }
         }
         catch {

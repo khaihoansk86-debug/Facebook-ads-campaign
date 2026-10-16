@@ -13,6 +13,7 @@ from ads_core.meta_service import (
     _audience_targeting,
     _placement_targeting,
     _require_messaging_capability,
+    _resolve_facebook_share_link,
     _resolve_pfbid_via_embed,
     _story_id_from_embed_html,
     create_paused_meta_drafts,
@@ -153,6 +154,37 @@ class FakeUnresolvableOpaqueStoryClient(FakePageTokenClient):
             return {}
         if path == "page-1/published_posts" and self.page_token_used:
             return {"data": []}
+        return super().get(path, **params)
+
+
+class FakeShareReelClient(FakePageTokenClient):
+    def get(self, path, **params):
+        if path == "page-1/published_posts" and self.page_token_used:
+            return {
+                "data": [
+                    {
+                        "id": "page-1_888",
+                        "permalink_url": "https://www.facebook.com/reel/123456789012345/",
+                    }
+                ]
+            }
+        return super().get(path, **params)
+
+
+class FakeShareReelVideoEdgeClient(FakePageTokenClient):
+    def get(self, path, **params):
+        if path == "page-1/published_posts" and self.page_token_used:
+            return {"data": []}
+        if path == "page-1/videos" and self.page_token_used:
+            return {
+                "data": [
+                    {
+                        "id": "123456789012345",
+                        "post_id": "page-1_999",
+                        "permalink_url": "https://www.facebook.com/reel/123456789012345/",
+                    }
+                ]
+            }
         return super().get(path, **params)
 
 
@@ -444,6 +476,60 @@ class MetaServiceTests(unittest.TestCase):
         self.assertEqual(resolved[link], "page-1_777")
         embed_resolver.assert_called_once_with(link, "page-1")
 
+    def test_share_reel_redirect_is_resolved_before_permalink_matching(self):
+        share_link = "https://www.facebook.com/share/r/1HfUr493oi/"
+        response = MagicMock()
+        response.geturl.return_value = "https://www.facebook.com/reel/123456789012345/"
+        response.read.return_value = b""
+        response.__enter__.return_value = response
+
+        with patch("ads_core.meta_service.urlopen", return_value=response):
+            resolved = resolve_existing_posts([share_link], config(), FakeShareReelClient())
+
+        self.assertEqual(resolved[share_link], "page-1_888")
+
+    def test_share_reel_falls_back_to_page_videos_when_missing_from_published_posts(self):
+        share_link = "https://www.facebook.com/share/r/1HfUr493oi/"
+        response = MagicMock()
+        response.geturl.return_value = "https://www.facebook.com/reel/123456789012345/"
+        response.read.return_value = b""
+        response.__enter__.return_value = response
+
+        with patch("ads_core.meta_service.urlopen", return_value=response):
+            resolved = resolve_existing_posts(
+                [share_link],
+                config(),
+                FakeShareReelVideoEdgeClient(),
+            )
+
+        self.assertEqual(resolved[share_link], "page-1_999")
+
+    def test_share_reel_uses_html_canonical_instead_of_login_redirect(self):
+        share_link = "https://www.facebook.com/share/r/CanonicalLinkTest/"
+        response = MagicMock()
+        response.geturl.return_value = "https://www.facebook.com/login/?next=share"
+        response.read.return_value = (
+            '<meta property="og:url" content="https://www.facebook.com/reel/987654321/">'
+        ).encode()
+        response.__enter__.return_value = response
+        _resolve_facebook_share_link.cache_clear()
+
+        with patch("ads_core.meta_service.urlopen", return_value=response):
+            canonical = _resolve_facebook_share_link(share_link)
+
+        self.assertEqual(canonical, "https://www.facebook.com/reel/987654321/")
+        _resolve_facebook_share_link.cache_clear()
+
+    def test_unresolved_share_reel_error_explains_how_to_copy_a_canonical_link(self):
+        share_link = "https://www.facebook.com/share/r/UnresolvableLinkTest/"
+        _resolve_facebook_share_link.cache_clear()
+
+        with patch("ads_core.meta_service.urlopen", side_effect=URLError("offline")):
+            with self.assertRaisesRegex(MetaValidationError, "link chia sẻ.*Reel"):
+                resolve_existing_posts([share_link], config(), FakePageTokenClient())
+
+        _resolve_facebook_share_link.cache_clear()
+
     def test_embed_resolver_rejects_non_facebook_and_non_pfbid_urls(self):
         with patch("ads_core.meta_service.urlopen") as urlopen_mock:
             self.assertIsNone(
@@ -725,6 +811,20 @@ class MetaServiceTests(unittest.TestCase):
         self.assertEqual(result["flows"][0]["budget_minor"], 5000)
         self.assertEqual(result["compiler"]["status"], "READY_FOR_META_REVIEW")
         self.assertEqual(result["compiler"]["version"], "1.0.0")
+        self.assertEqual(client.post_calls, [])
+
+    def test_notion_source_is_blocked_before_any_meta_request(self):
+        client = FakeMetaClient()
+        request = payload()
+        request["links"] = []
+        request["content_refs"] = [
+            {"type": "notion_view", "id": "notion-warm", "url": "https://notion.so/warm"}
+        ]
+
+        with self.assertRaisesRegex(MetaValidationError, "Nguồn Notion"):
+            preview_meta_plan(request, config(), client)
+
+        self.assertEqual(client.get_calls, [])
         self.assertEqual(client.post_calls, [])
 
     def test_compiler_hands_off_post_engagement_mapped_to_thruplay_template(self):

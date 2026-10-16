@@ -45,7 +45,7 @@ Trước khi tách tiếp nhóm đọc/query khỏi `meta_service.py`, phải đ
 
 ## 3. Mô hình Planner
 
-Một payload gồm danh sách link và danh sách `flows`. Flow là một cách chạy áp dụng lên một tập link, thường gồm:
+Một payload gồm danh sách link Facebook, danh sách nguồn nội dung tổng `content_refs` và danh sách `flows`. Flow là một cách chạy áp dụng lên một tập nội dung, thường gồm:
 
 ```json
 {
@@ -55,6 +55,7 @@ Một payload gồm danh sách link và danh sách `flows`. Flow là một cách
   "meta_campaign_id": null,
   "adset_code": "...",
   "link_urls": ["https://www.facebook.com/..."],
+  "content_ref_ids": [],
   "audience_codes": ["..."],
   "dataset_code": "...",
   "budget_code": "...",
@@ -76,6 +77,8 @@ Một payload gồm danh sách link và danh sách `flows`. Flow là một cách
   "handoff_status": "READY_FOR_REVIEW"
 }
 ```
+
+Nguồn Notion do GPT gửi thẳng trong phiếu MCP bằng `content_refs` cấp kế hoạch với `type="notion_page"`; flow tham chiếu bằng `content_ref_ids`, để trống `link_urls` và dùng `creative_mode="new_creative"`. URL Notion không được đưa vào `links`, không đi qua hàng chờ Planner và không được gọi qua Meta creative resolver/dry-run. Giữ `source_url` để Ads thủ mở lại folder/view và hoàn thiện trong Ads Manager.
 
 Payload cấp kế hoạch có thêm `plan_note`. Các trạng thái bàn giao flow hợp lệ là `DRAFT`, `READY_FOR_REVIEW`, `NEEDS_CHANGES`, `CONFIRMED`. Backend giới hạn `plan_note` ở 4.000 ký tự và mỗi ghi chú flow ở 2.000 ký tự.
 
@@ -142,7 +145,7 @@ trong các bản cập nhật sau vẫn tự xuất hiện. Không ghi dữ li�
 
 ### Đọc bài và creative
 
-Backend resolve link thành `object_story_id`/`effective_object_story_id`. Link numeric có thể xử lý trực tiếp; `pfbid` hoặc permalink cần Page access và có thể phải dò `published_posts`. Nếu Page nằm ngoài BM quảng cáo, cấu hình `META_PAGE_ACCESS_TOKEN` riêng để đọc bài/media/video; token này không được dùng cho tài khoản quảng cáo hay bất kỳ thao tác ghi Meta nào. Khi biến này để trống, backend giữ cơ chế cũ: lấy Page Access Token từ `/me/accounts` bằng `META_ACCESS_TOKEN`. Preview không lấy được không nên chặn lập kế hoạch, nhưng publish bằng bài có sẵn phải resolve được story hợp lệ.
+Backend resolve link thành `object_story_id`/`effective_object_story_id`. Link numeric có thể xử lý trực tiếp; `pfbid` hoặc permalink cần Page access và có thể phải dò `published_posts`. Link chia sẻ Reel dạng `/share/r/...` được mở bằng GET công khai sang permalink `/reel/...`; nếu Reel không xuất hiện trong `published_posts`, backend dò thêm edge Page `videos` và chỉ chấp nhận `post_id` hợp lệ. Nếu Facebook không cho mở link chia sẻ, lỗi phải hướng dẫn người dùng sao chép URL `/reel/<ID>` thay vì báo chung chung. Nếu Page nằm ngoài BM quảng cáo, cấu hình `META_PAGE_ACCESS_TOKEN` riêng để đọc bài/media/video; token này không được dùng cho tài khoản quảng cáo hay bất kỳ thao tác ghi Meta nào. Khi biến này để trống, backend giữ cơ chế cũ: lấy Page Access Token từ `/me/accounts` bằng `META_ACCESS_TOKEN`. Preview không lấy được không nên chặn lập kế hoạch, nhưng publish bằng bài có sẵn phải resolve được story hợp lệ.
 
 ### Tạo tài sản
 
@@ -197,6 +200,33 @@ Hai nguồn đã có luồng tạo trực tiếp là **Trang web** và **Trang F
 ### Delivery issues
 
 Dashboard lỗi chỉ đọc. Nó nhóm Campaign → Ad set → Ad, ưu tiên `issues_info` và `ad_review_feedback`, phân loại error/pending/paused và ẩn active healthy ads. Không tự sửa, bật, tắt hoặc xóa.
+
+### Sổ campaign Meta trên Notion
+
+`campaign_tracking_service.py` là nguồn chuẩn cho danh sách vận hành Campaign. Luồng dữ liệu là
+Meta (trạng thái thật) → tool (đối chiếu review và tạo deep link) → database Notion riêng
+`NOTION_CAMPAIGN_DATA_SOURCE_ID`. Không fallback sang `NOTION_DATA_SOURCE_ID` của draft cũ.
+
+Luồng bàn giao chính là: Planner tạo snapshot → `register_review_work_items()` tạo một dòng bền vững cho mỗi flow → outbox thử báo Notion → Ads thủ tạo Campaign trong Ads Manager → gắn Campaign ID vào đúng flow → tool chỉ GET Meta → outbox cập nhật Notion. Tool là nguồn chuẩn của kế hoạch, Meta là nguồn chuẩn của trạng thái Campaign, còn Notion là bảng tổng quan cho con người.
+
+- `GET /api/meta/campaign-tracking` chỉ đọc Meta và trả campaign `ACTIVE`/`PAUSED` an toàn cho UI.
+- `GET /api/meta/campaign-performance` chỉ đọc một Campaign, cây Ad set/Ad và các breakdown ngày, tuổi/giới tính, địa lý, vị trí, thiết bị; MCP `get_meta_campaign_performance` dùng cùng service cho GPT phân tích.
+- `POST /api/notion/campaign-sync` yêu cầu phiên nội bộ + CSRF, đọc Meta lại rồi upsert Notion.
+- `GET /api/campaign-work-items` đọc sổ flow; `POST /api/campaign-work-items/{key}/attach` chỉ GET Campaign/Ads từ Meta để kiểm tra account, Page và objective trước khi gắn; `POST /api/campaign-work-items/sync` đọc lại Meta rồi flush outbox Notion.
+- `POST /api/reviews` phải lưu phiếu và work item trước khi thử gọi Notion. Lỗi Notion được ghi vào outbox để retry, không được rollback hoặc làm mất phiếu.
+- Chỉ tạo dòng mới cho campaign `ACTIVE`; dòng đã tồn tại vẫn được cập nhật khi campaign chuyển `PAUSED`.
+- Chỉ `Campaign ID Meta` và `Mở phiếu` trong `NOTION_MACHINE_FIELDS` được cập nhật; cột `Ads thủ` do con người quản lý phải giữ nguyên.
+- `PLANNER_PUBLIC_BASE_URL` tạo link `/?view=reviews&review_id=...` khi có phiếu, nếu không dùng `/?view=delivery&campaign_id=...`.
+- Lỗi hoặc thiếu cấu hình Notion không được che danh sách Meta và bảng quảng cáo lỗi.
+
+Database **Quản lý Campaign** cố ý chỉ có bốn cột: `Campaign` (title), `Ads thủ`
+(People), `Campaign ID Meta` (rich text) và `Mở phiếu` (URL). Mọi chi tiết Page,
+flow, số quảng cáo, trạng thái, kết quả và lỗi Meta ở trong tool; schema sync sẽ dọn
+các cột kỹ thuật cũ khỏi database Notion.
+`scripts/setup_campaign_tracking_notion.py --write-env` tạo đúng schema và chỉ ghi
+`NOTION_CAMPAIGN_DATA_SOURCE_ID` hoặc `NOTION_CAMPAIGN_DATABASE_ID`; nếu cấu hình cha đang là
+Database ID, script resolve Page cha trước khi tạo. `--sync-now` là smoke test vận hành đọc Meta
+rồi upsert Notion, không phát lệnh ghi Meta.
 
 ## 6. Review, auth và CSRF
 

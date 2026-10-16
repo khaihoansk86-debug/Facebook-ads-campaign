@@ -13,7 +13,7 @@ powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\script
 Script này chỉ đọc. Nó không cài service, không khởi động tunnel, không sửa `.env`, không ghi `.web_state` và không in giá trị token/secret. Các nhóm được kiểm tra:
 
 - Windows và quyền Administrator cần cho bước cài service sau này;
-- Python 3.11+, `pywin32`, `mcp_server.py --self-test` và đúng 19 MCP tool;
+- Python 3.11+, `pywin32`, `mcp_server.py --self-test`, tên tool không trùng và đủ các tool nghiệp vụ bắt buộc. Preflight không khóa tổng số tool để tránh lỗi giả khi bộ MCP được mở rộng có kiểm soát;
 - `tunnel-client`, profile `khai-hoan-ads` và trạng thái poll OpenAI nếu tunnel đang chạy;
 - sự tồn tại của các đường dẫn ứng dụng, `.env`, `.web_state` và quyền ghi theo ACL;
 - chỉ trạng thái `CÓ/KHÔNG` của cấu hình Meta và Supabase;

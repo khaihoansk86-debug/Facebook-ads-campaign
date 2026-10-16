@@ -20,25 +20,24 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 import bulk_ads_tool as tool
+from ads_core.campaign_tracking_service import (
+    CampaignTrackingValidationError,
+    attach_meta_campaign,
+    delete_campaign_work_item,
+    get_account_ads_analysis,
+    get_campaign_performance,
+    get_campaign_tracking,
+    list_campaign_work_items,
+    queue_work_item_notion_sync,
+    record_review_handoff,
+    sync_pending_work_items_to_notion,
+    sync_campaign_tracking_to_notion,
+    update_work_item_status,
+)
 from ads_core.chatgpt_package_service import (
     ChatGptPackageValidationError,
     build_chatgpt_package,
     import_chatgpt_result,
-)
-from ads_core.catalogue_service import (
-    CatalogueStorageError,
-    CatalogueValidationError,
-    add_catalogue_media,
-    adopt_meta_catalogue,
-    approve_catalogue_review,
-    archive_catalogue_media,
-    build_catalogue_workspace,
-    catalogue_detail_view,
-    create_catalogue_draft,
-    submit_catalogue_review,
-    sync_approved_catalogue,
-    update_catalogue_draft,
-    upsert_catalogue_product,
 )
 from ads_core.creative_preview_service import get_creative_previews, get_page_posts_by_date
 from ads_core.draft_service import create_drafts_safely
@@ -69,6 +68,10 @@ from ads_core.meta_runtime_credential_service import (
     MetaRuntimeCredentialError,
     runtime_meta_credential_status,
     save_runtime_meta_access_token,
+)
+from ads_core.notion_source_inbox_service import (
+    NotionSourceInboxValidationError,
+    list_notion_sources,
 )
 from ads_core.meta_contract_service import build_meta_publish_check, meta_check_unavailable
 from ads_core.planner_service import PlannerValidationError, preview_plan, public_catalog
@@ -217,16 +220,6 @@ def _read_json(handler: SimpleHTTPRequestHandler) -> dict:
     return data
 
 
-def _read_binary(handler: SimpleHTTPRequestHandler, *, limit: int = 10 * 1024 * 1024) -> bytes:
-    try:
-        size = int(handler.headers.get("Content-Length", "0"))
-    except ValueError as exc:
-        raise CatalogueValidationError("Dung lượng file không hợp lệ.") from exc
-    if size <= 0 or size > limit:
-        raise CatalogueValidationError("File ảnh trống hoặc vượt quá 10 MB.")
-    return handler.rfile.read(size)
-
-
 def _send_extra_headers(
     handler: SimpleHTTPRequestHandler,
     headers: dict[str, str] | None,
@@ -336,6 +329,14 @@ class ApiHandler(SimpleHTTPRequestHandler):
         if path == "/api/planner/catalog":
             self._json(200, {"ok": True, "catalog": public_catalog()})
             return
+        if path == "/api/planner/notion-sources":
+            try:
+                query = parse_qs(parsed_url.query)
+                limit = int(query.get("limit", ["100"])[0])
+                self._json(200, {"ok": True, **list_notion_sources(limit=limit)})
+            except (ValueError, NotionSourceInboxValidationError) as exc:
+                self._error(400, str(exc))
+            return
         if path == "/api/planner/funnel-map":
             tool.load_env(ENV_PATH, override=True)
             context = get_live_planner_context(
@@ -392,20 +393,6 @@ class ApiHandler(SimpleHTTPRequestHandler):
         if path == "/api/reviews":
             self._json(200, {"ok": True, "reviews": list_reviews(_review_store_path())})
             return
-        if path == "/api/catalogues/workspace":
-            tool.load_env(ENV_PATH, override=True)
-            result = build_catalogue_workspace(MetaConfig.from_env())
-            self._json(200, {"ok": True, **result})
-            return
-        if path.startswith("/api/catalogues/"):
-            parts = path.strip("/").split("/")
-            if len(parts) == 3 and parts[:2] == ["api", "catalogues"]:
-                try:
-                    result = catalogue_detail_view(unquote(parts[2]))
-                    self._json(200, {"ok": True, "catalogue": result})
-                except CatalogueValidationError as exc:
-                    self._error(404, str(exc))
-                return
         if path.startswith("/api/reviews/"):
             review_id = unquote(path.removeprefix("/api/reviews/")).strip("/")
             try:
@@ -520,6 +507,75 @@ class ApiHandler(SimpleHTTPRequestHandler):
             except MetaApiError as exc:
                 self._meta_error(exc)
             return
+        if path == "/api/meta/campaign-tracking":
+            try:
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                self._json(
+                    200,
+                    {"ok": True, **get_campaign_tracking(config, _review_store_path())},
+                )
+            except MetaValidationError as exc:
+                self._error(400, str(exc))
+            except MetaApiError as exc:
+                self._meta_error(exc)
+            return
+        if path == "/api/meta/campaign-performance":
+            try:
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                query = parse_qs(parsed_url.query)
+                campaign_id = query.get("campaign_id", [""])[0]
+                date_preset = query.get("date_preset", ["last_30d"])[0]
+                self._json(
+                    200,
+                    {
+                        "ok": True,
+                        **get_campaign_performance(
+                            config,
+                            campaign_id,
+                            date_preset=date_preset,
+                        ),
+                    },
+                )
+            except (MetaValidationError, CampaignTrackingValidationError) as exc:
+                self._error(400, str(exc))
+            except MetaApiError as exc:
+                self._meta_error(exc)
+            return
+        if path == "/api/meta/ads-analysis":
+            try:
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                query = parse_qs(parsed_url.query)
+                date_preset = query.get("date_preset", ["last_30d"])[0]
+                campaign_status = query.get("campaign_status", ["ACTIVE"])[0]
+                self._json(
+                    200,
+                    {
+                        "ok": True,
+                        **get_account_ads_analysis(
+                            config,
+                            date_preset=date_preset,
+                            campaign_status=campaign_status,
+                        ),
+                    },
+                )
+            except (MetaValidationError, CampaignTrackingValidationError) as exc:
+                self._error(400, str(exc))
+            except MetaApiError as exc:
+                self._meta_error(exc)
+            return
+        if path == "/api/campaign-work-items":
+            query = parse_qs(parsed_url.query)
+            self._json(
+                200,
+                {
+                    "ok": True,
+                    **list_campaign_work_items(review_id=query.get("review_id", [""])[0]),
+                },
+            )
+            return
         if path == "/api/ai/usage-summary":
             from ai_core.ai_ledger_service import load_ai_usage_ledger
             ledger = load_ai_usage_ledger()
@@ -586,85 +642,6 @@ class ApiHandler(SimpleHTTPRequestHandler):
     def do_POST(self) -> None:
         path = urlparse(self.path).path
         try:
-            if path == "/api/catalogues":
-                result = create_catalogue_draft(_read_json(self))
-                self._json(201, {"ok": True, "catalogue": catalogue_detail_view(result["id"])})
-                return
-            catalogue_parts = path.strip("/").split("/")
-            if (
-                len(catalogue_parts) == 5
-                and catalogue_parts[:3] == ["api", "catalogues", "meta"]
-                and catalogue_parts[4] == "adopt"
-            ):
-                tool.load_env(ENV_PATH, override=True)
-                result = adopt_meta_catalogue(
-                    unquote(catalogue_parts[3]), MetaConfig.from_env()
-                )
-                self._json(201, {"ok": True, "catalogue": catalogue_detail_view(result["id"])})
-                return
-            if len(catalogue_parts) == 4 and catalogue_parts[:2] == ["api", "catalogues"]:
-                catalogue_id, action = unquote(catalogue_parts[2]), catalogue_parts[3]
-                if action == "products":
-                    result = upsert_catalogue_product(catalogue_id, _read_json(self))
-                    self._json(200, {"ok": True, "catalogue": catalogue_detail_view(result["id"])})
-                    return
-                if action == "media":
-                    tool.load_env(ENV_PATH, override=True)
-                    asset = add_catalogue_media(
-                        catalogue_id,
-                        sku=unquote(self.headers.get("X-Catalogue-SKU", "UNASSIGNED")),
-                        filename=unquote(self.headers.get("X-File-Name", "image")),
-                        content_type=self.headers.get("Content-Type", ""),
-                        content=_read_binary(self),
-                    )
-                    self._json(
-                        201,
-                        {
-                            "ok": True,
-                            "asset": asset,
-                            "catalogue": catalogue_detail_view(catalogue_id),
-                        },
-                    )
-                    return
-                if action == "submit":
-                    payload = _read_json(self)
-                    result = submit_catalogue_review(
-                        catalogue_id,
-                        submitted_by=payload.get("submitted_by") or "Nhân viên nội bộ",
-                    )
-                    self._json(200, {"ok": True, "catalogue": catalogue_detail_view(result["id"])})
-                    return
-                if action == "approve":
-                    session = _require_approver(self)
-                    _read_json(self)
-                    result = approve_catalogue_review(
-                        catalogue_id, reviewer=session["reviewer"]
-                    )
-                    self._json(200, {"ok": True, "catalogue": catalogue_detail_view(result["id"])})
-                    return
-                if action == "sync":
-                    _require_approver(self)
-                    _read_json(self)
-                    tool.load_env(ENV_PATH, override=True)
-                    result = sync_approved_catalogue(
-                        catalogue_id, config=MetaConfig.from_env()
-                    )
-                    self._json(200, {"ok": True, "catalogue": catalogue_detail_view(result["id"])})
-                    return
-            if (
-                len(catalogue_parts) == 5
-                and catalogue_parts[:2] == ["api", "catalogues"]
-                and catalogue_parts[3] == "media"
-                and catalogue_parts[4]
-            ):
-                payload = _read_json(self)
-                if payload.get("archive") is not True:
-                    raise CatalogueValidationError("Hãy xác nhận lưu trữ ảnh không còn sử dụng.")
-                asset = archive_catalogue_media(
-                    unquote(catalogue_parts[2]), unquote(catalogue_parts[4])
-                )
-                self._json(200, {"ok": True, "asset": asset})
-                return
             if path == "/api/meta/credentials":
                 _require_local_machine(self)
                 _require_approver(self)
@@ -683,9 +660,15 @@ class ApiHandler(SimpleHTTPRequestHandler):
                     _review_store_path(),
                     meta_preview_func=_review_meta_check,
                 )
+                work_order_sync = record_review_handoff(review)
                 self._json(
                     200 if deduplicated else 201,
-                    {"ok": True, "review": review, "deduplicated": deduplicated},
+                    {
+                        "ok": True,
+                        "review": review,
+                        "deduplicated": deduplicated,
+                        "work_order_sync": work_order_sync,
+                    },
                 )
                 return
             if path == "/api/ai/analyze-creative":
@@ -728,6 +711,56 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 tool.load_env(ENV_PATH, override=True)
                 config = MetaConfig.from_env()
                 self._json(200, {"ok": True, **get_meta_delivery_issues(config)})
+                return
+            if path == "/api/notion/campaign-sync":
+                _require_approver(self)
+                _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                result = sync_campaign_tracking_to_notion(
+                    MetaConfig.from_env(),
+                    _review_store_path(),
+                )
+                self._json(200, {"ok": True, **result})
+                return
+            if path == "/api/campaign-work-items/sync":
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                queue_work_item_notion_sync(payload.get("work_item_key"))
+                result = sync_pending_work_items_to_notion()
+                self._json(200, {"ok": True, **result})
+                return
+            work_item_parts = path.strip("/").split("/")
+            if (
+                len(work_item_parts) == 4
+                and work_item_parts[:2] == ["api", "campaign-work-items"]
+                and work_item_parts[3] == "attach"
+            ):
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                result = attach_meta_campaign(
+                    unquote(work_item_parts[2]),
+                    payload.get("campaign_id"),
+                    MetaConfig.from_env(),
+                )
+                notion = sync_pending_work_items_to_notion()
+                self._json(200, {"ok": True, **result, "notion": notion})
+                return
+            if (
+                len(work_item_parts) == 4
+                and work_item_parts[:2] == ["api", "campaign-work-items"]
+                and work_item_parts[3] == "status"
+            ):
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                result = update_work_item_status(
+                    unquote(work_item_parts[2]),
+                    payload.get("status"),
+                )
+                notion = sync_pending_work_items_to_notion()
+                self._json(200, {"ok": True, **result, "notion": notion})
                 return
             review_parts = path.strip("/").split("/")
             if len(review_parts) == 4 and review_parts[:2] == ["api", "reviews"]:
@@ -861,6 +894,8 @@ class ApiHandler(SimpleHTTPRequestHandler):
 
         except ChatGptPackageValidationError as exc:
             self._error(400, str(exc))
+        except CampaignTrackingValidationError as exc:
+            self._error(400, str(exc))
 
         except AIValidationError as exc:
             self._error(400, str(exc))
@@ -870,10 +905,6 @@ class ApiHandler(SimpleHTTPRequestHandler):
 
         except PresetValidationError as exc:
             self._error(400, str(exc))
-        except CatalogueValidationError as exc:
-            self._error(400, str(exc))
-        except CatalogueStorageError as exc:
-            self._error(502, str(exc))
         except MetaValidationError as exc:
             self._error(400, str(exc))
         except MetaRuntimeCredentialError as exc:
@@ -904,6 +935,11 @@ class ApiHandler(SimpleHTTPRequestHandler):
             return
         try:
             parts = path.strip("/").split("/")
+            if len(parts) == 3 and parts[:2] == ["api", "campaign-work-items"]:
+                _require_approver(self)
+                deleted = delete_campaign_work_item(unquote(parts[2]))
+                self._json(200, {"ok": True, "deleted": deleted["work_item"]})
+                return
             if len(parts) == 3 and parts[:2] == ["api", "reviews"]:
                 deleted = delete_review(unquote(parts[2]), _review_store_path())
                 self._json(200, {"ok": True, "deleted": deleted})
@@ -916,8 +952,12 @@ class ApiHandler(SimpleHTTPRequestHandler):
             self._error(404, "Không tìm thấy API.")
         except PresetValidationError as exc:
             self._error(400, str(exc))
+        except CampaignTrackingValidationError as exc:
+            self._error(409, str(exc))
         except ReviewValidationError as exc:
             self._error(409, str(exc))
+        except AuthorizationError as exc:
+            self._error(403, str(exc))
         except Exception as exc:
             traceback.print_exc()
             self._error(500, f"Không thể hoàn tất yêu cầu: {exc}")
@@ -926,17 +966,13 @@ class ApiHandler(SimpleHTTPRequestHandler):
         path = urlparse(self.path).path
         try:
             parts = path.strip("/").split("/")
-            if len(parts) == 3 and parts[:2] == ["api", "catalogues"]:
-                result = update_catalogue_draft(unquote(parts[2]), _read_json(self))
-                self._json(200, {"ok": True, "catalogue": catalogue_detail_view(result["id"])})
-                return
             if len(parts) == 4 and parts[:2] == ["api", "presets"]:
                 _, _, kind, code = parts
                 preset = update_preset(kind, unquote(code), _read_json(self), strict=True)
                 self._json(200, {"ok": True, "preset": preset})
                 return
             self._error(404, "Không tìm thấy API.")
-        except (PlannerValidationError, PresetValidationError, CatalogueValidationError) as exc:
+        except (PlannerValidationError, PresetValidationError) as exc:
             self._error(400, str(exc))
         except Exception as exc:
             traceback.print_exc()

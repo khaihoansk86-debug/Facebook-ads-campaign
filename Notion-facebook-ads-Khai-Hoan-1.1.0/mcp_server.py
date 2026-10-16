@@ -24,6 +24,14 @@ from pathlib import Path
 from typing import Any, Callable
 
 import bulk_ads_tool as tool
+from ads_core.campaign_tracking_service import (
+    attach_meta_campaign,
+    get_account_ads_analysis,
+    get_campaign_performance,
+    list_campaign_work_items,
+    record_review_handoff,
+    sync_campaign_tracking_to_notion,
+)
 from ads_core.creative_preview_service import get_creative_previews, get_page_posts_by_date
 from ads_core.funnel_service import build_funnel_snapshot
 from ads_core.meta_contract_service import build_meta_publish_check, meta_check_unavailable
@@ -45,6 +53,10 @@ from ads_core.mcp_http_transport import (
     trusted_identity_from_request,
 )
 from ads_core.mcp_oauth import McpOAuthConfig, McpOAuthIdentity, McpOAuthJwtVerifier, load_mcp_auth_mode
+from ads_core.notion_source_inbox_service import (
+    NotionSourceInboxValidationError,
+    receive_notion_sources,
+)
 from ads_core.mcp_skill_catalog import (
     McpSkillCatalogError,
     get_skill,
@@ -63,7 +75,7 @@ from ads_core.planning_context_service import (
     get_planning_context,
 )
 from ads_core.planner_service import PlannerValidationError, preview_plan, public_catalog
-from ads_core.preset_service import PresetValidationError, create_preset, list_presets, update_preset
+from ads_core.preset_service import PresetValidationError, create_preset, delete_preset, list_presets, update_preset
 from ads_core.review_service import (
     DEFAULT_REVIEW_STORE_PATH,
     ReviewValidationError,
@@ -77,7 +89,7 @@ APP_DIR = Path(__file__).resolve().parent
 ENV_PATH = APP_DIR / ".env"
 DEFAULT_AUDIT_PATH = APP_DIR / ".web_state" / "mcp_audit.jsonl"
 SERVER_NAME = "khai-hoan-ads-planner"
-SERVER_VERSION = "0.2.0"
+SERVER_VERSION = "0.3.0"
 PROTOCOL_VERSION = "2025-06-18"
 _AUDIT_LOCK = threading.Lock()
 
@@ -152,6 +164,24 @@ def _object_schema(properties: dict[str, Any], required: list[str] | None = None
     }
 
 
+CONTENT_REF_SCHEMA = _object_schema(
+    {
+        "type": {"type": "string", "enum": ["notion_view", "notion_page"]},
+        "id": {"type": "string", "minLength": 1, "maxLength": 80},
+        "url": {"type": "string", "minLength": 1, "maxLength": 2048},
+        "name": {"type": "string", "maxLength": 200},
+        "page_id": {"type": "string", "maxLength": 80},
+        "page_name": {"type": "string", "maxLength": 160},
+        "funnel_stage": {"type": "string", "enum": ["cold", "warm", "hot", "unknown"]},
+        "scope_note": {"type": "string", "maxLength": 1000},
+        "source_url": {"type": "string", "maxLength": 2048},
+        "source_name": {"type": "string", "maxLength": 200},
+        "summary": {"type": "string", "maxLength": 1000},
+    },
+    ["type", "id", "url"],
+)
+
+
 FLOW_SCHEMA = _object_schema(
     {
         "campaign_code": {"type": "string", "minLength": 3, "maxLength": 64},
@@ -184,6 +214,11 @@ FLOW_SCHEMA = _object_schema(
             "items": {"type": "string", "maxLength": 2048},
             "maxItems": 100,
         },
+        "content_ref_ids": {
+            "type": "array",
+            "items": {"type": "string", "minLength": 1, "maxLength": 80},
+            "maxItems": 100,
+        },
     },
     ["campaign_code", "adset_code", "audience_codes", "placement_code"],
 )
@@ -194,9 +229,9 @@ def _planner_payload_schema(*, include_submitter: bool) -> dict[str, Any]:
         "links": {
             "type": "array",
             "items": {"type": "string", "maxLength": 2048},
-            "minItems": 1,
             "maxItems": 100,
         },
+        "content_refs": {"type": "array", "items": CONTENT_REF_SCHEMA, "maxItems": 100},
         "flows": {"type": "array", "items": FLOW_SCHEMA, "minItems": 1, "maxItems": 100},
         "ad_name": {"type": "string", "maxLength": 200},
         "plan_note": {"type": "string", "maxLength": 4000},
@@ -333,6 +368,60 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "send_notion_sources_to_planner",
+        "title": "Tương thích cũ: gửi nguồn Notion vào Planner",
+        "description": (
+            "Đường tương thích cũ; giao diện hiện tại không hiển thị hàng chờ Notion. Không dùng cho Planner hiện tại. "
+            "Với luồng mới, ChatGPT đưa từng bài Notion vào content_refs, gọi preview_planner_plan rồi gọi submit_planner_review sau khi người dùng đồng ý. "
+            "Chỉ dùng tool này nếu cần khởi tạo lại một Planner web cũ. "
+            "Phải gửi cả link nguồn và từng bài cụ thể đã lấy (tên + link bài) để người dùng chọn trong Planner; "
+            "không chỉ gửi link folder rỗng. Tool không tự quét Notion và không tạo quảng cáo Meta."
+        ),
+        "inputSchema": _object_schema(
+            {
+                "sources": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "items": _object_schema(
+                        {
+                            "url": {"type": "string", "minLength": 1, "maxLength": 2048},
+                            "name": {"type": "string", "maxLength": 200},
+                            "page_id": {"type": "string", "maxLength": 80},
+                            "page_name": {"type": "string", "maxLength": 160},
+                            "funnel_stage": {"type": "string", "enum": ["cold", "warm", "hot", "unknown"]},
+                            "scope_note": {"type": "string", "maxLength": 1000},
+                            "items": {
+                                "type": "array",
+                                "minItems": 1,
+                                "maxItems": 100,
+                                "description": "Từng bài ChatGPT đã đọc trong nguồn; gửi tên và link bài cụ thể, không chỉ gửi link folder/view.",
+                                "items": _object_schema(
+                                    {
+                                        "url": {"type": "string", "minLength": 1, "maxLength": 2048},
+                                        "name": {"type": "string", "minLength": 1, "maxLength": 200},
+                                        "content_type": {"type": "string", "enum": ["notion_page"]},
+                                        "summary": {"type": "string", "maxLength": 1000},
+                                    },
+                                    ["url", "name"],
+                                ),
+                            },
+                        },
+                        ["url", "items"],
+                    ),
+                },
+                "requested_by": PRESET_PROPERTIES["requested_by"],
+            },
+            ["sources", "requested_by"],
+        ),
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
         "name": "get_page_posts",
         "title": "Lấy bài viết Page theo ngày",
         "description": (
@@ -434,6 +523,69 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "get_campaign_work_items",
+        "title": "Đọc sổ triển khai Campaign",
+        "description": "Đọc từng flow đã giao, Campaign Meta đã gắn, trạng thái thực tế, Page, link nội dung, cảnh báo và trạng thái đồng bộ Notion.",
+        "inputSchema": _object_schema({
+            "review_id": {"type": "string", "maxLength": 32}
+        }),
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "get_meta_campaign_performance",
+        "title": "Đọc hiệu quả Campaign Meta",
+        "description": (
+            "Đọc cây Campaign → Nhóm quảng cáo → Quảng cáo và số liệu Meta theo tổng quan, ngày, "
+            "tuổi/giới tính, quốc gia, khu vực, vị trí và thiết bị. Chỉ GET Meta, không thay đổi quảng cáo."
+        ),
+        "inputSchema": _object_schema({
+            "campaign_id": {"type": "string", "pattern": "^[0-9]+$", "maxLength": 32},
+            "date_preset": {
+                "type": "string",
+                "enum": ["today", "yesterday", "last_7d", "last_14d", "last_30d", "this_month", "last_month", "maximum"],
+                "default": "last_30d",
+            },
+        }, ["campaign_id"]),
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+    },
+    {
+        "name": "get_meta_ads_analysis",
+        "title": "Phân tích toàn bộ quảng cáo Meta",
+        "description": (
+            "Đọc toàn bộ cây Campaign → Nhóm quảng cáo → Quảng cáo trong phạm vi chọn, gồm số liệu tổng quan, ngày, "
+            "tuổi/giới tính, địa lý, vị trí và thiết bị. Trả gợi ý có bằng chứng cho Ads thủ; không tự bật, tắt hoặc sửa Meta."
+        ),
+        "inputSchema": _object_schema({
+            "date_preset": {
+                "type": "string",
+                "enum": ["today", "yesterday", "last_7d", "last_14d", "last_30d", "this_month", "last_month", "maximum"],
+                "default": "last_30d",
+            },
+            "campaign_status": {"type": "string", "enum": ["ACTIVE", "ALL"], "default": "ACTIVE"},
+        }),
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+    },
+    {
+        "name": "attach_meta_campaign_to_flow",
+        "title": "Gắn Campaign Meta vào flow",
+        "description": "Gắn Campaign ID do Ads thủ đã tạo vào đúng flow. Tool chỉ GET Meta để kiểm tra tài khoản, Page và mục tiêu; không tạo, sửa, bật hoặc xóa quảng cáo.",
+        "inputSchema": _object_schema({
+            "work_item_key": {"type": "string", "minLength": 3, "maxLength": 80},
+            "campaign_id": {"type": "string", "pattern": "^[0-9]+$", "maxLength": 32},
+            "requested_by": PRESET_PROPERTIES["requested_by"],
+        }, ["work_item_key", "campaign_id", "requested_by"]),
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+    },
+    {
+        "name": "sync_campaign_register",
+        "title": "Đồng bộ sổ Campaign",
+        "description": "Yêu cầu tool GET trạng thái Campaign đã gắn và cập nhật sổ Notion. Không ghi Meta.",
+        "inputSchema": _object_schema({
+            "requested_by": PRESET_PROPERTIES["requested_by"],
+        }, ["requested_by"]),
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+    },
+    {
         "name": "create_audience_preset",
         "title": "Lưu tệp đối tượng",
         "description": (
@@ -480,10 +632,33 @@ TOOLS: list[dict[str, Any]] = [
         "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
     {
+        "name": "delete_saved_preset",
+        "title": "Xóa preset đã lưu trong tool",
+        "description": (
+            "Xóa một preset do người dùng tạo hoặc mẫu nội bộ có thể xóa khỏi Planner. "
+            "Phải gọi get_saved_presets trước và chỉ thực hiện khi người dùng xác nhận rõ. "
+            "Không xóa preset Meta/hệ thống và không xóa bất kỳ tài sản nào trên Meta."
+        ),
+        "inputSchema": _object_schema(
+            {
+                "kind": {"type": "string", "enum": ["audiences", "placements", "budgets"]},
+                "code": PRESET_PROPERTIES["code"],
+                "confirm_delete": {
+                    "type": "boolean",
+                    "description": "Phải là true sau khi người dùng xác nhận xóa preset trong tool.",
+                },
+                "requested_by": PRESET_PROPERTIES["requested_by"],
+            },
+            ["kind", "code", "confirm_delete", "requested_by"],
+        ),
+        "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False},
+    },
+    {
         "name": "preview_planner_plan",
         "title": "Kiểm tra kế hoạch Planner",
         "description": (
             "Dùng để kiểm tra cấu trúc Campaign → Nhóm quảng cáo → Quảng cáo và các lỗi nghiệp vụ. "
+            "Chấp nhận bài Facebook, link nguồn notion_view hoặc từng bài notion_page do người dùng đã chọn. "
             "Chỉ đọc, không lưu và không tạo gì trên Meta."
         ),
         "inputSchema": _planner_payload_schema(include_submitter=False),
@@ -499,7 +674,9 @@ TOOLS: list[dict[str, Any]] = [
         "title": "Kiểm tra dry-run Meta trước khi gửi duyệt",
         "description": (
             "Dùng trước khi submit_planner_review để đối chiếu kế hoạch Planner với Meta thật: account, currency, "
-            "object_story_id, campaign cũ, ad set mẫu và hợp đồng compiler. Chỉ đọc, không lưu review và không tạo tài sản Meta."
+            "object_story_id, campaign cũ, ad set mẫu và hợp đồng compiler. Chỉ dùng cho flow có bài Facebook; "
+            "không gọi cho kế hoạch chỉ dùng bài Notion vì Ads thủ sẽ hoàn thiện creative. "
+            "Chỉ đọc, không lưu review và không tạo tài sản Meta."
         ),
         "inputSchema": _planner_payload_schema(include_submitter=False),
         "annotations": {
@@ -514,7 +691,10 @@ TOOLS: list[dict[str, Any]] = [
         "title": "Gửi phiếu cho Ads thủ",
         "description": (
             "Chỉ dùng sau khi người dùng xác nhận cây kế hoạch. Lưu snapshot bàn giao để Ads thủ "
-            "đọc và chủ động triển khai trong Ads Manager. Không duyệt và không tạo quảng cáo trên Meta."
+            "đọc và chủ động triển khai trong Ads Manager. Với Notion, GPT phải gửi từng bài đã đọc bằng "
+            "content_refs kiểu notion_page, giữ source_url của folder/view, rồi gán vào flow bằng content_ref_ids; không đưa link Notion vào links. "
+            "Không duyệt và không tạo quảng cáo trên Meta. Phiếu vừa gửi có trạng thái nghiệp vụ Mới giao (NEW), "
+            "không phải chưa duyệt hay đang chờ AI xử lý."
         ),
         "inputSchema": _planner_payload_schema(include_submitter=True),
         "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
@@ -608,7 +788,7 @@ TOOLS: list[dict[str, Any]] = [
             {
                 "status": {
                     "type": "string",
-                    "enum": ["ALL", "PENDING_REVIEW", "APPROVED", "REJECTED", "PUBLISHING", "META_CREATED"],
+                    "enum": ["ALL", "NEW", "ACCEPTED", "NEEDS_CHANGES", "IN_PROGRESS", "NEEDS_ATTENTION", "META_READY"],
                     "default": "ALL",
                 },
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20},
@@ -684,6 +864,11 @@ _OUTPUT_PROPERTIES: dict[str, dict[str, Any]] = {
         "kind": {"type": "string"},
         "presets": {"type": "array"},
         "summary": {"type": "object"},
+    },
+    "delete_saved_preset": {
+        "preset": {"type": "object"},
+        "deleted": {"type": "boolean"},
+        "requested_by": {"type": "string"},
     },
     "list_planner_reviews": {
         "status": {"type": "string"},
@@ -942,6 +1127,18 @@ def _get_funnel_map(arguments: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _send_notion_sources_to_planner(arguments: dict[str, Any]) -> dict[str, Any]:
+    actor = _clean_actor(arguments.get("requested_by"))
+    result = receive_notion_sources(arguments.get("sources"), requested_by=actor)
+    _record_write(
+        "send_notion_sources_to_planner",
+        actor,
+        "notion-source-inbox",
+        {"status": "RECEIVED", "created": result["summary"]["created"]},
+    )
+    return {**result, "saved": True, "requested_by": actor}
+
+
 def _clean_mcp_links(value: Any) -> list[str]:
     if value in (None, ""):
         return []
@@ -1112,6 +1309,29 @@ def _update_preset(arguments: dict[str, Any]) -> dict[str, Any]:
     return {"preset": preset, "saved": True, "updated": True, "requested_by": actor}
 
 
+def _delete_saved_preset(arguments: dict[str, Any]) -> dict[str, Any]:
+    kind = str(arguments.get("kind") or "")
+    if kind not in {"audiences", "placements", "budgets"}:
+        raise McpToolError("kind phải là audiences, placements hoặc budgets.")
+    actor = _clean_actor(arguments.get("requested_by"))
+    if arguments.get("confirm_delete") is not True:
+        raise McpToolError("Cần người dùng xác nhận xóa bằng confirm_delete=true.")
+    code = str(arguments.get("code") or "").strip().upper()
+    if not code:
+        raise McpToolError("Cần cung cấp mã preset muốn xóa.")
+    preset = next((item for item in list_presets(kind) if str(item.get("code") or "") == code), None)
+    if preset is None:
+        raise McpToolError(f"Không tìm thấy preset {code} trong tool.")
+    if preset.get("origin") == "system":
+        raise McpToolError(
+            f"Preset {code} là preset Meta/hệ thống chỉ đọc; không thể sửa hoặc xóa trong tool."
+        )
+    deleted = delete_preset(kind, code)
+    result = {"kind": kind, "code": code, "deleted": True}
+    _record_write("delete_saved_preset", actor, code, result)
+    return {"preset": deleted, "deleted": True, "requested_by": actor}
+
+
 def _clean_planner_payload(arguments: dict[str, Any], *, actor_key: str | None = None) -> dict[str, Any]:
     try:
         serialized_size = len(json.dumps(arguments, ensure_ascii=False).encode("utf-8"))
@@ -1120,15 +1340,22 @@ def _clean_planner_payload(arguments: dict[str, Any], *, actor_key: str | None =
     if serialized_size > 512 * 1024:
         raise McpToolError("Dữ liệu Planner vượt quá giới hạn 512 KB.")
     links = arguments.get("links")
+    content_refs = arguments.get("content_refs") or []
     flows = arguments.get("flows")
-    if not isinstance(links, list) or not 1 <= len(links) <= 100:
-        raise McpToolError("Danh sách links phải có từ 1 đến 100 bài.")
+    if not isinstance(links, list) or len(links) > 100:
+        raise McpToolError("Danh sách links phải có từ 0 đến 100 bài.")
+    if not isinstance(content_refs, list) or len(content_refs) > 100:
+        raise McpToolError("Danh sách content_refs phải có từ 0 đến 100 nguồn Notion.")
+    if not links and not content_refs:
+        raise McpToolError("Cần ít nhất một bài Facebook hoặc một nguồn nội dung Notion.")
     if not isinstance(flows, list) or not 1 <= len(flows) <= 100:
         raise McpToolError("Danh sách flows phải có từ 1 đến 100 cách chạy.")
     if any(not isinstance(link, str) or len(link) > 2048 for link in links):
         raise McpToolError("Mỗi link phải là chuỗi không dài quá 2048 ký tự.")
     if any(not isinstance(flow, dict) for flow in flows):
         raise McpToolError("Mỗi flow phải là một JSON object.")
+    if any(not isinstance(ref, dict) for ref in content_refs):
+        raise McpToolError("Mỗi nguồn Notion phải là một JSON object.")
     ad_name = str(arguments.get("ad_name") or "").strip()
     if len(ad_name) > 200:
         raise McpToolError("Tên quảng cáo không được dài quá 200 ký tự.")
@@ -1137,6 +1364,7 @@ def _clean_planner_payload(arguments: dict[str, Any], *, actor_key: str | None =
         raise McpToolError("Ghi chú chung không được dài quá 4000 ký tự.")
     payload: dict[str, Any] = {
         "links": links,
+        "content_refs": content_refs,
         "flows": flows,
         "ad_name": ad_name,
         "plan_note": plan_note,
@@ -1174,13 +1402,74 @@ def _submit_planner_review(arguments: dict[str, Any]) -> dict[str, Any]:
         _review_store_path(),
         meta_preview_func=_review_meta_check,
     )
+    work_order_sync = record_review_handoff(review)
     audit_result = {
         "id": review.get("id"),
         "status": review.get("status"),
         "deduplicated": deduplicated,
     }
     _record_write("submit_planner_review", actor, str(review.get("id") or ""), audit_result)
-    return {"review": review, "deduplicated": deduplicated}
+    return {
+        "review": _mcp_handoff_review(review),
+        "deduplicated": deduplicated,
+        "work_order_sync": work_order_sync,
+    }
+
+
+def _get_campaign_work_items(arguments: dict[str, Any]) -> dict[str, Any]:
+    review_id = str(arguments.get("review_id") or "").strip()
+    if review_id and (len(review_id) != 32 or any(character not in "0123456789abcdef" for character in review_id)):
+        raise McpToolError("review_id không hợp lệ.")
+    return list_campaign_work_items(review_id=review_id)
+
+
+def _get_meta_campaign_performance(arguments: dict[str, Any]) -> dict[str, Any]:
+    return get_campaign_performance(
+        _load_meta_config(),
+        str(arguments.get("campaign_id") or ""),
+        date_preset=str(arguments.get("date_preset") or "last_30d"),
+    )
+
+
+def _get_meta_ads_analysis(arguments: dict[str, Any]) -> dict[str, Any]:
+    return get_account_ads_analysis(
+        _load_meta_config(),
+        date_preset=str(arguments.get("date_preset") or "last_30d"),
+        campaign_status=str(arguments.get("campaign_status") or "ACTIVE"),
+    )
+
+
+def _attach_meta_campaign_to_flow(arguments: dict[str, Any]) -> dict[str, Any]:
+    actor = _clean_actor(arguments.get("requested_by"))
+    key = str(arguments.get("work_item_key") or "").strip()
+    result = attach_meta_campaign(
+        key,
+        str(arguments.get("campaign_id") or ""),
+        _load_meta_config(),
+    )
+    audit_result = {
+        "work_item_key": key,
+        "campaign_id": result["work_item"].get("meta_campaign_id"),
+        "warnings": len(result.get("warnings") or []),
+    }
+    _record_write("attach_meta_campaign_to_flow", actor, key, audit_result)
+    return result
+
+
+def _sync_campaign_register(arguments: dict[str, Any]) -> dict[str, Any]:
+    actor = _clean_actor(arguments.get("requested_by"))
+    result = sync_campaign_tracking_to_notion(_load_meta_config(), _review_store_path())
+    _record_write(
+        "sync_campaign_register",
+        actor,
+        "campaign-register",
+        {
+            "created": result.get("created", 0),
+            "updated": result.get("updated", 0),
+            "pending": result.get("pending", 0),
+        },
+    )
+    return result
 
 
 def _list_meta_errors(arguments: dict[str, Any]) -> dict[str, Any]:
@@ -1220,37 +1509,69 @@ def _list_improvement_suggestions(arguments: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+_HANDOFF_STATUS_BY_INTERNAL = {
+    "PENDING_REVIEW": ("NEW", "Mới giao"),
+    "APPROVED": ("ACCEPTED", "Đã tiếp nhận"),
+    "REJECTED": ("NEEDS_CHANGES", "Cần chỉnh lại"),
+    "PUBLISHING": ("IN_PROGRESS", "Đang tạo Meta"),
+    "META_PARTIAL": ("NEEDS_ATTENTION", "Có phần cần Ads thủ xử lý"),
+    "META_CREATED": ("META_READY", "Đã tạo PAUSED"),
+}
+_INTERNAL_STATUS_BY_HANDOFF = {value[0]: key for key, value in _HANDOFF_STATUS_BY_INTERNAL.items()}
+
+
+def _mcp_handoff_review(review: dict[str, Any]) -> dict[str, Any]:
+    result = dict(review)
+    internal_status = str(result.pop("status", ""))
+    handoff_status, label = _HANDOFF_STATUS_BY_INTERNAL.get(
+        internal_status,
+        (internal_status or "UNKNOWN", internal_status or "Chưa rõ"),
+    )
+    result["handoff_status"] = handoff_status
+    result["handoff_status_label"] = label
+    return result
+
+
 def _list_planner_reviews(arguments: dict[str, Any]) -> dict[str, Any]:
-    status = str(arguments.get("status") or "ALL")
-    allowed = {"ALL", "PENDING_REVIEW", "APPROVED", "REJECTED", "PUBLISHING", "META_CREATED"}
-    if status not in allowed:
+    requested_status = str(arguments.get("status") or "ALL")
+    internal_status = _INTERNAL_STATUS_BY_HANDOFF.get(requested_status, requested_status)
+    allowed = {"ALL", *_HANDOFF_STATUS_BY_INTERNAL}
+    if internal_status not in allowed:
         raise McpToolError("Trạng thái review không hợp lệ.")
     limit = _bounded_int(arguments.get("limit"), default=20, minimum=1, maximum=50)
     reviews = list_reviews(_review_store_path())
-    if status != "ALL":
-        reviews = [item for item in reviews if item.get("status") == status]
-    return {"status": status, "reviews": reviews[:limit], "summary": {"matched": len(reviews), "returned": min(len(reviews), limit)}}
+    if internal_status != "ALL":
+        reviews = [item for item in reviews if item.get("status") == internal_status]
+    visible_reviews = [_mcp_handoff_review(item) for item in reviews[:limit]]
+    return {"status": requested_status, "reviews": visible_reviews, "summary": {"matched": len(reviews), "returned": len(visible_reviews)}}
 
 
 def _get_planner_review(arguments: dict[str, Any]) -> dict[str, Any]:
     review_id = str(arguments.get("review_id") or "").strip()
     if len(review_id) != 32 or any(character not in "0123456789abcdef" for character in review_id):
         raise McpToolError("review_id không hợp lệ.")
-    return {"review": get_review(review_id, _review_store_path())}
+    return {"review": _mcp_handoff_review(get_review(review_id, _review_store_path()))}
 
 
 TOOL_HANDLERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "get_planner_catalog": _get_planner_catalog,
     "get_planning_context": _get_planning_context,
+    "send_notion_sources_to_planner": _send_notion_sources_to_planner,
     "get_funnel_map": _get_funnel_map,
     "get_page_posts": _get_page_posts,
     "get_creative_previews": _get_creative_previews,
     "get_meta_audience_assets": _get_meta_audience_assets,
     "get_saved_presets": _get_saved_presets,
+    "get_campaign_work_items": _get_campaign_work_items,
+    "get_meta_campaign_performance": _get_meta_campaign_performance,
+    "get_meta_ads_analysis": _get_meta_ads_analysis,
+    "attach_meta_campaign_to_flow": _attach_meta_campaign_to_flow,
+    "sync_campaign_register": _sync_campaign_register,
     "create_audience_preset": lambda arguments: _create_preset("audiences", arguments, "create_audience_preset"),
     "create_placement_preset": lambda arguments: _create_preset("placements", arguments, "create_placement_preset"),
     "create_budget_preset": lambda arguments: _create_preset("budgets", arguments, "create_budget_preset"),
     "update_saved_preset": _update_preset,
+    "delete_saved_preset": _delete_saved_preset,
     "preview_planner_plan": _preview_planner_plan,
     "preview_meta_publish_contract": _preview_meta_publish_contract,
     "submit_planner_review": _submit_planner_review,
@@ -1385,6 +1706,7 @@ def handle_request(
             ReviewValidationError,
             OpsInsightValidationError,
             PlanningContextError,
+            NotionSourceInboxValidationError,
         ) as exc:
             result = _error_tool_result(exc)
         except Exception:

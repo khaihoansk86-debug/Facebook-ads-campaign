@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 
 # ---------------------------------------------------------------------------
-# Cai dat tu khoi dong MCP/tunnel cho ChatGPT.
+# Cai dat tu khoi dong MCP/tunnel cho ChatGPT va web backend cho nhan vien.
 #
 # Chay o quyen NGUOI DUNG, khong can Administrator, vi CONTROL_PLANE_API_KEY
 # duoc luu o cap User. Chay nhu Service (LocalSystem) se KHONG doc duoc khoa do.
@@ -67,12 +67,12 @@ Register-ScheduledTask `
     -Trigger @($triggerLogon, $triggerLoop) `
     -Settings $settings `
     -Principal $principal `
-    -Description 'Giu tunnel-client cua Khai Hoan Ads luon song de ChatGPT goi duoc MCP.' | Out-Null
+    -Description 'Giu MCP tunnel va web backend Khai Hoan Ads luon song, khong mo terminal.' | Out-Null
 
 Write-Host ''
 Write-Host '[OK] Da cai tu khoi dong.' -ForegroundColor Green
 Write-Host "     Ten task : $taskName"
-Write-Host '     Bat khi  : dang nhap Windows, va kiem lai moi 5 phut'
+Write-Host '     Bat khi  : dang nhap Windows, va kiem lai MCP + web moi 5 phut'
 Write-Host ''
 
 Write-Host 'Dang chay thu ngay bay gio...'
@@ -88,8 +88,21 @@ else {
     Write-Host ('  {0}' -f (Join-Path $env:LocalAppData 'KhaiHoanAds\autostart\autostart.log'))
 }
 
+try {
+    $webHealth = Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/health' -TimeoutSec 3
+    if ($webHealth.ok -eq $true -and $webHealth.service -eq 'Khai Hoan Ads') {
+        Write-Host '[OK] web backend dang chay tai cong 8000.' -ForegroundColor Green
+    }
+    else {
+        Write-Host '[CANH BAO] Cong 8000 co phan hoi nhung khong dung backend Khai Hoan.' -ForegroundColor Yellow
+    }
+}
+catch {
+    Write-Host '[CANH BAO] web backend chua healthy. Xem autostart.log va web.stderr.log.' -ForegroundColor Yellow
+}
+
 Write-Host ''
-Write-Host 'Tu gio khong can bam gi nua. Muon go bo:'
+Write-Host 'Tu gio MCP va web tu hoi phuc, khong can mo terminal. Muon go bo:'
 Write-Host '  scripts\uninstall_mcp_autostart.ps1'
 Write-Host ''
 Write-Host 'Xem nhat ky :' (Join-Path $env:LocalAppData 'KhaiHoanAds\autostart\autostart.log')

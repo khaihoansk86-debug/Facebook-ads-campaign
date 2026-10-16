@@ -1,9 +1,15 @@
 const { test, expect } = require('@playwright/test');
 
-const SUBNAV_VIEWS = new Set(['audiences', 'placements', 'budgets', 'catalogues']);
+const SUBNAV_VIEWS = new Set(['funnel', 'audiences', 'placements', 'budgets']);
 function appViewButton(page, view) {
   const scope = SUBNAV_VIEWS.has(view) ? '.app-subnav' : '.app-nav';
   return page.locator(`${scope} [data-app-view="${view}"]`).first();
+}
+
+async function addPlannerLinks(page, values) {
+  const text = Array.isArray(values) ? values.join('\n') : values;
+  await page.locator('#linksInput').fill(text);
+  await page.locator('#linksInput').press('Enter');
 }
 
 async function openVideoFlow(page) {
@@ -47,6 +53,48 @@ test.beforeEach(async ({ page }) => {
       account_id: 'act_test',
       pixels: [{ id: '123456789', name: 'Khải Hoàn Pixel', is_unavailable: false }],
     }),
+  }));
+  await page.route('**/api/meta/campaigns', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ ok: true, account_id: 'act_test', campaigns: [] }),
+  }));
+  await page.route('**/api/meta/campaign-tracking', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      ok: true,
+      account_id: 'act_test',
+      summary: { total: 0, running: 0, paused: 0 },
+      campaigns: [],
+    }),
+  }));
+  await page.route('**/api/meta/delivery-issues', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      ok: true,
+      account_id: 'act_test',
+      summary: { scanned: 0, delivering: 0, not_delivering: 0, error: 0, review: 0, paused: 0, action_required: 0 },
+      items: [],
+    }),
+  }));
+  await page.route('**/api/notion/campaign-sync', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      ok: true,
+      configured: true,
+      created: 0,
+      updated: 0,
+      skipped_paused: 0,
+      rows: [],
+    }),
+  }));
+  await page.route('**/api/campaign-work-items**', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ ok: true, summary: { total: 0, awaiting_campaign: 0, linked: 0, running: 0, with_warnings: 0, notion_pending: 0 }, work_items: [] }),
   }));
   await page.route('**/api/meta/preview**', route => route.fulfill({
     status: 200,
@@ -110,6 +158,23 @@ test.beforeEach(async ({ page }) => {
   await expect(page.locator('#campaignList .choice').first()).toBeVisible();
 });
 
+test('Planner chỉ nhập bài Facebook và giao nội dung Notion thẳng qua MCP', async ({ page }, testInfo) => {
+  await expect(page.locator('[data-content-input-mode="notion"]')).toHaveCount(0);
+  await expect(page.locator('#notionContentPanel')).toHaveCount(0);
+  await expect(page.locator('#facebookContentPanel')).toBeVisible();
+  await expect(page.locator('.planner-mcp-source-note')).toHaveText('Nội dung Notion được GPT/MCP giao thẳng sang Bàn giao Ads thủ.');
+
+  for (const viewport of [{ width: 1700, height: 1200 }, { width: 1366, height: 768 }]) {
+    await page.setViewportSize(viewport);
+    await expect(page.locator('#linksInput')).toBeVisible();
+    await expect(page.locator('#openPagePostsButton')).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath(`planner-facebook-only-${viewport.width}x${viewport.height}.png`),
+      fullPage: true,
+    });
+  }
+});
+
 test('lưu Access Token trong tool rồi làm mới danh sách Page mà không giữ token ở trình duyệt', async ({ page }) => {
   const secret = 'EAAB-browser-secret-token-for-playwright';
   let submitted = null;
@@ -169,25 +234,103 @@ test('lưu Access Token trong tool rồi làm mới danh sách Page mà không g
 test('planner modes preserve flows and show funnel and source maps', async ({ page }, testInfo) => {
   await page.route('**/api/planner/funnel-map**', route => route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({ok:true,stages:{cold:[{kind:'draft_flow',position:1,campaign_code:'AWARENESS_BASE',adset_code:'AWR_REACH',audience_codes:['AUD_BROAD_PHAN_THIET'],inferred:false}],warm:[{kind:'draft_flow',position:2,campaign_code:'ENG_BASE',adset_code:'ENG_MESSAGE_CONVERSATIONS',audience_codes:['AUD_ENGAGED_PAGE_365D'],inferred:false}],hot:[{kind:'draft_flow',position:3,campaign_code:'LEADS_BASE',adset_code:'LEAD_MESSENGER',audience_codes:['AUD_MESSAGE_365D'],inferred:false}],unknown:[]},counts:{cold:1,warm:1,hot:1,unknown:0},gaps:[],overlaps:[{severity:'medium',message:'Kiểm tra chuỗi loại trừ giữa ba tầng.'}],warnings:[]})}));
   await page.route('**/api/meta/audiences', route => route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({ok:true,audiences:[]})}));
-  await page.locator('#linksInput').fill('https://facebook.com/page/posts/planner-mode-test');
+  await addPlannerLinks(page, 'https://facebook.com/page/posts/planner-mode-test');
   await openVideoFlow(page);
   await page.locator('#addFlowButton').click();
   await page.locator('[data-copy]').click();
   await expect(page.locator('.flow-card')).toHaveCount(2);
   await page.locator('[data-planner-mode="funnel"]').click();
+  await expect(page.locator('[data-planner-mode="funnel"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('.planner-mode-button.active .planner-mode-status')).toHaveText('✓ Đang dùng');
   await expect(page.locator('.planner-funnel-stage')).toHaveCount(3);
   await expect(page.locator('.flow-card')).toHaveCount(2);
   await page.screenshot({path:testInfo.outputPath('planner-che-do-pheu.png'),fullPage:true});
   await page.locator('[data-planner-mode="source"]').click();
-  await expect(page.locator('.planner-source-button:disabled')).toHaveCount(2);
+  await expect(page.locator('[data-planner-mode="source"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('.planner-source-button:disabled')).toHaveCount(1);
   await expect(page.locator('.planner-source-picker')).toContainText('Người đã xem video');
-  await expect(page.locator('.planner-source-picker')).toContainText('Từ catalogue');
+  await expect(page.locator('.planner-source-picker')).not.toContainText('Từ catalogue');
   await page.locator('[data-planner-source="website"]').click();
   await expect(page.locator('.flow-card')).toHaveCount(2);
   await page.screenshot({path:testInfo.outputPath('planner-che-do-nguon.png'),fullPage:true});
   await page.locator('[data-planner-mode="free"]').click();
+  await expect(page.locator('[data-planner-mode="free"]')).toHaveAttribute('aria-checked', 'true');
   await expect(page.locator('#plannerModeAssistant')).toBeHidden();
   await expect(page.locator('.flow-card')).toHaveCount(2);
+
+  await appViewButton(page, 'funnel').click();
+  await expect(page.locator('#funnelView')).toBeVisible();
+  await expect(page.locator('#pageTitle')).toHaveText('Toàn cảnh phễu');
+  await expect(page.locator('[data-nav-group="brief"]')).toHaveClass(/active/);
+  await appViewButton(page, 'planner').click();
+  await expect(page.locator('.flow-card')).toHaveCount(2);
+});
+
+test('source mode uses explicit audience sources and carries the chosen audience into setup', async ({ page }, testInfo) => {
+  await page.route('**/api/planner/catalog', async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    data.catalog.audiences = [
+      {code:'AUD_SOURCE_WEB_READY',name:'Khách website 180 ngày',summary:'Khách đã xem website',funnelStage:'warm',origin:'user',originLabel:'Người dùng tạo',metaAssetState:'linked',metaAssetLabel:'Có tài sản Meta',notionValues:{'Loại tệp đối tượng':'Đối tượng tùy chỉnh','Nguồn đối tượng':'Trang web','Đối tượng tuỳ chỉnh':'999999999999:Website 180 ngày','Pixel/Dataset Meta':'123456789:Pixel'}},
+      {code:'AUD_SOURCE_WEB_PENDING',name:'Website chờ Ads thủ gắn tệp',summary:'Bản ghi bàn giao',funnelStage:'warm',origin:'user',originLabel:'Người dùng tạo',metaAssetState:'pending',metaAssetLabel:'Chưa gắn tài sản Meta',notionValues:{'Loại tệp đối tượng':'Đối tượng tùy chỉnh','Nguồn đối tượng':'Trang web','Ghi chú đối tượng':'Chờ gắn tệp'}},
+      {code:'AUD_SOURCE_PAGE',name:'Người tương tác Trang 365 ngày',summary:'Nguồn Trang Facebook',funnelStage:'warm',origin:'system',originLabel:'Đồng bộ từ Meta',metaAssetState:'linked',metaAssetLabel:'Có tài sản Meta',metaTranslation:'Dịch từ Meta: Custom Audience nguồn Trang Facebook',notionValues:{'Loại tệp đối tượng':'Đối tượng tùy chỉnh','Đối tượng tuỳ chỉnh':'888888888888:Page engaged'}},
+      {code:'AUD_BROAD_KEYWORD_TRAP',name:'Tệp rộng có ghi chú loại trừ',summary:'Không phải tệp website',funnelStage:'cold',origin:'system',originLabel:'Mẫu chuẩn của tool',metaAssetState:'linked',metaAssetLabel:'Có tài sản Meta',notionValues:{'Loại tệp đối tượng':'Tệp rộng','Loại trừ đối tượng':'999999999999:Website Page Pixel'}},
+    ];
+    await route.fulfill({response,body:JSON.stringify(data),contentType:'application/json'});
+  });
+  await page.route('**/api/meta/audiences', route => route.fulfill({
+    status:200,
+    contentType:'application/json',
+    body:JSON.stringify({ok:true,audiences:[{id:'999999999999',name:'Website 180 ngày',approximate_count_lower_bound:1000,approximate_count_upper_bound:1000,delivery_status:{description:'This audience is ready for use.'}}]}),
+  }));
+  await page.reload();
+  await addPlannerLinks(page, 'https://facebook.com/page/posts/source-mode-flow');
+
+  await page.locator('[data-planner-mode="source"]').click();
+  await page.locator('[data-planner-source="website"]').click();
+  await expect(page.locator('[data-planner-source-audience]')).toHaveCount(2);
+  await expect(page.locator('#plannerModeAssistant')).not.toContainText('AUD_BROAD_KEYWORD_TRAP');
+  await expect(page.locator('#plannerModeAssistant')).toContainText('Sẵn sàng sử dụng');
+  await expect(page.locator('#plannerModeAssistant')).toContainText('Chưa gắn tệp Meta');
+
+  await page.locator('[data-planner-clear-filter]').click();
+  await expect(page.locator('[data-planner-source-audience]')).toHaveCount(4);
+  await expect(page.locator('.planner-campaign-unavailable')).toHaveCount(0);
+  await expect(page.locator('#plannerModeAssistant')).toContainText('Đang xem tất cả tệp và cách chạy');
+  await page.locator('[data-planner-source="website"]').click();
+  await expect(page.locator('[data-planner-source-audience]')).toHaveCount(2);
+
+  await page.locator('[data-planner-source-audience="AUD_SOURCE_WEB_READY"]').click();
+  await expect(page.locator('[data-planner-source-audience="AUD_SOURCE_WEB_READY"]')).toHaveClass(/selected/);
+  await expect(page.locator('[data-planner-source-campaign]')).not.toHaveCount(0);
+  expect(await page.locator('#plannerModeAssistant').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.screenshot({path:testInfo.outputPath('planner-theo-nguon-overview.png'),fullPage:true});
+  const campaignCode = await page.locator('[data-planner-source-campaign]').first().getAttribute('data-planner-source-campaign');
+  await page.locator('[data-planner-source-campaign]').first().click();
+  await expect(page.locator(`#campaignList [data-campaign="${campaignCode}"]`)).toHaveClass(/selected/);
+  await page.locator('#locationList [data-location]').first().click();
+  await page.locator('#adsetList [data-adset]').first().click();
+  await expect(page.locator('#audienceSelect')).toHaveValue('AUD_SOURCE_WEB_READY');
+  if (!await page.locator('#budgetAmount').inputValue()) {
+    await page.locator('#budgetAmount').evaluate(input => {
+      input.value = '10';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+  await page.locator('#addFlowButton').click();
+  await expect(page.locator('.planner-source-flow')).toHaveCount(1);
+  await expect(page.locator('.planner-source-flow')).toContainText('Khách website 180 ngày');
+  if ((page.viewportSize()?.width || 0) <= 560) {
+    await page.locator('.planner-source-flow').evaluate(element => element.scrollIntoView({block:'center'}));
+    await expect.poll(() => page.evaluate(() => {
+      const flow = document.querySelector('.planner-source-flow')?.getBoundingClientRect();
+      const actionbar = document.querySelector('.planner > .actionbar')?.getBoundingClientRect();
+      return Boolean(flow && actionbar && flow.top >= 0 && flow.bottom < actionbar.top);
+    })).toBe(true);
+  }
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.screenshot({path:testInfo.outputPath('planner-theo-nguon-hoan-chinh.png'),fullPage:true});
 });
 
 test('funnel planner waits for live context after every flow mutation', async ({ page }, testInfo) => {
@@ -205,7 +348,7 @@ test('funnel planner waits for live context after every flow mutation', async ({
     const counts=Object.fromEntries(Object.entries(stages).map(([stage,items])=>[stage,items.length]));
     return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({ok:true,stages,counts,gaps:[],overlaps:[],warnings:[]})});
   });
-  await page.locator('#linksInput').fill(['a','b','c','d'].map(value=>`https://facebook.com/page/posts/funnel-${value}`).join('\n'));
+  await addPlannerLinks(page, ['a','b','c','d'].map(value=>`https://facebook.com/page/posts/funnel-${value}`));
   await page.locator('[data-planner-mode="funnel"]').click();
   await page.evaluate(() => state.catalog.budgets.unshift({code:'BUD_DAILY_ACCOUNT_CURRENCY',name:'Ngân sách theo tiền tệ tài khoản',summary:'Mẫu chưa điền',notionValues:{'Loại ngân sách':'Daily','Ngân sách/ngày':''}}));
 
@@ -220,7 +363,7 @@ test('funnel planner waits for live context after every flow mutation', async ({
   await expect(page.locator('.planner-campaign-unavailable')).not.toHaveCount(0);
   await expect(page.locator('.planner-campaign-unavailable').first()).toContainText('Không có nhóm quảng cáo thuộc tầng này');
   await addFlow('AWARENESS_BASE','AWR_REACH','AUD_BROAD_PHAN_THIET');
-  await expect(page.locator('#budgetSelect option').last()).toHaveValue('BUD_DAILY_ACCOUNT_CURRENCY');
+  await expect(page.locator('#budgetSelect option').last()).toHaveAttribute('value', 'BUD_DAILY_ACCOUNT_CURRENCY');
   await expect(page.locator('#budgetSelect option').last()).toContainText('(mẫu — cần điền số tiền)');
   await expect.poll(boardCounts).toEqual(['1','0','0']);
   console.log('BẢNG SAU FLOW COLD: cold=1 warm=0 hot=0');
@@ -295,8 +438,8 @@ test('dựng phễu mẫu cho 4 bài tạo đủ 3 tầng và chỉ điền ghi 
   const buildFromTemplateButton = page.getByRole('button', { name: 'Dựng phễu từ mẫu', exact: true });
   await expect(buildFromTemplateButton).toBeVisible();
 
-  await page.locator('#linksInput').fill(['1', '2', '3', '4']
-    .map(value => `https://facebook.com/khaihoan/posts/blueprint-${value}`).join('\n'));
+  await addPlannerLinks(page, ['1', '2', '3', '4']
+    .map(value => `https://facebook.com/khaihoan/posts/blueprint-${value}`));
   const audienceCodes = ['AUD_BROAD_PHAN_THIET', 'AUD_ENGAGED_PAGE_365D', 'AUD_MESSAGE_365D'];
   const audiencesBefore = await page.evaluate(codes => Object.fromEntries(codes.map(code => {
     const audience = byCode(state.catalog.audiences, code);
@@ -342,10 +485,25 @@ test('dựng phễu mẫu cho 4 bài tạo đủ 3 tầng và chỉ điền ghi 
 test('tab Phễu có trạng thái rỗng và cả 8 tab vẫn điều hướng được', async ({ page }, testInfo) => {
   const consoleErrors = [];
   page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+  await page.route('**/api/meta/campaigns', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ ok: true, account_id: 'act_test', campaigns: [] }),
+  }));
   await page.route('**/api/meta/delivery-issues', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({ ok: true, summary: {}, campaigns: [] }),
+  }));
+  await page.route('**/api/meta/campaign-tracking', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ ok: true, summary: { total: 0, running: 0, paused: 0 }, campaigns: [] }),
+  }));
+  await page.route('**/api/notion/campaign-sync', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ ok: true, configured: false, created: 0, updated: 0, message: 'Chưa cấu hình database Quản lý Campaign.' }),
   }));
   await page.route('**/api/meta/audiences', route => route.fulfill({
     status: 200,
@@ -363,7 +521,7 @@ test('tab Phễu có trạng thái rỗng và cả 8 tab vẫn điều hướng 
   await expect(page.locator('.funnel-warnings')).toContainText('Không đọc được chiến dịch Meta');
   await page.screenshot({ path: testInfo.outputPath('funnel-trang-thai-rong.png'), fullPage: true });
 
-  for (const view of ['planner', 'funnel', 'reviews', 'delivery', 'audiences', 'placements', 'budgets', 'catalogues']) {
+  for (const view of ['planner', 'funnel', 'reviews', 'delivery', 'audiences', 'placements', 'budgets']) {
     if (SUBNAV_VIEWS.has(view)) { await page.locator('[data-nav-group="brief"]').click(); await expect(page.locator('.app-subnav-frame')).toBeVisible(); }
     await appViewButton(page, view).click();
     await expect(appViewButton(page, view)).toHaveClass(/active/);
@@ -371,42 +529,89 @@ test('tab Phễu có trạng thái rỗng và cả 8 tab vẫn điều hướng 
   expect(consoleErrors).toEqual([]);
 });
 
-test('tab Phễu xếp flow và campaign Meta đúng tầng, ưu tiên cảnh báo cao', async ({ page }, testInfo) => {
+test('toàn cảnh phễu liệt kê từng nhóm và chỉ mở cấu trúc ba tầng khi được chọn', async ({ page }, testInfo) => {
   await page.route('**/api/planner/funnel-map**', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({
       ok: true,
       stages: {
-        cold: [{ kind: 'draft_flow', position: 1, campaign_code: 'ENG_BASE', adset_code: 'ENG_VIDEO_COLD', audience_codes: ['AUD_BROAD_PHAN_THIET'], inferred: false }],
+        cold: [
+          { kind: 'draft_flow', position: 1, campaign_code: 'ENG_BASE', adset_code: 'ENG_VIDEO_COLD', audience_codes: ['AUD_BROAD_PHAN_THIET'], inferred: false },
+          { kind: 'meta_campaign', id: '120248899951760657', name: 'Tin nhắn - Khách hàng tiềm năng', status: 'ACTIVE', inferred: true },
+        ],
         warm: [{ kind: 'draft_flow', position: 2, campaign_code: 'ENG_BASE', adset_code: 'ENG_POST_WARM', audience_codes: ['AUD_ENGAGED_WARM'], stage_basis: 'audience', inferred: false }],
         hot: [],
         unknown: [],
       },
-      counts: { cold: 1, warm: 1, hot: 0, unknown: 0 },
+      counts: { cold: 2, warm: 1, hot: 0, unknown: 0 },
       gaps: [{ code: 'NO_HOT', severity: 'low', message: 'Chưa có flow tầng cuối.' }],
       overlaps: [{ stage_a: 'cold', stage_b: 'warm', message: 'Tầng lạnh chưa loại trừ đầy đủ tệp tầng giữa.' }],
       warnings: ['Chưa đọc được một phần tài sản Meta; flow nội bộ vẫn được hiển thị.'],
     }),
   }));
 
-  await page.locator('#linksInput').fill('https://facebook.com/page/posts/funnel-flow-test');
+  await addPlannerLinks(page, 'https://facebook.com/page/posts/funnel-flow-test');
   await openVideoFlow(page);
   await page.locator('#addFlowButton').click();
   await expect(page.locator('.flow-card')).toHaveCount(1);
   await page.locator('[data-app-view="funnel"]').click();
 
+  await expect(page.locator('.funnel-overview-card')).toHaveCount(2);
+  await expect(page.locator('.funnel-overview-card').first()).toContainText('Kế hoạch đang soạn');
+  await expect(page.locator('.funnel-overview-card').nth(1)).toContainText('Tin nhắn - Khách hàng tiềm năng');
+  await expect(page.locator('.funnel-columns')).toHaveCount(0);
+  if (testInfo.project.name === 'máy tính') {
+    for (const viewport of [{ width: 1700, height: 1200 }, { width: 1366, height: 768 }]) {
+      await page.setViewportSize(viewport);
+      const layout = await page.evaluate(() => Object.fromEntries(
+        ['funnelView'].map(id => {
+          const box = document.getElementById(id).getBoundingClientRect();
+          return [id, { height: box.height, top: box.top, bottom: box.bottom, inViewport: box.height > 0 && box.top < innerHeight && box.bottom > 0 }];
+        }).concat([
+          ['search', (() => { const box = document.querySelector('[data-funnel-search]').getBoundingClientRect(); return { height: box.height, top: box.top, bottom: box.bottom, inViewport: box.height > 0 && box.top < innerHeight && box.bottom > 0 }; })()],
+          ['firstCard', (() => { const box = document.querySelector('.funnel-overview-card').getBoundingClientRect(); return { height: box.height, top: box.top, bottom: box.bottom, inViewport: box.height > 0 && box.top < innerHeight && box.bottom > 0 }; })()],
+        ])
+      ));
+      const verticalGap = await page.evaluate(() => {
+        const warning = document.querySelector('.funnel-warnings p')?.getBoundingClientRect();
+        const overview = document.querySelector('.funnel-overview').getBoundingClientRect();
+        return warning ? Math.round(overview.top - warning.bottom) : Math.round(overview.top - document.getElementById('funnelView').getBoundingClientRect().top);
+      });
+      const warningHeight = await page.locator('.funnel-warnings p').evaluate(element => Math.round(element.getBoundingClientRect().height));
+      console.log(`DANH SÁCH PHỄU ${viewport.width}x${viewport.height}: ${JSON.stringify({ ...layout, verticalGap, warningHeight })}`);
+      expect(layout.funnelView.inViewport).toBe(true);
+      expect(layout.search.inViewport).toBe(true);
+      expect(layout.firstCard.inViewport).toBe(true);
+      expect(verticalGap).toBeLessThanOrEqual(28);
+      expect(warningHeight).toBeLessThanOrEqual(28);
+    }
+    await page.setViewportSize({ width: 1700, height: 1200 });
+    await page.screenshot({ path: testInfo.outputPath('funnel-danh-sach-1700x1200.png'), fullPage: true });
+  }
+  await page.locator('[data-funnel-search]').fill('Tin nhắn');
+  await expect(page.locator('.funnel-overview-card')).toHaveCount(1);
+  await page.locator('[data-funnel-search]').fill('');
+  await expect(page.locator('.funnel-overview-card')).toHaveCount(2);
+  await page.getByRole('button', { name: /Xem cấu trúc Kế hoạch đang soạn/ }).click();
   await expect(page.locator('.funnel-stage-cold')).toContainText('ENG_VIDEO_COLD');
   await expect(page.locator('.funnel-stage-warm')).toContainText('ENG_POST_WARM');
   await expect(page.locator('.funnel-stage-warm')).toContainText('AUD_ENGAGED_WARM');
   await expect(page.locator('.funnel-stage-warm .funnel-inferred')).toHaveCount(0);
+  await expect(page.locator('.funnel-detail')).not.toContainText('Tin nhắn - Khách hàng tiềm năng');
   await expect(page.locator('.funnel-unknown')).toHaveCount(0);
   await expect(page.locator('.funnel-warnings')).toContainText('flow nội bộ vẫn được hiển thị');
   await expect(page.locator('.funnel-alert').first()).toHaveClass(/high/);
   await page.screenshot({ path: testInfo.outputPath('funnel-co-flow.png'), fullPage: true });
 
+  await page.getByRole('button', { name: 'Quay lại danh sách phễu' }).click();
+  await page.getByRole('button', { name: /Xem cấu trúc Tin nhắn - Khách hàng tiềm năng/ }).click();
+  await expect(page.locator('.funnel-stage-cold')).toContainText('Tin nhắn - Khách hàng tiềm năng');
+  await expect(page.locator('.funnel-stage-cold .funnel-inferred')).toContainText('Suy đoán từ mục tiêu chiến dịch');
+
+  await page.getByRole('button', { name: 'Quay lại danh sách phễu' }).click();
+  await page.getByRole('button', { name: /Xem cấu trúc Kế hoạch đang soạn/ }).click();
   await page.evaluate(() => { state.catalog.adsets[0].funnelStage = 'hot'; });
-  await page.locator('[data-app-view="funnel"]').click();
   await expect(page.locator('.funnel-stage-hot [data-funnel-add-stage="hot"]')).toContainText('Thêm flow phễu cuối');
   await page.locator('.funnel-stage-hot [data-funnel-add-stage="hot"]').click();
   await expect(page.locator('#setupStage')).toBeVisible();
@@ -434,10 +639,10 @@ test('làm kế hoạch mới nằm cùng hàng phiếu giao việc và không c
 });
 
 test('hiển thị nhanh creative của bài viết nhưng không chặn link không đọc được', async ({ page }) => {
-  await page.locator('#linksInput').fill([
+  await addPlannerLinks(page, [
     'https://facebook.com/page/posts/creative-preview-test',
     'https://facebook.com/page/posts/no-access',
-  ].join('\n'));
+  ]);
 
   await expect(page.locator('.creative-preview')).toHaveCount(1);
   await expect(page.locator('.creative-preview')).toContainText('Khải Hoàn Clinic');
@@ -462,6 +667,30 @@ test('hiển thị nhanh creative của bài viết nhưng không chặn link kh
   });
   expect(previewLayout.separated).toBeTruthy();
   expect(previewLayout.insideCard).toBeTruthy();
+});
+
+test('nhấn Enter thêm từng link và giữ nguyên các bài đã thêm trước đó', async ({ page }, testInfo) => {
+  const first = 'https://facebook.com/page/posts/add-by-enter-1';
+  const second = 'https://facebook.com/page/posts/add-by-enter-2';
+
+  await page.locator('#linksInput').fill(first);
+  await expect(page.locator('.link-select-card')).toHaveCount(0);
+  await page.locator('#adNameInput').click();
+  await expect(page.locator('.link-select-card')).toHaveCount(0);
+  await page.locator('#linksInput').focus();
+  await page.locator('#linksInput').press('Enter');
+  await expect(page.locator('#linksInput')).toHaveValue('');
+  await expect(page.locator('.link-select-card')).toHaveCount(1);
+  await expect(page.locator('.link-select-card').first()).toContainText(first);
+
+  await page.locator('#linksInput').fill(second);
+  await page.locator('#addLinkButton').click();
+  await expect(page.locator('#linksInput')).toHaveValue('');
+  await expect(page.locator('.link-select-card')).toHaveCount(2);
+  await expect(page.locator('.link-select-card').first()).toContainText(first);
+  await expect(page.locator('.link-select-card').nth(1)).toContainText(second);
+  await expect(page.locator('#selectedLinkCount')).toContainText('2/2');
+  await page.screenshot({ path: testInfo.outputPath('planner-add-links-with-enter.png'), fullPage: true });
 });
 
 test('imports Page posts by date without duplicating existing links', async ({ page }) => {
@@ -503,7 +732,7 @@ test('imports Page posts by date without duplicating existing links', async ({ p
       summary: { total: 2, truncated: false, max_posts: 500 },
     }),
   }));
-  await page.locator('#linksInput').fill(firstLink);
+  await addPlannerLinks(page, firstLink);
   await page.locator('#openPagePostsButton').click();
   await expect(page.locator('#pagePostsDialog')).toHaveAttribute('open', '');
   await page.locator('#pagePostsSince').fill('2026-07-01');
@@ -516,8 +745,10 @@ test('imports Page posts by date without duplicating existing links', async ({ p
   await expect(page.locator('#pagePostsStatus')).toContainText('1 bài đang chọn');
   await page.locator('#addPagePostsButton').click();
 
-  await expect(page.locator('#linksInput')).toHaveValue(`${firstLink}\n${secondLink}`);
+  await expect(page.locator('#linksInput')).toHaveValue('');
   await expect(page.locator('.link-select-card')).toHaveCount(2);
+  await expect(page.locator('.link-select-card').first()).toContainText(firstLink);
+  await expect(page.locator('.link-select-card').nth(1)).toContainText(secondLink);
   await expect(page.locator('.link-select-card').nth(1).locator('.page-label-chip').first()).toContainText('Khai Hoan Clinic');
   await expect(page.locator('.creative-preview')).toHaveCount(2);
 });
@@ -617,10 +848,10 @@ test('bàn giao Ads thủ không yêu cầu đăng nhập hoặc duyệt', async
 });
 
 test('lập hai bài với một cách chạy và hủy sửa an toàn', async ({ page }, testInfo) => {
-  await page.locator('#linksInput').fill([
+  await addPlannerLinks(page, [
     'https://facebook.com/post-a',
     'https://fb.watch/video-b',
-  ].join('\n'));
+  ]);
   await openVideoFlow(page);
   await expect(page.locator('#placementSelect')).toBeVisible();
   await expect(page.locator('#budgetSelect')).toBeVisible();
@@ -631,7 +862,7 @@ test('lập hai bài với một cách chạy và hủy sửa an toàn', async (
   await page.screenshot({ path: testInfo.outputPath('cau-hinh-planner-gon.png'), fullPage: true });
   await page.locator('#addFlowButton').click();
 
-  await expect(page.locator('#summaryText')).toContainText('2 bài · 1 chỉ dẫn · 2 mục');
+  await expect(page.locator('#summaryText')).toContainText('2 bài Facebook · 1 chỉ dẫn · 2 mục');
   await expect(page.locator('.flow-card')).toContainText('Phan Thiết');
   await expect(page.locator('.article-card')).toHaveCount(2);
 
@@ -650,7 +881,7 @@ test('lập hai bài với một cách chạy và hủy sửa an toàn', async (
 });
 
 test('ghi chú kế hoạch và bàn giao flow được lưu, sửa và xem trước', async ({ page }) => {
-  await page.locator('#linksInput').fill('https://facebook.com/post-note-test');
+  await addPlannerLinks(page, 'https://facebook.com/post-note-test');
   await page.locator('#planNoteInput').fill('Ưu tiên kiểm tra phễu khách lạnh.');
   await openVideoFlow(page);
   await page.locator('.flow-notes-editor summary').click();
@@ -750,7 +981,7 @@ test('xuất ZIP cho ChatGPT Web và nhập JSON thành flow Planner nháp', asy
     });
   });
 
-  await page.locator('#linksInput').fill(sourceLinks.join('\n'));
+  await addPlannerLinks(page, sourceLinks);
   const downloadPromise = page.waitForEvent('download');
   await page.locator('#exportChatGptPackageButton').click();
   const download = await downloadPromise;
@@ -820,10 +1051,10 @@ test('nhập JSON ChatGPT qua HTTP LAN khi randomUUID không khả dụng', asyn
 });
 
 test('áp dụng tuần tự một flow cho nhiều link rồi thêm flow riêng cho một link', async ({ page }) => {
-  await page.locator('#linksInput').fill([
+  await addPlannerLinks(page, [
     'https://facebook.com/post-a',
     'https://facebook.com/post-b',
-  ].join('\n'));
+  ]);
   await expect(page.locator('#selectedLinkCount')).toHaveText('2/2 bài đang chọn');
 
   await openVideoFlow(page);
@@ -848,16 +1079,16 @@ test('áp dụng tuần tự một flow cho nhiều link rồi thêm flow riêng
   await page.locator('#addFlowButton').click();
 
   await expect(page.locator('.flow-card')).toHaveCount(2);
-  await expect(page.locator('#summaryText')).toContainText('2 bài · 2 chỉ dẫn · 3 mục');
+  await expect(page.locator('#summaryText')).toContainText('2 bài Facebook · 2 chỉ dẫn · 3 mục');
   await expect(page.locator('.article-card').nth(0).locator('.article-flow')).toHaveCount(2);
   await expect(page.locator('.article-card').nth(1).locator('.article-flow')).toHaveCount(1);
 
   await page.locator('#previewButton').click();
-  await expect(page.locator('#previewContent')).toContainText('2 campaign · 2 nhóm quảng cáo · 3 quảng cáo');
+  await expect(page.locator('#previewContent')).toContainText('2 campaign · 2 nhóm quảng cáo · 3 mục nội dung');
 });
 
 test('chặn preset ngân sách không hợp lệ ngay tại Planner', async ({ page }) => {
-  await page.locator('#linksInput').fill('https://facebook.com/post-a');
+  await addPlannerLinks(page, 'https://facebook.com/post-a');
   await openVideoFlow(page);
   await page.locator('#budgetAmount').evaluate(input => {
     input.value = '-1';
@@ -871,7 +1102,7 @@ test('chặn preset ngân sách không hợp lệ ngay tại Planner', async ({ 
 });
 
 test('Planner chỉ chọn preset ngân sách và hiện tóm tắt bàn giao', async ({ page }) => {
-  await page.locator('#linksInput').fill('https://facebook.com/post-a');
+  await addPlannerLinks(page, 'https://facebook.com/post-a');
   await openVideoFlow(page);
 
   await expect(page.locator('#budgetSelect')).toBeVisible();
@@ -887,6 +1118,95 @@ test('Planner chỉ chọn preset ngân sách và hiện tóm tắt bàn giao', 
 
   await page.locator('#addFlowButton').click();
   await expect(page.locator('.flow-card')).toContainText(/10 USD|50 USD|800 USD/);
+});
+
+test('Mẫu brief giữ ba cột lựa chọn và thẻ chi tiết thẳng hàng', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1700, height: 1200 });
+  await addPlannerLinks(page, 'https://facebook.com/post-a');
+  await openVideoFlow(page);
+
+  const columns = page.locator('.planner-preset-picker');
+  await expect(columns).toHaveCount(3);
+  const assertAligned = async label => {
+    const layout = await columns.evaluateAll(items => items.map(item => {
+      const select = item.querySelector('select').getBoundingClientRect();
+      const help = item.querySelector('.field-help').getBoundingClientRect();
+      const preview = item.querySelector('.planner-preset-preview').getBoundingClientRect();
+      const details = item.querySelector('.planner-preset-preview-grid').getBoundingClientRect();
+      return {
+        selectTop: select.top,
+        selectHeight: select.height,
+        helpTop: help.top,
+        previewTop: preview.top,
+        previewBottom: preview.bottom,
+        detailsTop: details.top,
+      };
+    }));
+    const spread = key => Math.max(...layout.map(item => item[key])) - Math.min(...layout.map(item => item[key]));
+    console.log(`MẪU BRIEF ${label}:`, JSON.stringify(layout));
+    expect(spread('selectTop')).toBeLessThanOrEqual(1);
+    expect(spread('selectHeight')).toBeLessThanOrEqual(1);
+    expect(spread('helpTop')).toBeLessThanOrEqual(1);
+    expect(spread('previewTop')).toBeLessThanOrEqual(1);
+    expect(spread('previewBottom')).toBeLessThanOrEqual(1);
+    expect(spread('detailsTop')).toBeLessThanOrEqual(1);
+  };
+
+  await assertAligned('1700x1200');
+  await page.screenshot({
+    path: testInfo.outputPath('mau-brief-1700x1200.png'),
+    fullPage: true,
+    timeout: 30_000,
+  });
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const compactColumns = await page.locator('.planner-preset-picker-grid').evaluate(grid => {
+    const template = getComputedStyle(grid).gridTemplateColumns;
+    const gridWidth = grid.getBoundingClientRect().width;
+    const itemWidths = [...grid.children].map(item => item.getBoundingClientRect().width);
+    return { template, gridWidth, itemWidths };
+  });
+  console.log('MẪU BRIEF 1366x768:', JSON.stringify(compactColumns));
+  expect(compactColumns.template.trim().split(/\s+/)).toHaveLength(1);
+  expect(compactColumns.itemWidths.every(width => Math.abs(width - compactColumns.gridWidth) <= 1)).toBeTruthy();
+  await page.screenshot({
+    path: testInfo.outputPath('mau-brief-1366x768.png'),
+    fullPage: true,
+    timeout: 30_000,
+  });
+});
+
+test('Lịch chạy giữ ba trường thẳng hàng và thu gọn đúng trên khung hẹp', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1700, height: 1200 });
+  await addPlannerLinks(page, 'https://facebook.com/post-a');
+  await openVideoFlow(page);
+
+  const fields = page.locator('.planner-schedule-field');
+  await expect(fields).toHaveCount(3);
+  const layout = await fields.evaluateAll(items => items.map(item => {
+    const input = item.querySelector('input').getBoundingClientRect();
+    const help = item.querySelector('.field-help').getBoundingClientRect();
+    return { inputTop: input.top, inputHeight: input.height, helpTop: help.top };
+  }));
+  const spread = key => Math.max(...layout.map(item => item[key])) - Math.min(...layout.map(item => item[key]));
+  console.log('LỊCH FLOW 1700x1200:', JSON.stringify(layout));
+  expect(spread('inputTop')).toBeLessThanOrEqual(1);
+  expect(spread('inputHeight')).toBeLessThanOrEqual(1);
+  expect(spread('helpTop')).toBeLessThanOrEqual(1);
+  await page.locator('.planner-schedule-card').screenshot({
+    path: testInfo.outputPath('lich-flow-1700x1200.png'),
+    timeout: 30_000,
+  });
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const compact = await page.locator('.budget-schedule-grid').evaluate(grid => {
+    const template = getComputedStyle(grid).gridTemplateColumns;
+    const width = grid.getBoundingClientRect().width;
+    const itemWidths = [...grid.children].map(item => item.getBoundingClientRect().width);
+    return { template, width, itemWidths };
+  });
+  console.log('LỊCH FLOW 1366x768:', JSON.stringify(compact));
+  expect(compact.template.trim().split(/\s+/)).toHaveLength(1);
+  expect(compact.itemWidths.every(width => Math.abs(width - compact.width) <= 1)).toBeTruthy();
 });
 
 test('tạo tệp đối tượng bằng lựa chọn Kiểm soát và Gợi ý như Meta', async ({ page }, testInfo) => {
@@ -959,7 +1279,7 @@ test('tạo tệp đối tượng bằng lựa chọn Kiểm soát và Gợi ý 
   expect(created.notionValues['Giới tính']).toBe('Nữ');
   expect(created.notionValues).not.toHaveProperty('Loại trừ đối tượng');
   expect(created.notionValues).not.toHaveProperty('Nhắm mục tiêu chi tiết');
-  await page.getByRole('button', { name: 'Phiếu giao việc', exact: true }).click();
+  await page.getByRole('button', { name: 'Lập kế hoạch', exact: true }).click();
   await expect(page.locator('#plannerWorkspace')).toBeVisible();
 });
 
@@ -1116,7 +1436,7 @@ test('tạo vị trí quảng cáo bằng lựa chọn thiết bị nền tảng
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, presets: created ? [created] : [] }) });
   });
 
-  await page.getByRole('button', { name: 'Vị trí quảng cáo' }).click();
+  await page.getByRole('button', { name: 'Vị trí', exact: true }).click();
   await page.locator('#newPresetButton').click();
   await expect(page.getByRole('heading', { name: 'Thiết bị' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Nền tảng' })).toBeVisible();
@@ -1162,7 +1482,7 @@ test('ghi chú Android iOS là tùy chọn và để trống vẫn lưu được
     });
   });
 
-  await page.getByRole('button', { name: 'Vị trí quảng cáo' }).click();
+  await page.getByRole('button', { name: 'Vị trí', exact: true }).click();
   await page.locator('#newPresetButton').click();
   await page.getByRole('button', { name: 'Tất cả', exact: true }).click();
   await page.locator('[data-placement-platform="facebook"]').check();
@@ -1197,7 +1517,7 @@ test('mở lại bundle vị trí lấy checkbox và tóm tắt từ thông tin 
     });
   });
 
-  await page.getByRole('button', { name: 'Vị trí quảng cáo' }).click();
+  await page.getByRole('button', { name: 'Vị trí', exact: true }).click();
   const card = page.locator('[data-preset-code="PLC_MOB_IOS18_FB_FEED_STORIES"]');
   await expect(card.locator('em')).toHaveText('Facebook · Di động · Bảng feed, Stories · iOS 18.');
   await expect(card).not.toContainText(preset.summary);
@@ -1306,11 +1626,13 @@ test('ngân sách chỉ hỏi bốn quyết định chính và dùng chung hàng
 test('preset chỉ hiện mô tả một lần, form rỗng dùng placeholder và cột thao tác thẳng hàng', async ({ page }, testInfo) => {
   await page.getByRole('button', { name: 'Tệp đối tượng' }).click();
   const translatedCard = page.locator('[data-preset-code="AUD_ENGAGED_PAGE_365D"]');
+  await expect(translatedCard).not.toBeVisible();
+  await page.locator('.preset-meta-group > summary').click();
   await expect(translatedCard).toBeVisible();
   const translatedText = await translatedCard.textContent();
   expect((translatedText.match(/Dịch từ Meta/g) || []).length).toBe(1);
 
-  for (const tab of ['Ngân sách', 'Vị trí quảng cáo']) {
+  for (const tab of ['Ngân sách', 'Vị trí']) {
     await page.getByRole('button', { name: tab }).click();
     await page.locator('#newPresetButton').click();
     await expect(page.locator('#presetSummary')).toHaveValue('');
@@ -1318,7 +1640,7 @@ test('preset chỉ hiện mô tả một lần, form rỗng dùng placeholder v�
     await page.locator('#cancelPresetButton').click();
   }
 
-  for (const tab of ['Tệp đối tượng', 'Ngân sách', 'Vị trí quảng cáo']) {
+  for (const tab of ['Tệp đối tượng', 'Ngân sách', 'Vị trí']) {
     await page.getByRole('button', { name: tab }).click();
     const layout = await page.locator('.preset-card-row').evaluateAll(rows => rows.map(row => {
       const heights = [...row.children].map(child => child.getBoundingClientRect().height);
@@ -1341,6 +1663,104 @@ test('preset chỉ hiện mô tả một lần, form rỗng dùng placeholder v�
   }
 });
 
+test('tệp Meta là sổ nguồn chỉ đọc và dùng trong brief vẫn giữ đúng Meta ID', async ({ page }, testInfo) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  const metaAudience = {
+    id: '23851234567890123',
+    name: 'Khách đã xem website 180 ngày',
+    kind: 'custom',
+    subtype: 'WEBSITE',
+    description: 'Tệp remarketing thật trên tài khoản quảng cáo',
+    approximate_count_lower_bound: 1200,
+    approximate_count_upper_bound: 1800,
+    operation_status: { description: 'Sẵn sàng' },
+  };
+  let savedPayload = null;
+  let presets = [];
+  await page.route('**/api/meta/audiences', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ ok: true, account_id: 'act_test', audiences: [metaAudience] }),
+  }));
+  await page.route('**/api/presets/audiences**', async route => {
+    if (route.request().method() === 'POST') {
+      savedPayload = route.request().postDataJSON();
+      presets = [{ ...savedPayload, origin: 'user' }];
+      await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ok: true, preset: presets[0] }) });
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, presets }) });
+  });
+
+  await appViewButton(page, 'audiences').click();
+  const workingFolder = page.getByRole('tab', { name: /Tệp đang làm/ });
+  const metaFolder = page.getByRole('tab', { name: /Tệp đã có trên Meta/ });
+  await expect(workingFolder).toHaveAttribute('aria-selected', 'true');
+  await expect(metaFolder).toHaveAttribute('aria-selected', 'false');
+  await expect(page.locator('#presetLibraryTools')).toBeVisible();
+  await expect(page.locator('#newPresetButton')).toBeVisible();
+  await expect(page.locator('.meta-source-register')).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('thu-muc-tep-dang-lam.png'), fullPage: true });
+
+  await metaFolder.click();
+  await expect(workingFolder).toHaveAttribute('aria-selected', 'false');
+  await expect(metaFolder).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#presetLibraryTools')).not.toBeVisible();
+  await expect(page.locator('#newPresetButton')).not.toBeVisible();
+  const register = page.locator('.meta-source-register');
+  const source = page.locator(`[data-meta-audience-id="${metaAudience.id}"]`).locator('..');
+  await expect(register).toContainText('Bản Meta gốc chỉ đọc');
+  await expect(source).toBeVisible();
+  if (testInfo.project.name === 'máy tính') {
+    for (const viewportSize of [{ width: 1700, height: 1200 }, { width: 1366, height: 768 }]) {
+      await page.setViewportSize(viewportSize);
+      await page.locator('#audienceLibraryFolders').scrollIntoViewIfNeeded();
+      const folderLayout = await page.locator('#audienceLibraryFolders, .meta-source-register').evaluateAll(elements => elements.map(element => {
+        const box = element.getBoundingClientRect();
+        return { className: element.id || element.className, height: box.height, top: box.top, bottom: box.bottom, inViewport: box.height > 0 && box.top < innerHeight && box.bottom > 0 };
+      }));
+      expect(folderLayout.every(item => item.inViewport)).toBeTruthy();
+      console.log(`AUDIENCE FOLDERS ${viewportSize.width}x${viewportSize.height}: ${JSON.stringify(folderLayout)}`);
+      await page.screenshot({ path: testInfo.outputPath(`thu-muc-tep-meta-${viewportSize.width}x${viewportSize.height}.png`), fullPage: true });
+    }
+  }
+  const namingGuide = register.locator('.audience-naming-guide');
+  await expect(namingGuide).toContainText('Quy chuẩn đặt tên cho Ads thủ');
+  await expect(namingGuide.locator('code')).toHaveText('[PAGE] | [NGUỒN] | [HÀNH VI] | [THỜI GIAN]');
+  await namingGuide.scrollIntoViewIfNeeded();
+  const namingBox = await namingGuide.boundingBox();
+  const viewport = page.viewportSize();
+  expect(namingBox.height).toBeGreaterThan(0);
+  expect(namingBox.y).toBeLessThan(viewport.height);
+  expect(namingBox.y + namingBox.height).toBeGreaterThan(0);
+  console.log(`audience-naming-guide ${testInfo.project.name}: ${JSON.stringify(namingBox)}`);
+  await expect(source).toContainText(metaAudience.name);
+  await expect(source).toContainText('1,2 N–1,8 N người');
+  await expect(source).toContainText('Sẵn sàng');
+  await expect(source.locator('.meta-audience-name-suggestion')).toContainText('[PAGE] | WEB | [HÀNH VI] | 180D');
+  const copyNameButton = source.getByRole('button', { name: 'Sao chép tên gợi ý', exact: true });
+  await expect(copyNameButton).toBeVisible();
+  await copyNameButton.click();
+  await expect(page.locator('#toast')).toContainText('Đã sao chép tên gợi ý');
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('[PAGE] | WEB | [HÀNH VI] | 180D');
+  await page.screenshot({ path: testInfo.outputPath('goi-y-dat-ten-tep-meta.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Dùng tệp này trong brief', exact: true }).click();
+  await expect(page.locator('#presetName')).toHaveValue(`Meta · ${metaAudience.name}`);
+  await expect(page.locator('[data-direct-meta-audience]')).toHaveValue(`${metaAudience.id}:${metaAudience.name}`);
+  await expect(page.locator('.audience-linked-meta-asset')).toContainText('Tool dùng trực tiếp ID này');
+  await expect(page.locator('.audience-source-picker')).not.toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('brief-meta-lien-ket-chi-dung-id.png'), fullPage: true });
+  await page.locator('#presetSummary').fill('Brief remarketing website để Ads thủ dùng tệp Meta có sẵn.');
+  await page.locator('#savePresetButton').click();
+
+  expect(savedPayload.notionValues['Đối tượng tuỳ chỉnh']).toBe(`${metaAudience.id}:${metaAudience.name}`);
+  expect(savedPayload.notionValues['Loại tệp đối tượng']).toBe('Đối tượng tùy chỉnh');
+  await expect(workingFolder).toHaveAttribute('aria-selected', 'true');
+  await expect(metaFolder).toHaveAttribute('aria-selected', 'false');
+  await expect(page.locator(`[data-preset-code="${savedPayload.code}"]`)).toContainText(metaAudience.name);
+  await page.screenshot({ path: testInfo.outputPath('hai-thu-muc-tep-doi-tuong.png'), fullPage: true });
+});
+
 test('thư viện preset tìm nhanh theo nội dung, lọc đúng nguồn và không làm mất chi tiết đang xem', async ({ page }, testInfo) => {
   const presets = [
     {
@@ -1356,6 +1776,9 @@ test('thư viện preset tìm nhanh theo nội dung, lọc đúng nguồn và kh
       summary: 'Remarketing từ Trang Facebook',
       origin: 'system',
       metaTranslation: 'Dịch từ Meta Page engaged',
+      metaAssetState: 'linked',
+      metaAssetLabel: 'Có tài sản Meta',
+      metaAssetDetails: 'Đồng bộ từ Meta',
       notionValues: { 'Loại tệp đối tượng': 'Đối tượng tùy chỉnh' },
     },
     {
@@ -1363,6 +1786,9 @@ test('thư viện preset tìm nhanh theo nội dung, lọc đúng nguồn và kh
       name: 'Khách chăm sóc da',
       summary: 'Mẫu riêng của nhân viên',
       origin: 'user',
+      metaAssetState: 'linked',
+      metaAssetLabel: 'Có tài sản Meta',
+      metaAssetDetails: 'Đối tượng tùy chỉnh · Pixel/Dataset',
       notionValues: { 'Loại tệp đối tượng': 'Tệp rộng' },
     },
   ];
@@ -1372,11 +1798,23 @@ test('thư viện preset tìm nhanh theo nội dung, lọc đúng nguồn và kh
     body: JSON.stringify({ ok: true, presets }),
   }));
 
+  await page.setViewportSize({ width: 1700, height: 1200 });
   await page.locator('[data-nav-group="brief"]').click();
   await appViewButton(page, 'audiences').click();
   await expect(page.locator('.preset-card')).toHaveCount(3);
   await expect(page.locator('#libraryCount')).toHaveText('3 mẫu brief đã lưu');
   await expect(page.locator('.preset-card .preset-origin-badge')).toHaveCount(3);
+  await expect(page.locator('[data-preset-code="AUD_USER_CUSTOM"] .preset-meta-asset-badge')).toContainText('Có tài sản Meta');
+  await expect(page.locator('.preset-meta-group')).not.toHaveAttribute('open', '');
+  await expect(page.locator('[data-preset-code="AUD_META_PAGE_365D"]')).not.toBeVisible();
+  await expect(page.locator('.preset-meta-group > summary')).toContainText('Mẫu đồng bộ từ Meta · 1');
+  await page.locator('.preset-meta-group > summary').click();
+  await expect(page.locator('[data-preset-code="AUD_META_PAGE_365D"]')).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath('thu-vien-preset-meta-dang-mo.png'),
+    fullPage: true,
+    timeout: 30_000,
+  });
   const originRows = await page.locator('.preset-card-row').evaluateAll(rows => rows.map(row => {
     const badge = row.querySelector('.preset-origin-badge');
     const label = badge?.textContent?.trim() || '';
@@ -1400,6 +1838,9 @@ test('thư viện preset tìm nhanh theo nội dung, lọc đúng nguồn và kh
   await expect(page.locator('[data-preset-code="AUD_TOOL_BROAD"]')).toBeVisible();
   await page.locator('[data-preset-origin-filter="meta"]').click();
   await expect(page.locator('[data-preset-code="AUD_META_PAGE_365D"]')).toBeVisible();
+  await page.locator('[data-preset-origin-filter="meta_asset"]').click();
+  await expect(page.locator('[data-preset-code="AUD_META_PAGE_365D"]')).toBeVisible();
+  await expect(page.locator('[data-preset-code="AUD_USER_CUSTOM"]')).toBeVisible();
   await page.locator('[data-preset-origin-filter="user"]').click();
   await expect(page.locator('[data-preset-code="AUD_USER_CUSTOM"]')).toBeVisible();
 
@@ -1576,7 +2017,7 @@ test('bundle vị trí chỉ mở khóa sau khi bấm sửa, có thể hủy và
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, presets: [preset] }) });
   });
 
-  await page.getByRole('button', { name: 'Vị trí quảng cáo' }).click();
+  await page.getByRole('button', { name: 'Vị trí', exact: true }).click();
   await page.locator('[data-preset-code="PLC_EDIT_MODE"]').click();
   await expect(page.locator('#presetForm')).toHaveClass(/preset-view-mode/);
   await expect(page.locator('#presetName')).toHaveJSProperty('readOnly', true);
@@ -1720,7 +2161,7 @@ test('system audience preset remains read only', async ({ page }, testInfo) => {
 
   await page.locator('[data-app-view="audiences"]').click();
   await page.locator('[data-preset-code="AUD_BROAD_PHAN_THIET"]').click();
-  await expect(page.locator('#presetFormTitle')).toHaveText('Chi tiết bundle hệ thống');
+  await expect(page.locator('#presetFormTitle')).toHaveText('Chi tiết mẫu hệ thống');
   await expect(page.locator('#editPresetButton')).toBeHidden();
   await expect(page.locator('#savePresetButton')).toBeHidden();
   await expect(page.locator('#deletePresetButton')).toBeHidden();
@@ -1754,7 +2195,7 @@ test('xóa bundle đã tạo sau khi xác nhận', async ({ page }) => {
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, presets }) });
   });
 
-  await page.getByRole('button', { name: 'Vị trí quảng cáo' }).click();
+  await page.getByRole('button', { name: 'Vị trí', exact: true }).click();
   await expect(page.locator('[data-preset-code="PLC_DELETE_ME"]')).toBeVisible();
   await expect(page.locator('#presetList [data-delete-preset-code]')).toHaveCount(0);
   await page.locator('[data-preset-code="PLC_DELETE_ME"]').click();
@@ -1813,7 +2254,7 @@ test('Content giao phiếu và Ads thủ đọc cây triển khai', async ({ pag
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, review }) });
   });
 
-  await page.locator('#linksInput').fill('https://facebook.com/post-a');
+  await addPlannerLinks(page, 'https://facebook.com/post-a');
   await openVideoFlow(page);
   await page.locator('#addFlowButton').click();
   await page.locator('#previewButton').click();
@@ -1955,8 +2396,9 @@ test('loại một bài khỏi kế hoạch duyệt để tạo bản sửa tron
   await page.locator(`[data-review-remove-link="${links[0]}"]`).click();
 
   await expect(page.locator('#plannerWorkspace')).toBeVisible();
-  await expect(page.locator('#linksInput')).toHaveValue(links[1]);
+  await expect(page.locator('#linksInput')).toHaveValue('');
   await expect(page.locator('.link-select-card')).toHaveCount(1);
+  await expect(page.locator('.link-select-card').first()).toContainText(links[1]);
   await expect(page.locator('.flow-card')).toHaveCount(1);
   await expect(page.locator('#toast')).toContainText('gửi lại kế hoạch mới');
 });
@@ -2107,272 +2549,6 @@ test('phiếu chỉ đọc hiển thị dry-run đã lưu và phần Ads thủ c
 
 
 
-test('Catalogue đi trọn luồng frontend: tạo, tải ảnh, khóa ảnh, duyệt, đồng bộ và bắt duyệt lại', async ({ page }, testInfo) => {
-  let current = null;
-  let uploadWasPng = false;
-  const protectedHeaders = [];
-  const metaCatalogue = {
-    id: '91001',
-    name: 'Catalogue Meta chỉ đọc',
-    product_count: 12,
-    managed_by_tool: false,
-  };
-
-  const actionsFor = (status, diffTotal) => ({
-    can_submit: ['DRAFT', 'CHANGES_PENDING'].includes(status) && diffTotal > 0,
-    can_approve: status === 'PENDING_REVIEW',
-    can_sync: ['APPROVED', 'META_PARTIAL'].includes(status),
-  });
-  const refreshDerived = () => {
-    if (!current) return;
-    const usedBy = current.products.map(product => product.sku);
-    current.media_assets = current.media_assets.map(asset => ({
-      ...asset,
-      used_by: usedBy.filter(sku => current.products.some(product => product.sku === sku && product.image_asset_id === asset.id)),
-    })).map(asset => ({
-      ...asset,
-      usage_count: asset.used_by.length,
-      deletion_locked: asset.used_by.length > 0,
-    }));
-    current.readiness = current.products.length && current.products.every(product => product.image_asset_id)
-      ? { ready: true, issues: [] }
-      : { ready: false, issues: [{ code: 'PRODUCT_REQUIRED', message: 'Cần sản phẩm và ảnh chính.' }] };
-    current.actions = actionsFor(current.status, current.diff.total);
-  };
-  const summary = () => current ? {
-    id: current.id,
-    name: current.name,
-    source: current.source,
-    status: current.status,
-    business_id: current.business_id,
-    ad_account_id: current.ad_account_id,
-    meta_catalogue_id: current.meta_catalogue_id,
-    products_count: current.products.length,
-    media_count: current.media_assets.length,
-    pending_changes: current.diff.total,
-    updated_at: '2026-08-27T08:00:00+00:00',
-  } : null;
-  const response = body => ({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify({ ok: true, ...body }),
-  });
-
-  await page.route('**/api/auth/me', route => route.fulfill(response({
-    authenticated: true,
-    role: 'approver',
-    reviewer: 'Ads thủ kiểm thử',
-    csrf_token: 'csrf-catalogue',
-  })));
-  await page.route('**/api/catalogues**', async route => {
-    const request = route.request();
-    const url = new URL(request.url());
-    const path = url.pathname;
-    const method = request.method();
-    if (method === 'GET' && path === '/api/catalogues/workspace') {
-      refreshDerived();
-      await route.fulfill(response({
-        tool_catalogues: current ? [summary()] : [],
-        meta: {
-          account: { id: 'act_1328593895341351', name: 'TKQC US' },
-          business: { id: '2524216234606163', name: 'BM US' },
-          catalogues: [metaCatalogue],
-        },
-        meta_warning: '',
-        storage: { configured: true, bucket: 'catalog-media' },
-      }));
-      return;
-    }
-    if (method === 'POST' && path === '/api/catalogues') {
-      const payload = request.postDataJSON();
-      current = {
-        id: 'catalogue-ui-1',
-        ...payload,
-        source: 'tool',
-        status: 'DRAFT',
-        revision: 1,
-        approved_revision: null,
-        meta_catalogue_id: null,
-        products: [],
-        media_assets: [],
-        diff: { total: 1, added: [], changed: [], removed: [], catalogue_changed: true },
-        last_sync_result: null,
-      };
-      refreshDerived();
-      await route.fulfill({ ...response({ catalogue: current }), status: 201 });
-      return;
-    }
-    if (!current) {
-      await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'Catalogue chưa tồn tại.' }) });
-      return;
-    }
-    if (method === 'GET' && path === `/api/catalogues/${current.id}`) {
-      refreshDerived();
-      await route.fulfill(response({ catalogue: current }));
-      return;
-    }
-    if (method === 'POST' && path === `/api/catalogues/${current.id}/media`) {
-      const buffer = request.postDataBuffer();
-      uploadWasPng = Boolean(buffer && buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])));
-      current.media_assets = [{
-        id: 'asset-1',
-        original_name: decodeURIComponent(await request.headerValue('x-file-name')),
-        public_url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-        source: 'supabase',
-        status: 'ACTIVE',
-      }];
-      current.revision += 1;
-      current.diff = { total: 1, added: [], changed: [], removed: [], catalogue_changed: true };
-      refreshDerived();
-      await route.fulfill(response({ catalogue: current }));
-      return;
-    }
-    if (method === 'POST' && path === `/api/catalogues/${current.id}/products`) {
-      const payload = request.postDataJSON();
-      const existing = current.products.find(product => product.sku === payload.sku);
-      if (existing) Object.assign(existing, payload);
-      else current.products.push({ ...payload, meta_product_id: null, meta_sync_status: 'PENDING', meta_sync_error: '' });
-      current.revision += 1;
-      current.approved_revision = null;
-      current.status = current.meta_catalogue_id ? 'CHANGES_PENDING' : 'DRAFT';
-      current.diff = current.meta_catalogue_id
-        ? { total: 1, added: [], changed: [{ sku: payload.sku, fields: ['price'] }], removed: [], catalogue_changed: false }
-        : { total: 1, added: [payload.sku], changed: [], removed: [], catalogue_changed: true };
-      refreshDerived();
-      await route.fulfill(response({ catalogue: current }));
-      return;
-    }
-    if (method === 'POST' && path.endsWith('/submit')) {
-      current.status = 'PENDING_REVIEW';
-      refreshDerived();
-      await route.fulfill(response({ catalogue: current }));
-      return;
-    }
-    if (method === 'POST' && path.endsWith('/approve')) {
-      protectedHeaders.push(await request.headerValue('x-csrf-token'));
-      current.status = 'APPROVED';
-      current.approved_revision = current.revision;
-      refreshDerived();
-      await route.fulfill(response({ catalogue: current }));
-      return;
-    }
-    if (method === 'POST' && path.endsWith('/sync')) {
-      protectedHeaders.push(await request.headerValue('x-csrf-token'));
-      current.status = 'SYNCED';
-      current.meta_catalogue_id = '99001';
-      current.products[0].meta_product_id = '99002';
-      current.products[0].meta_sync_status = 'SYNCED';
-      current.diff = { total: 0, added: [], changed: [], removed: [], catalogue_changed: false };
-      current.last_sync_result = {
-        synced_at: '2026-08-27T08:00:00+00:00',
-        successes: [{ sku: current.products[0].sku, meta_product_id: '99002' }],
-        failures: [],
-      };
-      refreshDerived();
-      await route.fulfill(response({ catalogue: current }));
-      return;
-    }
-    await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ ok: false, error: `Chưa mock ${method} ${path}` }) });
-  });
-
-  const workspaceResponse = page.waitForResponse(item => item.url().includes('/api/catalogues/workspace'));
-  await page.getByRole('button', { name: 'Catalogue', exact: true }).click();
-  await workspaceResponse;
-  await expect(page.locator('#pageTitle')).toHaveText('Catalogue sản phẩm');
-  await expect(page.locator('#catalogueWorkspaceStatus')).toContainText('BM US');
-  await expect(page.locator('#catalogueWorkspaceStatus')).toContainText('Supabase catalog-media đã cấu hình');
-  await expect(page.locator('#metaCatalogueList')).toContainText('Catalogue Meta chỉ đọc');
-  await expect(page.locator('#toolCatalogueList')).toContainText('Chưa có Catalogue trong tool');
-
-  await page.getByRole('button', { name: '+ Tạo Catalogue', exact: true }).click();
-  await page.locator('#catalogueNameInput').fill('Khải Hoàn Skincare · Kiểm thử');
-  await page.locator('#catalogueBusinessInput').fill('2524216234606163');
-  await page.locator('#catalogueAdAccountInput').fill('act_1328593895341351');
-  await page.locator('#catalogueVerticalInput').selectOption('beauty');
-  await page.locator('#catalogueNoteInput').fill('Catalogue thử nghiệm theo luồng nhân viên → Ads thủ.');
-  await page.getByRole('button', { name: 'Lưu bản nháp', exact: true }).click();
-  await expect(page.locator('#catalogueDetailName')).toHaveText('Khải Hoàn Skincare · Kiểm thử');
-  await expect(page.locator('#catalogueDetailStatus')).toHaveText('Bản nháp');
-
-  await page.getByRole('button', { name: 'Kho hình ảnh', exact: true }).click();
-  await page.locator('#catalogueMediaInput').setInputFiles({
-    name: 'serum-khai-hoan.png',
-    mimeType: 'image/png',
-    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
-  });
-  await expect(page.locator('.catalogue-media-card')).toContainText('serum-khai-hoan.png');
-  expect(uploadWasPng).toBeTruthy();
-
-  await page.getByRole('button', { name: 'Sản phẩm', exact: true }).click();
-  await page.getByRole('button', { name: '+ Thêm sản phẩm', exact: true }).click();
-  await page.locator('#catalogueProductSku').fill('KHSK-001');
-  await page.locator('#catalogueProductName').fill('Serum phục hồi Khải Hoàn');
-  await page.locator('#catalogueProductDescription').fill('Serum mẫu để kiểm tra nghiệp vụ Catalogue.');
-  await page.locator('#catalogueProductPrice').fill('350000');
-  await page.locator('#catalogueProductBrand').fill('Khải Hoàn');
-  await page.locator('#catalogueProductUrl').fill('https://example.com/products/khsk-001');
-  await page.locator('#catalogueProductImage').selectOption('asset-1');
-  await page.getByRole('button', { name: 'Lưu sản phẩm', exact: true }).click();
-  await expect(page.locator('.catalogue-product-card')).toContainText('KHSK-001');
-  await expect(page.locator('#catalogueDiff')).toContainText('1 thay đổi chưa đồng bộ');
-
-  await page.getByRole('button', { name: 'Kho hình ảnh', exact: true }).click();
-  await expect(page.locator('.catalogue-media-card')).toContainText('1 SKU đang dùng');
-  await expect(page.locator('[data-archive-catalogue-media="asset-1"]')).toBeDisabled();
-  await expect(page.locator('[data-archive-catalogue-media="asset-1"]')).toHaveText('Đang khóa');
-
-  await page.getByRole('button', { name: 'Đồng bộ Meta', exact: true }).click();
-  await expect(page.locator('#submitCatalogueButton')).toBeEnabled();
-  await expect(page.locator('#approveCatalogueButton')).toBeDisabled();
-  await expect(page.locator('#syncCatalogueButton')).toBeDisabled();
-  await page.locator('#submitCatalogueButton').click();
-  await expect(page.locator('#catalogueDetailStatus')).toHaveText('Chờ duyệt');
-  await expect(page.locator('#approveCatalogueButton')).toBeEnabled();
-  await page.locator('#approveCatalogueButton').click();
-  await expect(page.locator('#catalogueDetailStatus')).toHaveText('Đã duyệt');
-  await expect(page.locator('#syncCatalogueButton')).toBeEnabled();
-  page.once('dialog', dialog => dialog.accept());
-  await page.locator('#syncCatalogueButton').click();
-  await expect(page.locator('#catalogueDetailStatus')).toHaveText('Đã đồng bộ');
-  await expect(page.locator('#catalogueDiff')).toContainText('Khớp với lần đồng bộ gần nhất');
-  await expect(page.locator('#catalogueHealthGrid .ready b')).toHaveText('✓');
-  await expect(page.locator('#submitCatalogueButton')).toBeDisabled();
-  expect(protectedHeaders).toEqual(['csrf-catalogue', 'csrf-catalogue']);
-
-  for (const viewport of [
-    { width: 1700, height: 1200, name: '1700x1200' },
-    { width: 1366, height: 768, name: '1366x768' },
-  ]) {
-    await page.setViewportSize({ width: viewport.width, height: viewport.height });
-    await page.locator('#catalogueView').scrollIntoViewIfNeeded();
-    await page.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); });
-    const measured = await page.evaluate(() => Object.fromEntries([
-      'catalogueView', 'newCatalogueButton', 'toolCatalogueList', 'metaCatalogueList', 'catalogueDetail',
-    ].map(id => {
-      const rect = document.getElementById(id).getBoundingClientRect();
-      return [id, { width: rect.width, height: rect.height, left: rect.left, right: rect.right }];
-    })));
-    for (const [id, rect] of Object.entries(measured)) {
-      expect(rect.height, `${id} phải có chiều cao ở ${viewport.name}`).toBeGreaterThan(0);
-      expect(rect.width, `${id} phải có chiều rộng ở ${viewport.name}`).toBeGreaterThan(0);
-      expect(rect.left, `${id} không tràn trái ở ${viewport.name}`).toBeGreaterThanOrEqual(0);
-      expect(rect.right, `${id} không tràn phải ở ${viewport.name}`).toBeLessThanOrEqual(viewport.width + 1);
-    }
-    console.log(`CATALOGUE LAYOUT ${viewport.name}: ${JSON.stringify(measured)}`);
-    await page.screenshot({ path: testInfo.outputPath(`catalogue-synced-${viewport.name}.png`), fullPage: true });
-  }
-
-  await page.getByRole('button', { name: 'Sản phẩm', exact: true }).click();
-  await page.locator('[data-edit-catalogue-product="KHSK-001"]').click();
-  await page.locator('#catalogueProductPrice').fill('390000');
-  await page.getByRole('button', { name: 'Lưu sản phẩm', exact: true }).click();
-  await expect(page.locator('#catalogueDetailStatus')).toHaveText('Có thay đổi');
-  await expect(page.locator('#catalogueDiff')).toContainText('price');
-  await page.getByRole('button', { name: 'Đồng bộ Meta', exact: true }).click();
-  await expect(page.locator('#syncCatalogueButton')).toBeDisabled();
-  await expect(page.locator('#submitCatalogueButton')).toBeEnabled();
-  await page.screenshot({ path: testInfo.outputPath('catalogue-can-duyet-lai.png'), fullPage: true });
-});
 
 test('không tràn ngang ở kích thước đang kiểm thử', async ({ page }) => {
   const dimensions = await page.evaluate(() => ({
@@ -2444,7 +2620,7 @@ test('Phiếu giao việc ưu tiên nội dung, ý định, brief và bàn giao 
   await expect(page.locator('.builder-panel')).toContainText('Điểm đến');
   await expect(page.locator('.builder-panel')).toContainText('Cách tối ưu gợi ý');
 
-  await page.locator('#linksInput').fill('https://facebook.com/page/posts/work-order-ui');
+  await addPlannerLinks(page, 'https://facebook.com/page/posts/work-order-ui');
   await openVideoFlow(page);
   await page.locator('.flow-notes-editor summary').click();
   await page.locator('#operatorNoteInput').fill('Ads thủ kiểm tra lại tệp loại trừ và chủ động hoàn thiện trên Meta.');
@@ -2457,8 +2633,8 @@ test('Phiếu giao việc ưu tiên nội dung, ý định, brief và bàn giao 
   await page.screenshot({ path: testInfo.outputPath('phieu-giao-viec-ads.png'), fullPage: true });
 });
 
-test('panel chế độ chỉ hiển thị ở tab Planner trong cả 8 tab', async ({ page }) => {
-  const views = ['planner', 'funnel', 'reviews', 'delivery', 'audiences', 'placements', 'budgets', 'catalogues'];
+test('panel chế độ chỉ hiển thị ở tab Planner trong cả 7 tab', async ({ page }) => {
+  const views = ['planner', 'funnel', 'reviews', 'delivery', 'audiences', 'placements', 'budgets'];
   for (const view of views) {
     if (SUBNAV_VIEWS.has(view)) { await page.locator('[data-nav-group="brief"]').click(); await expect(page.locator('.app-subnav-frame')).toBeVisible(); }
     await appViewButton(page, view).click();
@@ -2467,12 +2643,12 @@ test('panel chế độ chỉ hiển thị ở tab Planner trong cả 8 tab', as
   }
 });
 
-test('bố cục 8 tab giữ vùng thao tác dễ thấy trên mobile và laptop', async ({ page }, testInfo) => {
+test('bố cục 7 tab giữ vùng thao tác dễ thấy trên mobile và laptop', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
 
   // Gọi cùng hàm đổi tab như ứng dụng (không nhờ Playwright tự cuộn nút vào
   // khung nhìn) để kiểm tra tab đang chọn luôn được người dùng nhìn thấy.
-  await page.evaluate(() => showAppView('catalogues'));
+  await page.evaluate(() => showAppView('delivery'));
   const navPosition = await page.evaluate(() => {
     const nav = document.querySelector('.app-nav').getBoundingClientRect();
     const active = document.querySelector('.app-nav-item.active').getBoundingClientRect();
@@ -2508,11 +2684,30 @@ test('bố cục 8 tab giữ vùng thao tác dễ thấy trên mobile và laptop
   const reviewEmptyHeight = await page.locator('#emptyReviewDetail').evaluate(element => Math.round(element.getBoundingClientRect().height));
   expect(reviewEmptyHeight, 'trạng thái rỗng Duyệt kế hoạch không chiếm biển khoảng trống').toBeLessThanOrEqual(460);
 
-  await page.evaluate(() => showAppView('catalogues'));
-  await expect(page.locator('#catalogueView')).toBeVisible();
-  const catalogueEmptyHeight = await page.locator('#emptyCatalogueDetail').evaluate(element => Math.round(element.getBoundingClientRect().height));
-  expect(catalogueEmptyHeight, 'trạng thái rỗng Catalogue phải gọn').toBeLessThanOrEqual(480);
-  await page.screenshot({ path: testInfo.outputPath('audit-8-tab-laptop.png'), fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath('audit-7-tab-laptop.png'), fullPage: true });
+});
+
+test('không còn tab Catalogue và 7 tab còn lại vẫn điều hướng được', async ({ page }, testInfo) => {
+  const views = ['planner', 'funnel', 'reviews', 'delivery', 'audiences', 'placements', 'budgets'];
+  for (const viewport of [{ width: 1700, height: 1200 }, { width: 1366, height: 768 }]) {
+    await page.setViewportSize(viewport);
+    await expect(page.getByRole('button', { name: 'Catalogue', exact: true })).toHaveCount(0);
+    await expect(page.locator('#catalogueView')).toHaveCount(0);
+    for (const view of views) {
+      if (SUBNAV_VIEWS.has(view)) {
+        await page.locator('[data-nav-group="brief"]').click();
+        await expect(page.locator('.app-subnav-frame')).toBeVisible();
+      }
+      await appViewButton(page, view).click();
+      await expect(appViewButton(page, view)).toHaveClass(/active/);
+    }
+    await appViewButton(page, 'planner').click();
+    await expect(page.locator('#plannerWorkspace')).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath(`planner-khong-catalogue-${viewport.width}x${viewport.height}.png`),
+      fullPage: true,
+    });
+  }
 });
 
 test('mobile có header gọn, điều hướng nhanh Planner và không để khung preset rỗng quá dài', async ({ page }, testInfo) => {
@@ -2573,11 +2768,11 @@ test('mobile có header gọn, điều hướng nhanh Planner và không để k
 
 test('desktop thấp giữ các khung Planner đủ cao và action bar không đè nội dung', async ({ page }) => {
   await page.setViewportSize({ width: 1870, height: 749 });
-  await page.locator('#linksInput').fill([
+  await addPlannerLinks(page, [
     'https://facebook.com/page/posts/layout-height-1',
     'https://facebook.com/page/posts/layout-height-2',
     'https://facebook.com/page/posts/layout-height-3',
-  ].join('\n'));
+  ]);
 
   const layout = await page.evaluate(() => {
     const workspace = document.querySelector('#plannerWorkspace').getBoundingClientRect();
@@ -2666,20 +2861,22 @@ test('imports every scanned Page post in one click and removes imported links', 
 
   await page.locator('#selectAllPagePosts').click();
   await expect(page.locator('#pagePostsDialog')).not.toHaveAttribute('open', '');
-  await expect(page.locator('#linksInput')).toHaveValue(links.join('\n'));
+  await expect(page.locator('#linksInput')).toHaveValue('');
   await expect(page.locator('.link-select-card')).toHaveCount(3);
 
   await page.locator('[data-remove-plan-link-index="1"]').click();
-  await expect(page.locator('#linksInput')).toHaveValue([links[0], links[2]].join('\n'));
+  await expect(page.locator('#linksInput')).toHaveValue('');
   await expect(page.locator('.link-select-card')).toHaveCount(2);
+  await expect(page.locator('.link-select-card').first()).toContainText(links[0]);
+  await expect(page.locator('.link-select-card').nth(1)).toContainText(links[2]);
   await expect(page.locator('#selectedLinkCount')).toContainText('2/2');
 });
 
 test('removing an imported link also repairs assigned flows', async ({ page }) => {
-  await page.locator('#linksInput').fill([
+  await addPlannerLinks(page, [
     'https://facebook.com/page/posts/remove-flow-1',
     'https://facebook.com/page/posts/remove-flow-2',
-  ].join('\n'));
+  ]);
   await openVideoFlow(page);
   await page.locator('#addFlowButton').click();
   await expect(page.locator('.flow-card')).toContainText('2');
@@ -2692,8 +2889,54 @@ test('removing an imported link also repairs assigned flows', async ({ page }) =
   await expect(page.locator('#linksInput')).toHaveValue('');
 });
 
-test('tổng hợp quảng cáo lỗi để người duyệt mở Ads Manager sửa', async ({ page }) => {
+test('tổng hợp quảng cáo lỗi để người duyệt mở Ads Manager sửa', async ({ page }, testInfo) => {
   let requestMethod = '';
+  let notionSyncMethod = '';
+  let workItemDeleteMethod = '';
+  let workItems = [
+    { key: 'linked', review_id: 'a'.repeat(32), meta_campaign_id: '201', meta_status: 'ACTIVE', campaign_brief_name: 'Campaign tin nhắn', flow_label: 'Flow 1' },
+    { key: 'waiting', review_id: 'b'.repeat(32), meta_campaign_id: '', campaign_brief_name: 'Lượt tương tác', flow_label: 'Flow 2', funnel_stage_label: 'Phễu giữa', page_label: 'Khải Hoàn' },
+  ];
+  await page.unroute('**/api/campaign-work-items**');
+  await page.route('**/api/campaign-work-items**', async route => {
+    if (route.request().method() === 'DELETE') {
+      workItemDeleteMethod = 'DELETE';
+      const key = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop());
+      const deleted = workItems.find(item => item.key === key);
+      workItems = workItems.filter(item => item.key !== key);
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, deleted }) });
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ok: true,
+        summary: { total: workItems.length, awaiting_campaign: workItems.filter(item => !item.meta_campaign_id).length, linked: workItems.filter(item => item.meta_campaign_id).length, running: 1, notion_pending: 0 },
+        work_items: workItems,
+      }),
+    });
+  });
+  await page.route('**/api/meta/campaign-tracking', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      ok: true,
+      account_id: 'act_1',
+      summary: { total: 2, running: 1, paused: 1 },
+      campaigns: [
+        { id: '201', name: 'Campaign tin nhắn', objective: 'OUTCOME_ENGAGEMENT', effective_status: 'ACTIVE', meta_status_label: 'Đang chạy', is_running: true, review_id: 'a'.repeat(32), tool_path: `/?view=reviews&review_id=${'a'.repeat(32)}`, ads_manager_url: 'https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=1&selected_campaign_ids=201', updated_time: '2026-09-11T08:00:00+00:00' },
+        { id: '202', name: 'Campaign nhận biết', objective: 'OUTCOME_AWARENESS', effective_status: 'PAUSED', meta_status_label: 'Tạm dừng', is_running: false, review_id: '', tool_path: '/?view=delivery&campaign_id=202', ads_manager_url: 'https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=1&selected_campaign_ids=202', updated_time: '2026-09-11T07:00:00+00:00' },
+      ],
+    }),
+  }));
+  await page.route('**/api/notion/campaign-sync', async route => {
+    notionSyncMethod = route.request().method();
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true, configured: true, created: 1, updated: 0, skipped_paused: 1, synced_at: '2026-09-11T10:00:00+00:00', rows: [] }),
+    });
+  });
   await page.route('**/api/meta/delivery-issues', async route => {
     requestMethod = route.request().method();
     await route.fulfill({
@@ -2711,18 +2954,190 @@ test('tổng hợp quảng cáo lỗi để người duyệt mở Ads Manager s�
       }),
     });
   });
+  await page.route('**/api/meta/campaign-performance**', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      ok: true,
+      campaign: { id: '201', name: 'Campaign tin nhắn' },
+      date_preset: 'last_30d',
+      currency: 'PHP',
+      timezone: 'Asia/Manila',
+      retrieved_at: '2026-09-21T12:00:00+00:00',
+      primary_result: { type: 'lead', label: 'Khách hàng tiềm năng', value: 4, cost: 34.8025 },
+      supporting_results: [{ type: 'onsite_conversion.messaging_conversation_started_7d', label: 'Cuộc trò chuyện bắt đầu', value: 33, cost: 4.218485 }],
+      data_quality: { status: 'sufficient', warnings: [] },
+      summary: { spend: 139.21, reach: 800, impressions: 1000, frequency: 1.25, ctr: 2, cpc: 1.245, date_start: '2026-08-23', date_stop: '2026-09-21', actions: { lead: 4, 'onsite_conversion.messaging_conversation_started_7d': 33 }, cost_per_action: { lead: 34.8025, 'onsite_conversion.messaging_conversation_started_7d': 4.218485 }, primary_result: { type: 'lead', label: 'Khách hàng tiềm năng', value: 4, cost: 34.8025 } },
+      adsets: [{ id: '301', name: 'Khách ấm' }],
+      ads: [{ id: '101', name: 'Ad 1', adset_id: '301' }],
+      adset_insights: [{ adset_id: '301', adset_name: 'Khách ấm', spend: 24.9, impressions: 1000, actions: { 'onsite_conversion.messaging_conversation_started_7d': 1 }, cost_per_action: { 'onsite_conversion.messaging_conversation_started_7d': 24.9 } }],
+      ad_insights: [{ ad_id: '101', ad_name: 'Ad 1', adset_name: 'Khách ấm', spend: 24.9, impressions: 1000, actions: { 'onsite_conversion.messaging_conversation_started_7d': 1 }, cost_per_action: { 'onsite_conversion.messaging_conversation_started_7d': 24.9 } }],
+      breakdowns: {
+        daily: [{ date_start: '2026-09-21', spend: 139.21, impressions: 1000, actions: { lead: 4, 'onsite_conversion.messaging_conversation_started_7d': 33, post_engagement: 111 }, cost_per_action: { lead: 34.8025, 'onsite_conversion.messaging_conversation_started_7d': 4.218485 }, primary_result: { type: 'lead', label: 'Khách hàng tiềm năng', value: 4, cost: 34.8025 } }],
+        age_gender: [{ age: '25-34', gender: 'female', spend: 20, impressions: 800, actions: { 'onsite_conversion.messaging_conversation_started_7d': 1 }, cost_per_action: { 'onsite_conversion.messaging_conversation_started_7d': 20 }, primary_result: { type: 'onsite_conversion.messaging_conversation_started_7d', label: 'Cuộc trò chuyện', value: 1, cost: 20 } }],
+        region: [{ region: 'Bình Thuận', spend: 24.9, impressions: 1000 }],
+        country: [{ country: 'VN', spend: 24.9, impressions: 1000 }],
+        placement: [{ publisher_platform: 'facebook', platform_position: 'feed', spend: 18, impressions: 700 }, { publisher_platform: 'instagram', platform_position: 'story', spend: 6.9, impressions: 300 }],
+        device: [{ impression_device: 'iphone', spend: 24.9, impressions: 1000 }],
+      },
+    }),
+  }));
+
+  await page.route('**/api/meta/ads-analysis**', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      ok: true,
+      date_preset: 'last_30d',
+      summary: {
+        campaigns_found: 1,
+        campaigns_analyzed: 1,
+        campaigns_failed: 0,
+        recommendation_counts: { KEEP_RUNNING: 1, REVIEW_PAUSE: 0, CHECK_DELIVERY: 0, CHECK_REOPEN: 0, REFRESH_CREATIVE: 1, INSUFFICIENT_DATA: 0 },
+      },
+      campaigns: [],
+      warnings: [],
+      recommendations: [
+        { campaign_id: '201', campaign_name: 'Campaign tin nhan', level: 'campaign', object_id: '201', object_name: 'Campaign tin nhan', action: 'KEEP_RUNNING', action_label: 'Tiep tuc theo doi', severity: 'info', message: 'Campaign dang co tin hieu ket qua.', evidence: ['Ket qua: 4'], requires_human_confirmation: true },
+        { campaign_id: '201', campaign_name: 'Campaign tin nhan', level: 'ad', object_id: '101', object_name: 'Ad 1', action: 'REFRESH_CREATIVE', action_label: 'Thu noi dung moi', severity: 'medium', message: 'CTR thap hon quang cao cung nhom.', evidence: ['CTR: 0.5%', 'CTR tot nhat: 2%'], requires_human_confirmation: true },
+      ],
+      disclaimer: 'Tool khong tu bat, tat Meta.',
+    }),
+  }));
 
   await page.locator('[data-app-view="delivery"]').click();
+  await expect(page.locator('#campaignMetaSection')).toBeVisible();
+  await expect(page.locator('#campaignDraftSection')).toBeHidden();
+  await expect(page.locator('#campaignTrackingSummary')).toContainText('1 Campaign thật đang chạy trên Meta');
+  await expect(page.locator('.campaign-tracking-card')).toHaveCount(1);
+  await page.locator('#analyzeAllAdsButton').click();
+  await expect(page.locator('#accountAdsAnalysisStatus')).toContainText('1/1 Campaign');
+  await expect(page.locator('#accountAdsRecommendations')).toContainText('Tiep tuc theo doi');
+  await expect(page.locator('#accountAdsRecommendations')).toContainText('Thu noi dung moi');
+  await expect(page.locator('#accountAdsRecommendations')).toContainText('Ads');
+  await page.locator('#accountAdsAnalysisTitle').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath('account-ads-analysis.png'), fullPage: true });
+  await expect(page.locator('.campaign-tracking-card')).toContainText('Campaign tin nhắn');
+  await page.locator('[data-campaign-section="drafts"]').click();
+  await expect(page.locator('#campaignMetaSection')).toBeHidden();
+  await expect(page.locator('#campaignDraftSection')).toBeVisible();
+  await expect(page.locator('#deliveryIssuesPanel')).toBeHidden();
+  await expect(page.locator('#campaignPlanDrafts')).toBeVisible();
+  await expect(page.locator('#campaignMetaDrafts')).toBeHidden();
+  await expect(page.locator('#campaignMetaErrors')).toBeHidden();
+  await expect(page.locator('#campaignWorkRegisterTitle')).toHaveText('Bản nháp & kế hoạch chưa lên Meta');
+  await expect(page.locator('.campaign-work-item')).toHaveCount(1);
+  await expect(page.locator('.campaign-work-item')).toContainText('Lượt tương tác');
+  await expect(page.locator('.campaign-work-item')).not.toContainText('Campaign tin nhắn');
+  await page.screenshot({ path: testInfo.outputPath('campaign-draft-delete-button.png'), fullPage: true });
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('[data-delete-campaign-draft="waiting"]').click();
+  await expect(page.locator('.campaign-work-item')).toHaveCount(0);
+  await expect(page.locator('#campaignWorkItemsSummary')).toContainText('0 phiếu');
+  expect(workItemDeleteMethod).toBe('DELETE');
+  await page.locator('[data-campaign-draft-view="paused"]').click();
+  await expect(page.locator('#campaignPlanDrafts')).toBeHidden();
+  await expect(page.locator('#campaignMetaDrafts')).toBeVisible();
+  await expect(page.locator('#campaignMetaDraftList')).toContainText('Campaign nhận biết');
+  await expect(page.locator('#campaignMetaDraftList')).not.toContainText('Campaign tin nhắn');
+  await page.locator('[data-campaign-draft-view="errors"]').click();
+  await expect(page.locator('#campaignMetaDrafts')).toBeHidden();
+  await expect(page.locator('#campaignMetaErrors')).toBeVisible();
+  await expect(page.locator('#campaignMetaErrorList')).toContainText('Campaign tin nhắn');
+  await expect(page.locator('#campaignMetaErrorList')).toContainText('1 quảng cáo lỗi');
+  await page.screenshot({ path: testInfo.outputPath('campaign-drafts-categorized.png'), fullPage: true });
+  await page.locator('[data-campaign-section="meta"]').click();
+  await expect(page.locator('#campaignMetaSection')).toBeVisible();
+  await expect(page.locator('#campaignDraftSection')).toBeHidden();
+  await expect(page.locator('#deliveryIssuesPanel')).toBeVisible();
+  await expect(page.locator('#campaignTrackingList [data-campaign-performance="201"]')).toHaveText('Xem số liệu');
+  await page.locator('#campaignTrackingList [data-campaign-performance="201"]').click();
+  await expect(page.locator('#campaignPerformancePanel')).toBeVisible();
+  await expect(page.locator('#campaignPerformanceContent')).toContainText('139,21');
+  await expect(page.locator('#campaignPerformanceStatus')).toContainText('PHP');
+  await expect(page.locator('#campaignPerformanceStatus')).toContainText('Asia/Manila');
+  await expect(page.locator('[data-chart="primary-result"]')).toBeVisible();
+  await expect(page.locator('[data-chart="primary-result"]')).toContainText('Khách hàng tiềm năng');
+  await expect(page.locator('[data-chart="primary-result"]')).toContainText('4');
+  await expect(page.locator('[data-chart="primary-result"]')).not.toContainText('33');
+  await expect(page.locator('[data-chart="primary-result"]')).not.toContainText('111');
+  await expect(page.locator('.campaign-performance-metrics')).toContainText('Cuộc trò chuyện bắt đầu');
+  await expect(page.locator('.campaign-performance-metrics')).toContainText('33');
+  await page.screenshot({ path: testInfo.outputPath('campaign-performance-desktop.png'), fullPage: true });
+  await page.locator('[data-performance-tab="demographics"]').click();
+  await expect(page.locator('.performance-horizontal-chart')).toBeVisible();
+  await expect(page.locator('#campaignPerformanceContent')).toContainText('25-34');
+  await expect(page.locator('#campaignPerformanceContent')).toContainText('Nữ');
+  await page.locator('[data-performance-tab="placements"]').click();
+  await expect(page.locator('.performance-donut')).toBeVisible();
+  await expect(page.locator('.performance-chart-legend')).toContainText('Facebook');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('#campaignPerformancePanel')).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('campaign-performance-mobile.png'), fullPage: true });
+  await expect(page.locator('#campaignNotionStatus')).toContainText('Đã thêm 1');
   await expect(page.locator('#deliverySummary')).toContainText('4');
   await expect(page.locator('.delivery-ad')).toHaveCount(2);
   await expect(page.locator('.delivery-campaign')).toContainText('Campaign tin nhắn');
   await expect(page.locator('.delivery-ad.error')).toContainText('Nội dung vi phạm chính sách');
   await expect(page.locator('.delivery-ad.error a')).toHaveAttribute('href', /adsmanager\.facebook\.com/);
   expect(requestMethod).toBe('GET');
+  expect(notionSyncMethod).toBe('POST');
+  await page.screenshot({ path: testInfo.outputPath('campaign-meta-notion-register.png'), fullPage: true });
 
   await page.locator('[data-delivery-filter="paused"]').click();
   await expect(page.locator('.delivery-ad')).toHaveCount(1);
   await expect(page.locator('.delivery-ad')).toContainText('Ad tạm dừng');
+});
+
+test('link Notion mở đúng campaign hoặc phiếu liên quan trong tool', async ({ page }) => {
+  const reviewId = 'b'.repeat(32);
+  const review = {
+    id: reviewId,
+    status: 'PENDING_REVIEW',
+    submitted_by: 'Content Test',
+    submitted_at: '2026-09-11T08:00:00+00:00',
+    reviewer_note: '',
+    summary: { campaigns_count: 1, adsets_count: 1, ads_count: 1 },
+    tree: [],
+    payload: { links: [], flows: [], plan_note: '' },
+  };
+  await page.route('**/api/meta/campaign-tracking', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      ok: true,
+      account_id: 'act_1',
+      summary: { total: 1, running: 1, paused: 0 },
+      campaigns: [{ id: '201', name: 'Campaign tin nhắn', objective: 'OUTCOME_ENGAGEMENT', effective_status: 'ACTIVE', meta_status_label: 'Đang chạy', is_running: true, review_id: reviewId, tool_path: `/?view=reviews&review_id=${reviewId}`, ads_manager_url: 'https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=1&selected_campaign_ids=201', updated_time: '2026-09-11T08:00:00+00:00' }],
+    }),
+  }));
+  await page.route('**/api/notion/campaign-sync', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ ok: true, configured: true, created: 0, updated: 1, skipped_paused: 0 }),
+  }));
+  await page.route('**/api/meta/delivery-issues', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ ok: true, summary: { scanned: 0, action_required: 0, review: 0, paused: 0 }, items: [] }),
+  }));
+  await page.route('**/api/reviews**', route => {
+    const pathname = new URL(route.request().url()).pathname;
+    const body = pathname === '/api/reviews'
+      ? { ok: true, reviews: [{ ...review, tree: undefined, payload: undefined }] }
+      : { ok: true, review };
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+
+  await page.goto('/?view=delivery&campaign_id=201');
+  await expect(page.locator('#deliveryView')).toBeVisible();
+  await expect(page.locator('[data-campaign-tracking-id="201"]')).toHaveClass(/focused/);
+  await expect(page.locator('[data-campaign-tracking-id="201"] a').first()).toHaveText('Mở phiếu');
+
+  await page.locator('[data-campaign-tracking-id="201"] a').first().click();
+  await expect(page).toHaveURL(new RegExp(`view=reviews.*review_id=${reviewId}`));
+  await expect(page.locator('#reviewView')).toBeVisible();
+  await expect(page.locator('#reviewDetailTitle')).toContainText(reviewId.slice(0, 8));
 });
 
 test('đa Page giữ nhãn xuyên Planner, duyệt, xem trước và vận hành kể cả preview Meta lỗi', async ({ page }, testInfo) => {
@@ -3003,6 +3418,62 @@ test('publish một phần chỉ đưa ads lỗi về Planner để sửa', asyn
   await expect(page.locator('#reviewActions')).toBeHidden();
   await page.locator('#editFailedAdsButton').click();
 
-  await expect(page.locator('#linksInput')).toHaveValue('https://facebook.com/post-failed');
+  await expect(page.locator('#linksInput')).toHaveValue('');
+  await expect(page.locator('.link-select-card')).toHaveCount(1);
+  await expect(page.locator('.link-select-card').first()).toContainText('https://facebook.com/post-failed');
   await expect(page.locator('#flowList .flow-card')).toHaveCount(1);
+});
+
+test('Ads thủ gửi Campaign vào trang Notion tổng hợp rồi gắn Meta đúng flow', async ({ page }, testInfo) => {
+  const reviewId = 'c'.repeat(32);
+  const key = `${reviewId}:1`;
+  const sourceUrl = 'https://app.notion.com/p/noi-dung-tang-2';
+  const review = {
+    id: reviewId, status: 'PENDING_REVIEW', submitted_by: 'Content Test', submitted_at: '2026-09-14T08:00:00+00:00', reviewer_note: '',
+    summary: { campaigns_count: 1, adsets_count: 1, ads_count: 12, pages: [{ page_id: '520', page_name: 'Khai Hoan Skincare' }] },
+    tree: [{ code: 'ENG_BASE', name: 'Tương tác cơ bản', pages: [{ page_id: '520', page_name: 'Khai Hoan Skincare' }], adsets: [{
+      position: 1, code: 'ENG_MESSAGE_CONVERSATIONS', name: 'Tin nhắn khách ấm', conversion_location: 'Ứng dụng nhắn tin', performance_goal: 'Tối đa lượt trò chuyện', audiences: ['Khách ấm'], audience_source: 'Trang Facebook', audience_note: '', placement_note: '', dataset: 'Không dùng', budget: 'Ads thủ đặt', budget_type: '', custom_budget_values: {}, start_time: '', end_time: '', placement: 'Advantage+', content_note: '', ai_note: '', operator_note: '', handoff_status: 'READY_FOR_REVIEW', pages: [{ page_id: '520', page_name: 'Khai Hoan Skincare' }],
+      ads: Array.from({ length: 12 }, (_, index) => ({ position: index + 1, name: `Nội dung tầng 2 · ${index + 1}`, link: `${sourceUrl}-${index + 1}`, source_type: 'notion_view', funnel_stage: 'warm', creative_mode: 'new_creative' })),
+    }] }],
+    payload: { links: [], flows: [], plan_note: '' }, meta_check: { code: 'META_CHECK_NOT_APPLICABLE_NOTION_SOURCE', message: 'Nguồn Notion do Ads thủ triển khai.' },
+  };
+  let item = { key, review_id: reviewId, flow_position: 1, flow_label: 'Flow 1', campaign_brief_name: 'Tương tác cơ bản', adset_name: 'Tin nhắn khách ấm', funnel_stage_label: 'Phễu giữa', page_label: 'Khai Hoan Skincare', source_url: sourceUrl, meta_campaign_id: '', meta_status_label: 'Chưa gắn Campaign', work_status: 'NEW', warnings: [], notion_sync_status: 'PENDING', notion_url: '' };
+  await page.route(`**/api/reviews/${reviewId}`, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, review }) }));
+  await page.route(`**/api/campaign-work-items?review_id=${reviewId}`, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, summary: { total: 1, awaiting_campaign: item.meta_campaign_id ? 0 : 1 }, work_items: [item] }) }));
+  await page.route('**/api/campaign-work-items/sync', async route => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().postDataJSON()).toEqual({ work_item_key: key });
+    item = { ...item, notion_sync_status: 'SYNCED', notion_url: 'https://notion.so/tong-hop-campaign' };
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, configured: true, created: 1, updated: 0 }) });
+  });
+  await page.route(`**/api/campaign-work-items/${encodeURIComponent(key)}/attach`, async route => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().postDataJSON()).toEqual({ campaign_id: '123456789' });
+    item = { ...item, meta_campaign_id: '123456789', meta_campaign_name: 'Campaign Meta tầng 2', meta_status: 'PAUSED', meta_status_label: 'Tạm dừng', work_status: 'TRACKING', ads_manager_url: 'https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=1&selected_campaign_ids=123456789', warnings: [{ code: 'META_PAGE_MISMATCH', severity: 'high', message: 'Campaign đang dùng Page khác Page trên phiếu.' }] };
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, work_item: item, warnings: item.warnings, notion: { configured: true, ok: true } }) });
+  });
+  await page.route(`**/api/campaign-work-items/${encodeURIComponent(key)}/status`, async route => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().postDataJSON()).toEqual({ status: 'DONE' });
+    item = { ...item, work_status: 'DONE', notion_sync_status: 'SYNCED' };
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, work_item: item, notion: { configured: true, ok: true, updated: 1 } }) });
+  });
+
+  await page.goto(`/?view=reviews&review_id=${reviewId}`);
+  await expect(page.getByRole('button', { name: /Gửi qua Notion/ })).toHaveCount(1);
+  await expect(page.locator('.review-campaign-binding').getByRole('button', { name: /Gửi qua Notion/ })).toBeVisible();
+  await expect(page.locator('.review-campaign-notion')).toContainText('1 Campaign · 1 nhóm quảng cáo · 12 quảng cáo · Tin nhắn');
+  await page.getByRole('button', { name: /Gửi qua Notion/ }).click();
+  await expect(page.getByRole('button', { name: /Gửi lại Notion/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Mở trên Notion' })).toHaveAttribute('href', 'https://notion.so/tong-hop-campaign');
+  await expect(page.getByRole('button', { name: 'Gắn Campaign Meta' })).toBeVisible();
+  await page.locator(`[data-campaign-id-input="${key}"]`).fill('123456789');
+  await page.getByRole('button', { name: 'Gắn Campaign Meta' }).click();
+  await expect(page.locator('.review-campaign-binding')).toContainText('Campaign Meta tầng 2');
+  await expect(page.locator('.review-campaign-binding')).toContainText('META_PAGE_MISMATCH');
+  await expect(page.getByRole('button', { name: 'Đã thực hiện xong' })).toBeVisible();
+  await page.getByRole('button', { name: 'Đã thực hiện xong' }).click();
+  await expect(page.locator('.review-campaign-binding')).toContainText('Đã xong');
+  await expect(page.locator('.review-campaign-notion')).toContainText('Đã báo Notion');
+  await page.screenshot({ path: testInfo.outputPath('notion-mot-dong-theo-campaign.png'), fullPage: true });
 });

@@ -13,6 +13,10 @@ PREFLIGHT = ROOT / "scripts" / "server_preflight.ps1"
 SERVICE_WRAPPER = ROOT / "scripts" / "mcp_tunnel_windows_service.py"
 SERVICE_INSTALLER = ROOT / "scripts" / "install_mcp_windows_service.ps1"
 SERVICE_UNINSTALLER = ROOT / "scripts" / "uninstall_mcp_windows_service.ps1"
+AUTOSTART_INSTALLER = ROOT / "scripts" / "install_mcp_autostart.ps1"
+AUTOSTART_TASK = ROOT / "scripts" / "mcp_autostart_task.ps1"
+AUTOSTART_LAUNCHER = ROOT / "scripts" / "mcp_autostart_hidden.vbs"
+E2E_RUNNER = ROOT / "scripts" / "run-e2e.cjs"
 
 
 class ServerDeploymentScriptTests(unittest.TestCase):
@@ -30,6 +34,8 @@ class ServerDeploymentScriptTests(unittest.TestCase):
             "khai-hoan-ads",
             "mcp_server.py",
             "--self-test",
+            "get_meta_campaign_performance",
+            "get_meta_ads_analysis",
             ".web_state",
             "api.openai.com",
             "graph.facebook.com",
@@ -76,8 +82,12 @@ class ServerDeploymentScriptTests(unittest.TestCase):
             )
             (app_root / "mcp_server.py").write_text(
                 "import json\n"
+                "names = ['get_planner_catalog', 'get_planning_context', 'get_funnel_map', "
+                "'send_notion_sources_to_planner', 'submit_planner_review', "
+                "'get_campaign_work_items', 'get_meta_campaign_performance', "
+                "'get_meta_ads_analysis']\n"
                 "print(json.dumps({'initialize': {'result': {'protocolVersion': 'test'}}, "
-                "'tools': {'result': {'tools': [{} for _ in range(19)]}}}))\n",
+                "'tools': {'result': {'tools': [{'name': name} for name in names]}}}))\n",
                 encoding="utf-8",
             )
 
@@ -144,6 +154,37 @@ class ServerDeploymentScriptTests(unittest.TestCase):
             self.assertIn(required, source)
         self.assertNotIn("shell=True", source)
         self.assertNotIn("CONTROL_PLANE_API_KEY =", source)
+
+    def test_user_autostart_keeps_tunnel_and_web_backend_alive_without_visible_terminal(self):
+        installer = AUTOSTART_INSTALLER.read_text(encoding="utf-8")
+        task = AUTOSTART_TASK.read_text(encoding="utf-8")
+        launcher = AUTOSTART_LAUNCHER.read_text(encoding="utf-8")
+
+        for required in (
+            "KhaiHoanAds-MCP-Tunnel",
+            "New-ScheduledTaskTrigger -AtLogOn",
+            "RepetitionInterval",
+            "wscript.exe",
+        ):
+            self.assertIn(required, installer)
+        for required in (
+            "tunnel-client",
+            "web_app.py",
+            "pythonw.exe",
+            "http://127.0.0.1:8000/api/health",
+            "--no-browser",
+        ):
+            self.assertIn(required, task)
+        self.assertIn("shell.Run command, 0, False", launcher)
+        self.assertNotIn("Stop-Process", task)
+
+    def test_e2e_runner_isolates_campaign_register_and_disables_real_notion_sync(self):
+        source = E2E_RUNNER.read_text(encoding="utf-8")
+
+        self.assertIn("CAMPAIGN_TRACKING_STORE", source)
+        self.assertIn("campaign_work_items.json", source)
+        self.assertIn("NOTION_CAMPAIGN_DATA_SOURCE_ID: ''", source)
+        self.assertIn("NOTION_CAMPAIGN_DATABASE_ID: ''", source)
 
     def test_service_installer_uses_program_data_secret_file_and_recovery(self):
         self.assertTrue(SERVICE_INSTALLER.exists(), "Thiếu script cài Windows Service")

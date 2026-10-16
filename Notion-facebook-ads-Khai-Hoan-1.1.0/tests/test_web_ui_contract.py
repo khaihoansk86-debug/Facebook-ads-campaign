@@ -38,13 +38,19 @@ class WebUiContractTests(unittest.TestCase):
         self.assertIn('id="aiNoteInput"', self.html)
         self.assertIn('id="operatorNoteInput"', self.html)
         self.assertIn('id="handoffStatusSelect"', self.html)
-        self.assertIn("version:4", self.javascript)
-        self.assertIn("[1,2,3,4].includes(saved.version)", self.javascript)
+        self.assertIn("version:6", self.javascript)
+        self.assertIn("[1,2,3,4,5,6].includes(saved.version)", self.javascript)
         self.assertIn("plan_note", self.javascript)
         self.assertIn("handoff_status", self.javascript)
         self.assertIn("link_metadata", self.javascript)
         self.assertIn("flow-notes", self.styles)
         self.assertIn("review-plan-note", self.styles)
+
+    def test_facebook_links_are_committed_from_a_clear_single_entry_field(self):
+        self.assertIn('id="addLinkButton"', self.html)
+        self.assertIn("nhấn Enter để thêm", self.html)
+        self.assertIn("commitPlannerLinkInput", self.javascript)
+        self.assertIn("state.facebookLinks", self.javascript)
 
     def test_ai_workflow_uses_gpt_mcp_bridge_instead_of_inline_copilot(self):
         self.assertNotIn('id="openAiBridgeButton"', self.html)
@@ -144,6 +150,32 @@ class WebUiContractTests(unittest.TestCase):
         self.assertIn("Cách tối ưu gợi ý", self.html)
         self.assertIn("Mẫu brief", self.html)
         self.assertIn("preset-brief-kind", self.javascript)
+
+    def test_planner_keeps_facebook_input_and_hands_notion_directly_through_mcp(self):
+        self.assertIn('id="facebookContentPanel"', self.html)
+        self.assertNotIn('data-content-input-mode="notion"', self.html)
+        self.assertNotIn('id="notionContentPanel"', self.html)
+        self.assertNotIn('id="notionSourceUrl"', self.html)
+        self.assertNotIn('id="addNotionSourceButton"', self.html)
+        self.assertIn("Nội dung Notion được GPT/MCP giao thẳng sang Bàn giao Ads thủ", self.html)
+        self.assertIn("content_refs", self.javascript)
+        self.assertIn("content_ref_ids", self.javascript)
+        self.assertIn("Nguồn Notion", self.javascript)
+        self.assertNotIn("startNotionInboxPolling()", self.javascript)
+
+    def test_planner_brief_columns_share_aligned_control_rows(self):
+        self.assertIn('class="planner-preset-control"', self.html)
+        self.assertIn('class="planner-preset-label-row"', self.html)
+        self.assertIn('for="audienceSelect"', self.html)
+        self.assertIn('id="audiencePresetHelp"', self.html)
+        self.assertIn(".planner-preset-control{display:grid;grid-template-rows:22px 44px 44px", self.styles)
+
+    def test_planner_schedule_columns_share_aligned_control_rows(self):
+        self.assertEqual(self.html.count('class="planner-schedule-field"'), 3)
+        self.assertIn('class="planner-schedule-field" id="endTimeField"', self.html)
+        self.assertIn('class="planner-schedule-label-row"', self.html)
+        self.assertIn('for="startTime"', self.html)
+        self.assertIn(".planner-schedule-field{display:grid;grid-template-rows:22px 44px minmax(36px,auto)", self.styles)
         self.assertIn("Thiết lập tham khảo", self.html)
         self.assertIn("work-order-progress", self.styles)
         self.assertIn("planner-core-note", self.styles)
@@ -170,6 +202,13 @@ class WebUiContractTests(unittest.TestCase):
         self.assertIn("function presetOriginKind", self.javascript)
         self.assertIn("Không tìm thấy mẫu brief phù hợp", self.javascript)
         self.assertIn("preset-library-tools", self.styles)
+        self.assertIn("preset-meta-group", self.javascript)
+        self.assertIn("preset-meta-group", self.styles)
+        self.assertIn("Mẫu đồng bộ từ Meta", self.javascript)
+        self.assertIn("Có tài sản Meta", self.html)
+        self.assertIn("preset-meta-asset-badge", self.javascript)
+        self.assertIn("preset-meta-asset-badge", self.styles)
+        self.assertIn("meta_asset", self.javascript)
 
     def test_preset_brief_is_handoff_focused(self):
         self.assertIn("Chọn mẫu bắt đầu", self.javascript)
@@ -188,6 +227,9 @@ class WebUiContractTests(unittest.TestCase):
         self.assertIn("Đang chạy trên Meta", self.javascript)
         self.assertIn("Suy đoán từ mục tiêu chiến dịch", self.javascript)
         self.assertIn("funnelWarningsHtml", self.javascript)
+        self.assertIn("funnelOverviewCardHtml", self.javascript)
+        self.assertIn("data-funnel-back-list", self.javascript)
+        self.assertIn("data-funnel-search", self.javascript)
         self.assertIn("matchingFunnelAdset", self.javascript)
         self.assertIn("startFunnelStage", self.javascript)
         self.assertIn("unknownItems.length?", self.javascript)
@@ -197,28 +239,18 @@ class WebUiContractTests(unittest.TestCase):
         self.assertIn('id="cancelPresetEditButton"', self.html)
         self.assertIn("presetEditMode", self.javascript)
         self.assertIn("applyPresetEditMode", self.javascript)
-        self.assertIn("Bấm “Sửa bundle” trước khi thay đổi", self.javascript)
+        self.assertIn("Bấm “Sửa mẫu brief” trước khi thay đổi", self.javascript)
         self.assertIn("preset-view-mode", self.styles)
         self.assertIn("preset-edit-mode", self.styles)
 
-    def test_catalogue_is_a_complete_review_first_frontend_workspace(self):
-        self.assertIn('data-app-view="catalogues"', self.html)
-        self.assertIn('id="catalogueView"', self.html)
-        self.assertIn('id="toolCatalogueList"', self.html)
-        self.assertIn('id="metaCatalogueList"', self.html)
-        self.assertIn('id="catalogueFormDialog"', self.html)
-        self.assertIn('id="catalogueProductDialog"', self.html)
-        self.assertIn('id="catalogueMediaInput"', self.html)
-        self.assertIn('id="submitCatalogueButton"', self.html)
-        self.assertIn('id="approveCatalogueButton"', self.html)
-        self.assertIn('id="syncCatalogueButton"', self.html)
-        self.assertIn("library=!planner&&!reviews&&!delivery&&!funnel&&!catalogues", self.javascript)
-        self.assertIn("api('/api/catalogues/workspace')", self.javascript)
-        self.assertIn("data-adopt-meta-catalogue", self.javascript)
-        self.assertIn("asset.deletion_locked?'disabled", self.javascript)
-        service = (ROOT / "ads_core" / "catalogue_service.py").read_text(encoding="utf-8")
-        self.assertIn("Catalogue đã thay đổi sau khi duyệt", service)
-        self.assertIn(".planner>.catalogue-view{grid-column:1/-1", self.styles)
+    def test_catalogue_feature_is_removed_from_the_product(self):
+        self.assertNotIn('data-app-view="catalogues"', self.html)
+        self.assertNotIn('id="catalogueView"', self.html)
+        self.assertNotIn('id="catalogueFormDialog"', self.html)
+        self.assertNotIn("/api/catalogues", self.javascript)
+        self.assertNotIn("catalogueWorkspace", self.javascript)
+        self.assertNotIn(".catalogue-view", self.styles)
+        self.assertFalse((ROOT / "ads_core" / "catalogue_service.py").exists())
 
     def test_audience_library_uses_meta_like_controls_and_suggestions(self):
         self.assertIn("Đối tượng tùy chỉnh", self.javascript)
@@ -355,6 +387,60 @@ class WebUiContractTests(unittest.TestCase):
         self.assertIn("api('/api/meta/delivery-issues')", self.javascript)
         self.assertNotIn("Cần đăng nhập người duyệt để đọc lỗi quảng cáo", self.javascript)
 
+    def test_campaign_tracking_is_a_simple_notion_backed_operational_register(self):
+        self.assertIn('data-campaign-section="meta"', self.html)
+        self.assertIn('data-campaign-section="drafts"', self.html)
+        self.assertIn('id="campaignMetaSection"', self.html)
+        self.assertIn('id="campaignDraftSection"', self.html)
+        self.assertIn('data-campaign-draft-view="plans"', self.html)
+        self.assertIn('data-campaign-draft-view="paused"', self.html)
+        self.assertIn('data-campaign-draft-view="errors"', self.html)
+        self.assertIn('id="campaignPlanDrafts"', self.html)
+        self.assertIn('id="campaignMetaDrafts"', self.html)
+        self.assertIn('id="campaignMetaErrors"', self.html)
+        self.assertIn('id="deliveryIssuesPanel"', self.html)
+        self.assertIn('id="campaignTrackingSummary"', self.html)
+        self.assertIn('id="campaignTrackingList"', self.html)
+        self.assertIn('id="campaignNotionStatus"', self.html)
+        self.assertIn('id="campaignPerformancePanel"', self.html)
+        self.assertIn('id="accountAdsAnalysisTitle"', self.html)
+        self.assertIn('id="analyzeAllAdsButton"', self.html)
+        self.assertIn('id="accountAdsRecommendations"', self.html)
+        self.assertIn('data-performance-tab="demographics"', self.html)
+        self.assertIn('data-performance-tab="geography"', self.html)
+        self.assertIn("Campaign thật trên Meta", self.html)
+        self.assertIn("Bản nháp &amp; kế hoạch chưa lên Meta", self.html)
+        self.assertIn("/api/meta/campaign-tracking", self.javascript)
+        self.assertIn("/api/meta/campaign-performance", self.javascript)
+        self.assertIn("/api/meta/ads-analysis", self.javascript)
+        self.assertIn("Ads thủ xác nhận trước khi thay đổi trên Meta", self.javascript)
+        self.assertIn("/api/notion/campaign-sync", self.javascript)
+        self.assertIn("data-delete-campaign-draft", self.javascript)
+        self.assertIn("method:'DELETE'", self.javascript)
+        self.assertIn("Không xóa Campaign, nhóm quảng cáo hoặc quảng cáo trên Meta", self.javascript)
+        self.assertIn("filter(item=>!item.meta_campaign_id)", self.javascript)
+        self.assertIn("Xem số liệu", self.javascript)
+        self.assertIn("Mở phiếu", self.javascript)
+        self.assertIn("Mở Ads Manager", self.javascript)
+        self.assertIn("campaign-tracking-list", self.styles)
+        self.assertIn("account-ads-analysis", self.styles)
+        self.assertIn("campaign-section-tabs", self.styles)
+        self.assertIn("campaign-draft-tabs", self.styles)
+        self.assertIn("PLANNER_PUBLIC_BASE_URL", (ROOT / ".env.example").read_text(encoding="utf-8"))
+
+    def test_campaign_work_items_can_be_linked_from_each_review_flow(self):
+        self.assertIn('id="campaignWorkItems"', self.html)
+        self.assertIn("/api/campaign-work-items", self.javascript)
+        self.assertIn("Gắn Campaign Meta", self.javascript)
+        self.assertIn("data-attach-campaign", self.javascript)
+        self.assertIn("Mở nội dung", self.javascript)
+        self.assertIn("Gửi qua Notion", self.javascript)
+        self.assertIn("Gửi lại Notion", self.javascript)
+        self.assertIn("Mở trên Notion", self.javascript)
+        self.assertIn("data-sync-notion", self.javascript)
+        self.assertIn("campaign-work-item", self.styles)
+        self.assertIn("host==='app.notion.com'", self.javascript)
+
 
     def test_planner_modes_are_advisory_and_live_context_only(self):
         for mode in ("free", "funnel", "source"):
@@ -363,9 +449,65 @@ class WebUiContractTests(unittest.TestCase):
         self.assertIn("planner_mode:state.plannerMode", self.javascript)
         self.assertIn("Bỏ lọc, xem tất cả", self.javascript)
         self.assertIn("Người đã xem video", self.javascript)
-        self.assertIn("Từ catalogue", self.javascript)
+        self.assertNotIn("Từ catalogue", self.javascript)
         review_payload = self.javascript.split("function payload(){", 1)[1].split("}", 1)[0]
         self.assertNotIn("planner_mode", review_payload)
+
+    def test_navigation_separates_three_planner_modes_from_support_views(self):
+        main_nav = self.html.split('<nav class="app-nav"', 1)[1].split("</nav>", 1)[0]
+        subnav = self.html.split('<nav class="app-subnav"', 1)[1].split("</nav>", 1)[0]
+
+        self.assertEqual(main_nav.count('class="app-nav-item'), 3)
+        self.assertIn('data-app-view="planner"', main_nav)
+        self.assertNotIn('data-app-view="funnel"', main_nav)
+        self.assertIn('data-app-view="funnel">Toàn cảnh phễu', subnav)
+        self.assertIn("Thư viện hỗ trợ", subnav)
+        self.assertEqual(self.html.count('data-planner-mode="'), 3)
+        self.assertIn("✓ Đang dùng", self.html)
+        self.assertIn(
+            "const BRIEF_GROUP_VIEWS=['planner','funnel','audiences','placements','budgets']",
+            self.javascript,
+        )
+
+    def test_source_mode_uses_explicit_audience_metadata_and_actionable_steps(self):
+        self.assertIn("plannerSourceAudience:''", self.javascript)
+        self.assertIn("data-planner-source-audience", self.javascript)
+        self.assertIn("data-planner-source-campaign", self.javascript)
+        self.assertIn("Sẵn sàng sử dụng", self.javascript)
+        self.assertIn(
+            "Chưa gắn tệp Meta — Ads thủ cần gắn đúng tệp trước khi chạy.",
+            self.javascript,
+        )
+        self.assertIn(
+            "Đây là gợi ý để lập phiếu nhanh, không phải giới hạn thiết lập của Meta.",
+            self.javascript,
+        )
+        source_matcher = self.javascript.split(
+            "function plannerSourceMatchesAudience", 1
+        )[1].split("function plannerSourceMatchesAdset", 1)[0]
+        self.assertIn("'Nguồn đối tượng'", source_matcher)
+        self.assertIn("metaTranslation", source_matcher)
+        self.assertNotIn("Object.values", source_matcher)
+
+    def test_meta_audience_register_is_read_only_and_can_fill_an_editable_brief(self):
+        self.assertIn("data-meta-audience-id", self.javascript)
+        self.assertIn("Dùng tệp này trong brief", self.javascript)
+        self.assertIn("useMetaAudienceInBrief", self.javascript)
+        self.assertIn("Tool dùng trực tiếp ID này", self.javascript)
+        self.assertIn("Quy chuẩn đặt tên cho Ads thủ", self.javascript)
+        self.assertIn("[PAGE] | [NGUỒN] | [HÀNH VI] | [THỜI GIAN]", self.javascript)
+        self.assertIn("Sao chép tên gợi ý", self.javascript)
+        self.assertIn("audienceNamingSuggestion", self.javascript)
+        self.assertIn("Bản Meta gốc chỉ đọc", self.javascript)
+
+    def test_audience_library_separates_working_and_meta_folders(self):
+        self.assertIn('id="audienceLibraryFolders"', self.html)
+        self.assertIn('data-audience-library-folder="working"', self.html)
+        self.assertIn('data-audience-library-folder="meta"', self.html)
+        self.assertIn('id="presetLibraryTools"', self.html)
+        self.assertIn("audienceLibraryFolder:'working'", self.javascript)
+        self.assertIn("data-audience-library-folder", self.javascript)
+        self.assertIn("Tệp đã có trên Meta", self.html)
 
     def test_planner_mode_panel_is_outside_workspace_and_follows_planner_visibility(self):
         panel_start = self.html.index('<section class="planner-mode-panel panel"')
@@ -386,7 +528,6 @@ class WebUiContractTests(unittest.TestCase):
         self.assertIn("scrollActiveAppNavItem", self.javascript)
         self.assertIn("overflow-wrap:anywhere", self.styles)
         self.assertIn(".delivery-panel", self.styles)
-        self.assertIn(".catalogue-empty-detail", self.styles)
 
     def test_mobile_navigation_and_compact_empty_states_have_contract_guards(self):
         self.assertIn('class="app-nav-frame"', self.html)
@@ -398,7 +539,7 @@ class WebUiContractTests(unittest.TestCase):
         self.assertIn("scrollPlannerPanelIntoView", self.javascript)
         self.assertIn(".preset-editor:has(#emptyPresetEditor:not(.hidden))", self.styles)
         self.assertIn(".ai-bridge-bar{display:none!important}", self.styles)
-        self.assertIn(".planner-mode-heading>div:first-child{display:none}", self.styles)
+        self.assertIn(".planner-mode-heading>div:first-child{display:grid;", self.styles)
 
     def test_funnel_blueprint_is_draft_only_and_writes_exclusions_to_operator_note(self):
         self.assertIn("Dựng phễu từ mẫu", self.javascript)

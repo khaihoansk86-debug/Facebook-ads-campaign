@@ -59,6 +59,7 @@ def _snapshot(payload: dict[str, Any]) -> dict[str, Any]:
     links = deepcopy(payload.get("links") or [])
     return {
         "links": links,
+        "content_refs": deepcopy(payload.get("content_refs") or []),
         "flows": deepcopy(payload.get("flows") or []),
         "ad_name": str(payload.get("ad_name") or "").strip(),
         "plan_note": str(payload.get("plan_note") or "").strip(),
@@ -127,11 +128,30 @@ def _build_tree(plan: dict[str, Any], link_metadata: dict[str, dict[str, str]] |
                         "position": index,
                         "name": f"Bài {index}",
                         "link": link,
+                        "source_type": "facebook_post",
                         "page_id": metadata.get(link, {}).get("page_id", ""),
                         "page_name": metadata.get(link, {}).get("page_name", ""),
                         "creative_mode": flow["creative_mode"],
                     }
                     for index, link in enumerate(flow["links"], start=1)
+                ]
+                + [
+                    {
+                        "position": len(flow["links"]) + index,
+                        "name": ref["name"],
+                        "link": ref["url"],
+                        "source_type": ref.get("type") or "notion_view",
+                        "source_id": ref["id"],
+                        "source_url": ref.get("source_url", ""),
+                        "source_name": ref.get("source_name", ""),
+                        "summary": ref.get("summary", ""),
+                        "scope_note": ref.get("scope_note", ""),
+                        "funnel_stage": ref.get("funnel_stage", "unknown"),
+                        "page_id": ref.get("page_id", ""),
+                        "page_name": ref.get("page_name", ""),
+                        "creative_mode": "new_creative",
+                    }
+                    for index, ref in enumerate(flow.get("content_refs") or [], start=1)
                 ],
             }
         )
@@ -212,6 +232,11 @@ def _run_meta_check(
     snapshot: dict[str, Any],
     meta_preview_func: Callable[[dict[str, Any]], dict[str, Any]] | None,
 ) -> dict[str, Any]:
+    if snapshot.get("content_refs"):
+        return meta_check_unavailable(
+            "Phiếu dùng bài Notion do người dùng đã chọn để Ads thủ hoàn thiện creative; không gọi Meta resolver hoặc creative preview.",
+            code="META_CHECK_NOT_APPLICABLE_NOTION_SOURCE",
+        )
     if meta_preview_func is None:
         return meta_check_unavailable(
             "Chưa chạy kiểm tra Meta dry-run ở kênh gửi này.",

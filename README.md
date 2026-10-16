@@ -8,7 +8,7 @@ Tài liệu này là điểm bắt đầu chính thức để con người và A
 
 Giao diện Ads Manager đi theo ba cấp và có nhiều lựa chọn kỹ thuật. Khi cần xử lý hàng chục hoặc hàng trăm bài, nhân viên Content khó thao tác nhanh và dễ tạo sai cấu trúc. Công cụ này gom nghiệp vụ thành một luồng dễ giao việc:
 
-1. Tìm bài Page theo khoảng ngày hoặc dán nhiều link bài viết.
+1. Chọn nguồn nội dung: tìm bài Page theo khoảng ngày/dán link Facebook, hoặc để GPT đọc một folder/view Notion rồi gửi từng bài vào Planner.
 2. Xem nhanh creative: hình đại diện, nội dung và loại media.
 3. Chọn một hoặc nhiều link rồi áp dụng cùng một “flow” quảng cáo.
 4. Chọn mục tiêu, vị trí chuyển đổi, mục tiêu hiệu quả, tệp đối tượng, ngân sách, lịch và vị trí quảng cáo.
@@ -94,13 +94,13 @@ Workspace có hai sản phẩm:
 ## 6. Luồng dữ liệu chính
 
 ```text
-Facebook Page links / Page posts theo ngày
-                  │
-                  ▼
-        Creative preview qua backend
-                  │
-                  ▼
- Content chọn nhiều link + cấu hình một flow
+Facebook Page links / Page posts     Folder/view nội dung Notion
+             │                                  │
+             ▼                                  ▼
+ Creative preview qua backend       Link nguồn + tầng + phạm vi bàn giao
+             └──────────────┬───────────────────┘
+                            ▼
+              Content cấu hình một flow
                   │
                   ▼
  planner_service validate và dựng cây kế hoạch
@@ -113,6 +113,8 @@ Facebook Page links / Page posts theo ngày
 ```
 
 Một flow có thể áp dụng cho nhiều link. Các link cùng mục tiêu, campaign đích, đối tượng, vị trí chuyển đổi, mục tiêu hiệu quả, ngân sách/lịch và placement có thể nằm chung một ad set. Tool không ép mỗi ad thành một ad set riêng.
+
+Planner web chỉ nhập **Bài Facebook** đã đăng và vẫn giữ nút lấy bài từ Page. Với nội dung Notion đã tổ chức theo tầng, GPT dùng Notion connector đọc folder/database/view, đưa link từng bài vào `content_refs`, preview rồi tạo thẳng phiếu **Mới giao** sau khi người dùng đồng ý. Tool không gọi Meta creative resolver cho URL Notion và không đặt chúng vào hàng chờ Planner.
 
 ## 7. Phiếu bàn giao và dữ liệu publish cũ
 
@@ -149,9 +151,10 @@ Không có endpoint ghi Meta trực tiếp từ payload mới của trình duy�
 ## 9. Tính năng hiện có
 
 - Lấy bài Page theo khoảng ngày và nhập tất cả vào Planner.
+- Planner web nhập bài Facebook; nguồn Notion do GPT đọc, phân tích và gửi thẳng thành phiếu bàn giao qua MCP, vẫn giữ link từng bài và link nguồn cha để Ads thủ đối chiếu.
 - ChatGPT/Codex qua MCP đọc ngữ cảnh Planner, creative, catalog, phễu và kiến thức đã duyệt để đề xuất hoặc lập phiếu giao việc.
 - Backend Gemini vẫn còn để tương thích với API cũ và phân tích creative khi được gọi từ tích hợp cũ; frontend không còn khung Copilot Gemini.
-- MCP Planner dùng chung service và `.web_state` với web; cung cấp 19 tool để đọc dữ liệu, quản lý preset, dry-run và gửi phiếu. MCP không publish, duyệt, bật hoặc xóa quảng cáo Meta.
+- MCP Planner dùng chung service và `.web_state` với web; cung cấp 26 tool để đọc dữ liệu, quản lý preset, dry-run, gửi phiếu, gắn Campaign ID theo flow, đọc hiệu quả Campaign và đồng bộ sổ Campaign. MCP không publish, duyệt, bật hoặc xóa quảng cáo Meta.
 - MCP có transport static cho LAN và nền OAuth cho HTTPS/ChatGPT app; bộ skill Meta Ads đã duyệt được phát hành qua MCP với SHA-256 để ChatGPT nhập thành snapshot đồng bộ.
 - Dán nhiều link, chọn tất cả/chọn từng bài, xóa link và tự sửa các flow liên quan.
 - Preview creative gồm Page, nội dung rút gọn, thumbnail và loại media.
@@ -163,6 +166,7 @@ Không có endpoint ghi Meta trực tiếp từ payload mới của trình duy�
 - Thư viện preset đối tượng, ngân sách, dataset và placement có thể tạo, sửa hoặc xóa có xác nhận. Ba tab preset có tìm kiếm theo tên/mã/mô tả và lọc nhanh theo nguồn **Mẫu chuẩn của tool**, **Đồng bộ từ Meta**, **Người dùng tạo**; bộ lọc chỉ đổi danh sách hiển thị, không đổi dữ liệu hay chi tiết đang mở. Bundle đã lưu luôn mở ở chế độ xem an toàn; người dùng phải bấm **Sửa bundle** mới có thể thay đổi từng thành phần, sau đó chọn **Lưu thay đổi** hoặc **Hủy sửa**. Nút xóa chỉ hiện trong màn hình chi tiết để danh sách dễ quét; mẫu chỉ đọc vẫn không thể sửa/xóa. Placement bắt buộc có thiết bị, nền tảng và vị trí; ghi chú Android/iOS là tùy chọn, để trống nghĩa là không giới hạn riêng hệ điều hành. Ngân sách chỉ hiện ô tiền đúng với loại ngày/trọn đời và luôn hiển thị tiền tệ của tài khoản quảng cáo. Tóm tắt placement/ngân sách luôn được dựng từ thông tin chi tiết, không dùng mô tả AI làm nguồn chuẩn.
 - Custom Audience cho Content chọn một nguồn trong hai nhóm `Nguồn của bạn` / `Nguồn trên Meta`, rồi viết note bàn giao bằng ngôn ngữ tự nhiên. Riêng nguồn **Trang web**, Pixel/Dataset bắt buộc lấy trực tiếp từ đúng ad account. Form preset không ghi trực tiếp lên Meta; Ads thủ chủ động tạo/chọn Custom Audience theo brief. Preset cũ đã gắn ID Meta vẫn dùng lại được.
 - Cây phiếu bàn giao Campaign → Ad set → Ads.
+- Mỗi flow được ghi thành một dòng công việc bền vững; Notion lỗi không làm mất phiếu. Sau khi Ads thủ tạo Campaign, tool chỉ GET Meta để kiểm tra tài khoản, Page, objective, trạng thái và số liệu rồi cập nhật lại Notion.
 - Trình biên dịch Meta có phiên bản nằm giữa Planner/AI và lớp ghi Meta: dịch ngôn ngữ tool thành IR, đối chiếu objective, performance goal, optimization goal, billing event, destination và template thật. Review chỉ mở nút duyệt/publish khi compiler đạt; lỗi dịch không phát sinh lệnh ghi Meta.
 - Publish an toàn `PAUSED`, ledger chống trùng và báo kết quả từng ad.
 - Sau khi publish, mở toàn bộ Ads thành công trong một tab Ads Manager để kiểm tra và bật theo lô.
@@ -254,7 +258,7 @@ $env:LIVE_META_TEST='1'
 node node_modules/@playwright/test/cli.js test tests/e2e/planner.live.spec.js --project='máy tính'
 ```
 
-Mốc kiểm chứng gần nhất (08/09/2026): 342 unit/API/UI-contract tests passed; Playwright đạt 120 tests desktop/mobile, 4 live tests được skip mặc định. Luồng ghi chú/bàn giao, MCP live context, runtime bundle overlay, phễu, Catalogue, không tràn ngang và delivery diagnostics đều nằm trong bộ hồi quy.
+Luồng ghi chú/bàn giao, MCP live context, runtime bundle overlay, phễu, không tràn ngang và chẩn đoán phân phối đều nằm trong bộ hồi quy. Nghiệp vụ Catalogue đã được loại khỏi phạm vi sản phẩm vì Khải Hoàn không triển khai bán hàng qua Facebook.
 
 ## 15. Dữ liệu runtime và xử lý sự cố
 

@@ -25,6 +25,8 @@ HANDOFF_STATUSES = {
     "NEEDS_CHANGES",
     "CONFIRMED",
 }
+CONTENT_REF_TYPES = {"notion_view", "notion_page"}
+FUNNEL_STAGES = {"cold", "warm", "hot", "unknown"}
 
 
 @dataclass(frozen=True)
@@ -90,6 +92,80 @@ def _clean_links(raw_links: Any) -> list[str]:
         if link not in links:
             links.append(link)
     return links
+
+
+def _clean_content_refs(raw_refs: Any) -> list[dict[str, str]]:
+    if raw_refs in (None, ""):
+        return []
+    if not isinstance(raw_refs, list):
+        raise PlannerValidationError("Danh sách nguồn nội dung Notion không hợp lệ.")
+    refs: list[dict[str, str]] = []
+    seen_ids: set[str] = set()
+    for position, raw in enumerate(raw_refs, start=1):
+        if not isinstance(raw, dict):
+            raise PlannerValidationError(f"Nguồn Notion {position} không hợp lệ.")
+        ref_type = str(raw.get("type") or "").strip().lower()
+        if ref_type not in CONTENT_REF_TYPES:
+            raise PlannerValidationError(f"Nguồn nội dung {position} phải là link view hoặc bài Notion.")
+        ref_id = str(raw.get("id") or "").strip()[:80]
+        if not ref_id:
+            raise PlannerValidationError(f"Nguồn Notion {position} thiếu mã tham chiếu.")
+        if ref_id in seen_ids:
+            raise PlannerValidationError(f"Mã nguồn Notion bị trùng: {ref_id}")
+        url = str(raw.get("url") or "").strip()
+        parsed = urlparse(url)
+        hostname = (parsed.hostname or "").lower()
+        if (
+            len(url) > 2048
+            or parsed.scheme != "https"
+            or not (
+                hostname == "notion.so"
+                or hostname.endswith(".notion.so")
+                or hostname == "notion.site"
+                or hostname.endswith(".notion.site")
+                or hostname == "app.notion.com"
+            )
+        ):
+            raise PlannerValidationError(f"Link nguồn Notion không hợp lệ: {url or 'chưa nhập'}")
+        funnel_stage = str(raw.get("funnel_stage") or "unknown").strip().lower()
+        if funnel_stage not in FUNNEL_STAGES:
+            raise PlannerValidationError(f"Tầng phễu của nguồn Notion {ref_id} không hợp lệ.")
+        source_url = str(raw.get("source_url") or "").strip()
+        if source_url:
+            source_parsed = urlparse(source_url)
+            source_hostname = (source_parsed.hostname or "").lower()
+            if (
+                len(source_url) > 2048
+                or source_parsed.scheme != "https"
+                or not (
+                    source_hostname == "notion.so"
+                    or source_hostname.endswith(".notion.so")
+                    or source_hostname == "notion.site"
+                    or source_hostname.endswith(".notion.site")
+                    or source_hostname == "app.notion.com"
+                )
+            ):
+                raise PlannerValidationError(f"Link nguồn cha Notion không hợp lệ: {source_url}")
+        seen_ids.add(ref_id)
+        refs.append(
+            {
+                "type": ref_type,
+                "id": ref_id,
+                "url": url,
+                "name": str(raw.get("name") or "Nguồn nội dung Notion").strip()[:200]
+                or "Nguồn nội dung Notion",
+                "page_id": str(raw.get("page_id") or "").strip()[:80],
+                "page_name": str(raw.get("page_name") or "").strip()[:160],
+                "funnel_stage": funnel_stage,
+                "scope_note": str(raw.get("scope_note") or "").strip()[:1000],
+                "source_url": source_url,
+                "source_name": str(raw.get("source_name") or "").strip()[:200],
+                "summary": str(raw.get("summary") or "").strip()[:1000],
+            }
+        )
+    if len(refs) > 100:
+        raise PlannerValidationError("Mỗi kế hoạch chỉ được có tối đa 100 nguồn Notion.")
+    return refs
 
 
 def _clean_note(raw_value: Any, label: str, max_length: int) -> str:
@@ -313,6 +389,43 @@ def _flow_details(flow: dict[str, Any], catalog_index: CatalogIndex) -> dict[str
     }
 
 
+def _audience_meta_asset_metadata(entry: dict[str, Any], *, synced_from_meta: bool = False) -> dict[str, str]:
+    values = entry.get("notionValues") if isinstance(entry.get("notionValues"), dict) else {}
+    reference_fields = (
+        (("Đối tượng tuỳ chỉnh", "Đối tượng tùy chỉnh"), "Đối tượng tùy chỉnh"),
+        (("Đối tượng tương tự",), "Đối tượng tương tự"),
+        (("Pixel/Dataset Meta",), "Pixel/Dataset"),
+        (("Loại trừ đối tượng",), "Tệp loại trừ"),
+    )
+    linked_types: list[str] = []
+    for keys, label in reference_fields:
+        if any(re.match(r"^\d{5,20}:", str(values.get(key) or "").strip()) for key in keys):
+            linked_types.append(label)
+    if synced_from_meta and not linked_types:
+        linked_types.append("Đồng bộ từ Meta")
+    if linked_types:
+        return {
+            "metaAssetState": "linked",
+            "metaAssetLabel": "Có tài sản Meta",
+            "metaAssetDetails": " · ".join(dict.fromkeys(linked_types)),
+        }
+    audience_type = str(values.get("Loại tệp đối tượng") or "").strip()
+    source = str(values.get("Nguồn đối tượng") or "").strip()
+    needs_meta_asset = audience_type in {"Đối tượng tùy chỉnh", "Đối tượng tương tự"} or bool(source)
+    if needs_meta_asset:
+        detail = f"Nguồn {source} chưa có ID tài sản" if source else "Chưa có ID tài sản trong thiết lập"
+        return {
+            "metaAssetState": "pending",
+            "metaAssetLabel": "Chưa gắn tài sản Meta",
+            "metaAssetDetails": detail,
+        }
+    return {
+        "metaAssetState": "none",
+        "metaAssetLabel": "Không dùng tài sản Meta",
+        "metaAssetDetails": "",
+    }
+
+
 def public_catalog(catalog: dict[str, Any] | None = None) -> dict[str, Any]:
     source = catalog or load_planner_bundles()
     static = load_planner_bundles(PLANNER_BUNDLES_PATH, runtime_path=Path("__missing_runtime_overlay__"))
@@ -356,6 +469,13 @@ def public_catalog(catalog: dict[str, Any] | None = None) -> dict[str, Any]:
                     "Dịch từ Meta: Custom Audience nguồn người đã nhắn tin cho Trang · giữ lại trong 365 ngày. "
                     "Ads thủ cần đối chiếu đúng sự kiện và thời gian lưu trên Meta trước khi chạy."
                 )
+            if key == "audiencePresets":
+                entry.update(
+                    _audience_meta_asset_metadata(
+                        entry,
+                        synced_from_meta=bool(entry.get("metaTranslation")),
+                    )
+                )
             result.append(entry)
         return result
     audience_codes = [
@@ -393,10 +513,12 @@ def preview_plan(payload: dict[str, Any], catalog: dict[str, Any] | None = None)
     source = catalog or load_planner_bundles()
     catalog_index = _index(source)
     links = _clean_links(payload.get("links", []))
+    content_refs = _clean_content_refs(payload.get("content_refs", []))
+    content_refs_by_id = {item["id"]: item for item in content_refs}
     plan_note = _clean_note(payload.get("plan_note"), "Ghi chú chung", PLAN_NOTE_MAX_LENGTH)
     flows = payload.get("flows") or []
-    if not links:
-        raise PlannerValidationError("Cần ít nhất một đường dẫn bài viết Facebook.")
+    if not links and not content_refs:
+        raise PlannerValidationError("Cần ít nhất một bài Facebook hoặc một nguồn nội dung Notion.")
     if not isinstance(flows, list) or not flows:
         raise PlannerValidationError("Cần thêm ít nhất một cách chạy.")
 
@@ -415,8 +537,26 @@ def preview_plan(payload: dict[str, Any], catalog: dict[str, Any] | None = None)
                     f"Cách chạy {position} tham chiếu bài viết không có trong danh sách."
                 )
             flow_links = [link for link in links if link in selected]
-        if not flow_links:
-            raise PlannerValidationError(f"Cách chạy {position} chưa được gán bài viết.")
+        requested_ref_ids = flow.get("content_ref_ids")
+        if requested_ref_ids is None:
+            flow_ref_ids = [item["id"] for item in content_refs]
+        elif not isinstance(requested_ref_ids, list):
+            raise PlannerValidationError(f"Danh sách nguồn Notion của cách chạy {position} không hợp lệ.")
+        else:
+            flow_ref_ids = []
+            for raw_ref_id in requested_ref_ids:
+                ref_id = str(raw_ref_id or "").strip()
+                if ref_id and ref_id not in flow_ref_ids:
+                    flow_ref_ids.append(ref_id)
+            unknown_refs = [ref_id for ref_id in flow_ref_ids if ref_id not in content_refs_by_id]
+            if unknown_refs:
+                raise PlannerValidationError(
+                    f"Cách chạy {position} tham chiếu nguồn Notion không có trong danh sách: {unknown_refs[0]}"
+                )
+        flow_content_refs = [content_refs_by_id[ref_id] for ref_id in flow_ref_ids]
+        if not flow_links and not flow_content_refs:
+            label = "nội dung" if content_refs else "bài viết"
+            raise PlannerValidationError(f"Cách chạy {position} chưa được gán {label}.")
         details = _flow_details(flow, catalog_index)
         handoff = _flow_handoff(flow)
         units = details["audiences"] or [None]
@@ -453,25 +593,35 @@ def preview_plan(payload: dict[str, Any], catalog: dict[str, Any] | None = None)
                 "creative_mode": details["creative_mode"],
                 "units": len(units),
                 "links": flow_links,
+                "content_refs": flow_content_refs,
                 "notion_values": details["notion_values"],
                 **handoff,
             }
         )
 
-    items = [
-        {"link": link, "flow": flow}
+    facebook_items = [
+        {"source_type": "facebook_post", "link": link, "flow": flow}
         for flow in expanded_flows
         for link in flow["links"]
         for _ in range(flow["units"])
     ]
+    notion_items = [
+        {"source_type": ref["type"], "content_ref": ref, "link": ref["url"], "flow": flow}
+        for flow in expanded_flows
+        for ref in flow["content_refs"]
+        for _ in range(flow["units"])
+    ]
+    items = [*facebook_items, *notion_items]
     return {
         "valid": True,
         "links": links,
+        "content_refs": content_refs,
         "plan_note": plan_note,
         "flows": expanded_flows,
         "items": items,
         "summary": {
             "links_count": len(links),
+            "content_refs_count": len(content_refs),
             "flows_count": len(expanded_flows),
             "items_count": len(items),
         },

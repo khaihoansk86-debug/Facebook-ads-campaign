@@ -236,12 +236,29 @@ def _clean_payload(payload: dict, *, expected_code: str | None = None, kind: str
 
 def list_presets(kind: str, path: str | Path = PLANNER_BUNDLES_PATH) -> list[dict]:
     key = _catalog_key(kind)
-    items = deepcopy(load_planner_bundles(path).get(key, []))
+    # Keep the API/MCP preset list consistent with the Planner catalog.  The
+    # origin metadata is derived at read time so it never pollutes the static
+    # catalog or the user's runtime overlay.
+    from .planner_service import public_catalog
+
+    catalog = load_planner_bundles(path)
+    items = deepcopy(public_catalog(catalog).get(kind, []))
     if kind in {"placements", "budgets"}:
         for item in items:
             values = item.get("notionValues") if isinstance(item.get("notionValues"), dict) else {}
             item["summary"] = _derived_summary(kind, values)
     return items
+
+
+def _is_system_locked(kind: str, catalog: dict, code: str) -> bool:
+    if kind != "audiences":
+        return False
+    from .planner_service import public_catalog
+
+    return any(
+        str(item.get("code") or "") == code and item.get("origin") == "system"
+        for item in public_catalog(catalog).get(kind, [])
+    )
 
 
 def validate_preset_for_create(kind: str, payload: dict, path: str | Path = PLANNER_BUNDLES_PATH, *, strict: bool = False) -> dict:
@@ -308,6 +325,10 @@ def update_preset(
         items = catalog.setdefault(key, [])
         for index, existing in enumerate(items):
             if existing.get("code") == normalized_code:
+                if _is_system_locked(kind, catalog, normalized_code):
+                    raise PresetValidationError(
+                        "Preset Meta/hệ thống là dữ liệu chỉ đọc; không thể sửa trong tool."
+                    )
                 existing_values = existing.get("notionValues")
                 incoming_values = payload.get("notionValues") if isinstance(payload, dict) else None
                 merged_payload = dict(payload) if isinstance(payload, dict) else payload
@@ -339,6 +360,10 @@ def delete_preset(
         items = catalog.setdefault(key, [])
         for index, existing in enumerate(items):
             if existing.get("code") == normalized_code:
+                if _is_system_locked(kind, catalog, normalized_code):
+                    raise PresetValidationError(
+                        "Preset Meta/hệ thống là dữ liệu chỉ đọc; không thể xóa trong tool."
+                    )
                 deleted = items.pop(index)
                 save_planner_bundles(catalog, path)
                 return deepcopy(deleted)

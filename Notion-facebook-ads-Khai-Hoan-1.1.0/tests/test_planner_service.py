@@ -24,7 +24,103 @@ class PlannerServiceTests(unittest.TestCase):
 
     def test_two_links_one_flow_create_two_items(self):
         result = preview_plan(self.base_payload())
-        self.assertEqual(result["summary"], {"links_count": 2, "flows_count": 1, "items_count": 2})
+        self.assertEqual(
+            result["summary"],
+            {"links_count": 2, "content_refs_count": 0, "flows_count": 1, "items_count": 2},
+        )
+
+    def test_notion_view_can_be_the_only_content_source(self):
+        payload = self.base_payload()
+        payload["links"] = []
+        payload["content_refs"] = [
+            {
+                "type": "notion_view",
+                "id": "notion-warm-content",
+                "url": "https://www.notion.so/khai-hoan/warm-content-123",
+                "name": "Tầng 2 — Nội dung khách ấm",
+                "page_id": "492651163923601",
+                "page_name": "Khải Hoàn Skincare",
+                "funnel_stage": "warm",
+                "scope_note": "Ads thủ chọn bài phù hợp trong view này.",
+            }
+        ]
+        payload["flows"][0]["link_urls"] = []
+        payload["flows"][0]["content_ref_ids"] = ["notion-warm-content"]
+        payload["flows"][0]["creative_mode"] = "new_creative"
+
+        result = preview_plan(payload)
+
+        self.assertEqual(result["summary"]["content_refs_count"], 1)
+        self.assertEqual(result["summary"]["items_count"], 1)
+        self.assertEqual(result["flows"][0]["content_refs"][0]["funnel_stage"], "warm")
+        self.assertEqual(result["items"][0]["source_type"], "notion_view")
+
+    def test_notion_content_source_rejects_non_notion_domain(self):
+        payload = self.base_payload()
+        payload["links"] = []
+        payload["content_refs"] = [
+            {"type": "notion_view", "id": "bad-source", "url": "https://example.com/folder"}
+        ]
+        payload["flows"][0]["content_ref_ids"] = ["bad-source"]
+
+        with self.assertRaisesRegex(PlannerValidationError, "Notion"):
+            preview_plan(payload)
+
+    def test_notion_article_keeps_its_parent_source_for_the_operator(self):
+        payload = self.base_payload()
+        payload["links"] = []
+        payload["content_refs"] = [
+            {
+                "type": "notion_page",
+                "id": "notion-item-warm-one",
+                "url": "https://app.notion.com/p/warm-article-one",
+                "name": "Warm article one",
+                "source_url": "https://app.notion.com/p/warm-funnel-view",
+                "source_name": "Warm funnel",
+                "funnel_stage": "warm",
+                "summary": "Video testimonial",
+            }
+        ]
+        payload["flows"][0]["link_urls"] = []
+        payload["flows"][0]["content_ref_ids"] = ["notion-item-warm-one"]
+        payload["flows"][0]["creative_mode"] = "new_creative"
+
+        result = preview_plan(payload)
+
+        ref = result["content_refs"][0]
+        self.assertEqual(ref["type"], "notion_page")
+        self.assertEqual(ref["source_url"], "https://app.notion.com/p/warm-funnel-view")
+        self.assertEqual(ref["source_name"], "Warm funnel")
+        self.assertEqual(ref["summary"], "Video testimonial")
+        self.assertEqual(result["items"][0]["source_type"], "notion_page")
+
+    def test_notion_content_source_accepts_app_notion_com_share_links(self):
+        payload = self.base_payload()
+        payload["links"] = []
+        payload["content_refs"] = [
+            {
+                "type": "notion_view",
+                "id": "app-notion-source",
+                "url": "https://app.notion.com/p/noi-dung-tang-2",
+            }
+        ]
+        payload["flows"][0]["link_urls"] = []
+        payload["flows"][0]["content_ref_ids"] = ["app-notion-source"]
+        payload["flows"][0]["creative_mode"] = "new_creative"
+
+        result = preview_plan(payload)
+
+        self.assertEqual(result["content_refs"][0]["url"], "https://app.notion.com/p/noi-dung-tang-2")
+
+    def test_flow_rejects_unknown_notion_content_reference(self):
+        payload = self.base_payload()
+        payload["content_refs"] = [
+            {"type": "notion_view", "id": "known-source", "url": "https://notion.so/known"}
+        ]
+        payload["flows"][0]["content_ref_ids"] = ["missing-source"]
+
+        with self.assertRaisesRegex(PlannerValidationError, "nguồn Notion"):
+            preview_plan(payload)
 
     def test_campaign_budget_and_frequency_are_preserved(self):
         payload = self.base_payload()
@@ -202,6 +298,47 @@ class PlannerServiceTests(unittest.TestCase):
         self.assertEqual(audiences["AUD_ENGAGED_PAGE_365D"]["originLabel"], "Đồng bộ từ Meta")
         for code in ("BUD_DAILY_ACCOUNT_CURRENCY", "BUD_DAILY_800_PHP", "BUD_LIFETIME_50"):
             self.assertEqual(budgets[code]["originLabel"], "Mẫu chuẩn của tool")
+
+    def test_public_catalog_separates_preset_owner_from_meta_asset_status(self):
+        catalog = {
+            "campaignBundles": [],
+            "adSetBundles": [],
+            "audiencePresets": [
+                {
+                    "code": "AUD_USER_LINKED",
+                    "name": "Website đã gắn Meta",
+                    "notionValues": {
+                        "Loại tệp đối tượng": "Đối tượng tùy chỉnh",
+                        "Nguồn đối tượng": "Trang web",
+                        "Đối tượng tuỳ chỉnh": "120248482225750657:Website PageView",
+                        "Pixel/Dataset Meta": "2137147817148181:Pixel KHSK",
+                    },
+                },
+                {
+                    "code": "AUD_USER_PENDING",
+                    "name": "Website chưa gắn Meta",
+                    "notionValues": {
+                        "Loại tệp đối tượng": "Đối tượng tùy chỉnh",
+                        "Nguồn đối tượng": "Trang web",
+                        "Ghi chú đối tượng": "Ads thủ chọn Pixel phù hợp.",
+                    },
+                },
+            ],
+            "datasetPresets": [],
+            "budgetPresets": [],
+            "placementPresets": [],
+        }
+
+        audiences = {item["code"]: item for item in public_catalog(catalog)["audiences"]}
+
+        self.assertEqual(audiences["AUD_USER_LINKED"]["origin"], "user")
+        self.assertEqual(audiences["AUD_USER_LINKED"]["originLabel"], "Người dùng tạo")
+        self.assertEqual(audiences["AUD_USER_LINKED"]["metaAssetState"], "linked")
+        self.assertEqual(audiences["AUD_USER_LINKED"]["metaAssetLabel"], "Có tài sản Meta")
+        self.assertIn("Pixel/Dataset", audiences["AUD_USER_LINKED"]["metaAssetDetails"])
+        self.assertEqual(audiences["AUD_USER_PENDING"]["origin"], "user")
+        self.assertEqual(audiences["AUD_USER_PENDING"]["metaAssetState"], "pending")
+        self.assertEqual(audiences["AUD_USER_PENDING"]["metaAssetLabel"], "Chưa gắn tài sản Meta")
 
     def test_public_catalog_exposes_reviewed_funnel_blueprint_with_existing_codes(self):
         published = public_catalog()

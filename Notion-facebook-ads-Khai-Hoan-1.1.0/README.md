@@ -125,25 +125,11 @@ SUPABASE_PUBLISHABLE_KEY=
 ADS_SYNC_TOKEN=
 # Optional fallback only if Supabase accepts service_role over REST.
 SUPABASE_SECRET_KEY=
-CATALOGUE_STORE_PATH=
 ```
 
 Never commit `.env`. It contains private tokens.
 
 The preferred desktop sync flow uses `SUPABASE_PUBLISHABLE_KEY` plus `ADS_SYNC_TOKEN`. The token is checked by Supabase RLS policies through the `x-sync-token` header. Do not put `ADS_SYNC_TOKEN`, `SUPABASE_SECRET_KEY`, Notion tokens, or Telegram tokens in `ads-dashboard`, Vercel public variables, or frontend code.
-
-### Catalogue workflow
-
-Tab `Catalogue` là nơi nhân viên và Ads thủ làm chung theo chuỗi:
-
-1. Đọc danh sách Catalogue hiện có trên Meta ở chế độ chỉ đọc.
-2. Tạo Catalogue mới trong tool hoặc bấm `Đưa vào tool` với Catalogue Meta cần quản lý.
-3. Tải JPEG/PNG lên bucket public `catalog-media` của Supabase; URL ổn định được gắn vào SKU.
-4. Thêm/sửa sản phẩm, xem diff theo SKU, rồi gửi duyệt.
-5. Người duyệt xác nhận đúng revision; chỉ lúc đó nút đồng bộ Meta mới mở.
-6. Sửa dữ liệu sau duyệt sẽ hủy phê duyệt cũ và bắt buộc duyệt lại.
-
-Metadata Catalogue mặc định nằm ở `.web_state/catalogue_store.json` (có thể đổi bằng `CATALOGUE_STORE_PATH`); ảnh nằm trên Supabase Storage. Ảnh đang được SKU dùng sẽ bị khóa lưu trữ và file vật lý không bị tool tự xóa. Đồng bộ chỉ tạo/cập nhật SKU thay đổi, không tự xóa sản phẩm Meta. Việc tạo Catalogue là tạo một tài sản Commerce thật và không có trạng thái `PAUSED`, nên vẫn luôn đi qua bước duyệt + xác nhận ở giao diện.
 
 ## Run The GUI
 
@@ -178,7 +164,7 @@ The current Planner UI uses a handoff flow:
 1. Content prepares the plan and selects `Gửi phiếu cho Ads thủ`.
 2. The server stores an immutable snapshot in `.web_state/planner_reviews.json`.
 3. Ads operators open `Bàn giao Ads thủ`, read the Campaign → Ad set → Ads tree and implement it in Ads Manager.
-4. MCP can read context, validate, manage presets and submit handoff snapshots; it cannot publish, approve, activate or delete Meta assets.
+4. MCP can read context, validate, create/update/delete eligible Planner presets and submit handoff snapshots; it cannot publish, approve, activate or delete Meta assets. Meta/system presets remain read-only.
 5. Legacy review/publish endpoints and ledgers remain for historical compatibility and are not the primary frontend workflow.
 
 Configure Meta only in the backend `.env`:
@@ -194,6 +180,10 @@ META_ADSET_TEMPLATE_MAP={"ENG_POST_COLD":"123456789"}
 META_ALLOW_DEFAULT_TEMPLATE=false
 PLANNER_SESSION_SECRET=use-another-long-random-secret
 PLANNER_INTERNAL_REVIEWER_NAME=Người duyệt nội bộ
+NOTION_CAMPAIGN_SUMMARY_PAGE_ID=
+NOTION_ADS_OPERATOR_USER_ID=
+PLANNER_PUBLIC_BASE_URL=https://ads.example.vn
+CAMPAIGN_TRACKING_STORE=
 ```
 
 Trên máy chạy tool, có thể bấm **Kết nối Meta** để dán System User Access Token mà không sửa `.env`.
@@ -201,6 +191,35 @@ Backend kiểm tra token bằng các lệnh đọc Meta, sau đó mã hóa token
 `.web_state/meta_runtime_credential.json`. Token lưu trong tool được ưu tiên hơn `META_ACCESS_TOKEN` trong `.env`
 và có hiệu lực ngay; giao diện/API không trả token trở lại trình duyệt. Việc thay token chỉ thực hiện được qua
 `127.0.0.1` trên chính máy chạy backend.
+
+Tab **Theo dõi quảng cáo** dùng một sổ công việc theo khóa `review_id + flow_position`. Ngay khi phiếu được giao,
+mỗi flow được lưu vào `.web_state/campaign_work_items.json` và đưa vào outbox Notion; Notion lỗi không làm mất phiếu.
+Ads thủ tạo Campaign trong Ads Manager rồi dán Campaign ID vào đúng flow. Tool chỉ dùng Meta GET để đối chiếu tài khoản,
+Page, mục tiêu, trạng thái, chi tiêu và kết quả chính; điểm lệch được cảnh báo để Ads thủ tự quyết định, không bị thay âm thầm.
+Sổ nội bộ vẫn giữ từng flow để gắn Campaign ID và lỗi chính xác. Trên Notion chỉ có **một Page tổng hợp**;
+trong Page là database `Bảng quản lý Campaign`, mỗi `review_id + campaign_code` là một dòng dù Campaign có nhiều nhóm hoặc nhiều bài.
+Flow chưa gắn Campaign ID có thể được xóa khỏi danh sách bản nháp trong tool; thao tác này chỉ dọn flow nội bộ và
+outbox đồng bộ Notion, không xóa tài sản Meta và không cho phép xóa flow đã gắn Campaign Meta.
+Dòng Notion chỉ giữ bốn cột: `Campaign`, `Ads thủ`, `Campaign ID Meta`, `Mở phiếu`.
+Page, flow, số quảng cáo, trạng thái và lỗi Meta được xem trong tool qua `Mở phiếu`, không nhân bản thành cột Notion.
+Nếu cấu hình `NOTION_ADS_OPERATOR_USER_ID`, dòng mới tự gán Ads thủ bằng thuộc tính People.
+`PLANNER_PUBLIC_BASE_URL` phải là URL HTTPS ổn định để nút mở phiếu quay về đúng review/campaign trong tool.
+Không dùng `NOTION_DATA_SOURCE_ID` của luồng draft cũ cho sổ này.
+
+Tạo Page tổng hợp duy nhất và lưu ID vào `.env`:
+
+```powershell
+python scripts/setup_campaign_tracking_notion.py --write-env
+```
+
+Chạy một lượt đồng bộ thủ công để kiểm tra Meta → Notion:
+
+```powershell
+python scripts/setup_campaign_tracking_notion.py --sync-now
+```
+
+Nếu `PARENT_PAGE_ID` cũ thực chất là Database ID, script tự tìm Page cha và đặt
+**Tổng hợp Campaign Ads** cạnh database đó. Script không in `NOTION_TOKEN` và không sửa tài sản Meta.
 
 Each Planner ad-set bundle needs a proven Meta source ad set for full ad-set/ad publishing. A missing or mismatched mapping is isolated to that flow: the tool may still create the safe `PAUSED` Campaign shell and publish other valid flows, while recording exactly what the Ads operator must finish in Ads Manager. It never silently substitutes a nearby optimization, promoted object, targeting, or placement. Use a System User token for the fixed backend; short-lived Graph API Explorer tokens are for testing only. Never expose `META_ACCESS_TOKEN` in Vercel or browser code.
 

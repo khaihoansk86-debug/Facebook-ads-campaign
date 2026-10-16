@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from ads_core.planner_catalog import save_planner_bundles
+from ads_core.meta_service import _audience_targeting
 from ads_core.preset_service import (
     create_audience_preset_from_meta,
     PresetValidationError,
@@ -103,6 +104,53 @@ class PresetServiceTests(unittest.TestCase):
             create_preset("audiences", payload, self.path)
         with self.assertRaises(PresetValidationError):
             list_presets("unknown", self.path)
+
+    def test_list_marks_custom_path_presets_as_user_created(self):
+        create_preset(
+            "audiences",
+            {"code": "AUD_USER_SOURCE", "name": "Tệp tự tạo", "notionValues": {}},
+            self.path,
+        )
+
+        listed = list_presets("audiences", self.path)
+
+        self.assertEqual(listed[0]["origin"], "user")
+        self.assertEqual(listed[0]["originLabel"], "Người dùng tạo")
+
+    def test_meta_system_audience_is_decorated_and_cannot_be_deleted(self):
+        save_planner_bundles(
+            {
+                "audiencePresets": [
+                    {
+                        "code": "AUD_ENGAGED_PAGE_365D",
+                        "name": "Người tương tác Trang 365 ngày",
+                        "notionValues": {},
+                    }
+                ],
+                "placementPresets": [],
+                "budgetPresets": [],
+            },
+            self.path,
+        )
+
+        listed = list_presets("audiences", self.path)
+
+        self.assertEqual(listed[0]["origin"], "system")
+        self.assertEqual(listed[0]["originLabel"], "Đồng bộ từ Meta")
+        with self.assertRaisesRegex(PresetValidationError, "chỉ đọc"):
+            update_preset(
+                "audiences",
+                "AUD_ENGAGED_PAGE_365D",
+                {
+                    "code": "AUD_ENGAGED_PAGE_365D",
+                    "name": "Không được đổi",
+                    "notionValues": {},
+                },
+                self.path,
+            )
+        with self.assertRaisesRegex(PresetValidationError, "chỉ đọc"):
+            delete_preset("audiences", "AUD_ENGAGED_PAGE_365D", self.path)
+        self.assertEqual(len(list_presets("audiences", self.path)), 1)
 
     def test_rejects_audience_handoff_note_over_limit(self):
         with self.assertRaisesRegex(PresetValidationError, "Ghi chú đối tượng"):
@@ -343,7 +391,7 @@ class PresetServiceTests(unittest.TestCase):
                     "Vị trí địa lý": "Phan Thiết",
                 },
             },
-            {"id": "123456789", "name": "Meta · Đã nhắn tin 365 ngày"},
+            {"id": "12345678901234567", "name": "Meta · Đã nhắn tin 365 ngày"},
             self.path,
         )
 
@@ -351,10 +399,14 @@ class PresetServiceTests(unittest.TestCase):
         self.assertEqual(values["Loại tệp đối tượng"], "Đối tượng tùy chỉnh")
         self.assertEqual(
             values["Đối tượng tuỳ chỉnh"],
-            "123456789:Meta · Đã nhắn tin 365 ngày",
+            "12345678901234567:Meta · Đã nhắn tin 365 ngày",
         )
         self.assertNotIn("Đối tượng tương tự", values)
         self.assertEqual(values["Vị trí địa lý"], "Phan Thiết")
+        self.assertEqual(
+            _audience_targeting(values)["custom_audiences"],
+            [{"id": "12345678901234567"}],
+        )
 
 
 if __name__ == "__main__":

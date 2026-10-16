@@ -47,6 +47,13 @@ def _oauth_config() -> McpOAuthConfig:
 
 
 class McpServerTests(unittest.TestCase):
+    def test_legacy_notion_inbox_warns_that_current_ui_cannot_display_it(self):
+        tools = mcp_server.tools_for_transport()
+        legacy = next(item for item in tools if item['name'] == 'send_notion_sources_to_planner')
+        self.assertIn('không hiển thị hàng chờ Notion', legacy['description'])
+        self.assertIn('preview_planner_plan', legacy['description'])
+        self.assertIn('submit_planner_review', legacy['description'])
+
     def test_mcp_does_not_expose_meta_publish_without_web_approver_csrf_gate(self):
         listed = mcp_server.handle_request(
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
@@ -64,21 +71,31 @@ class McpServerTests(unittest.TestCase):
         )
 
         self.assertEqual(initialized["result"]["serverInfo"]["name"], "khai-hoan-ads-planner")
+        self.assertEqual(initialized["result"]["serverInfo"]["version"], "0.3.0")
         names = {item["name"] for item in listed["result"]["tools"]}
         self.assertIn("get_planning_context", names)
         self.assertIn("get_page_posts", names)
         self.assertIn("get_creative_previews", names)
         self.assertIn("preview_meta_publish_contract", names)
         self.assertIn("submit_planner_review", names)
+        self.assertIn("get_campaign_work_items", names)
+        self.assertIn("get_meta_campaign_performance", names)
+        self.assertIn("get_meta_ads_analysis", names)
+        self.assertIn("attach_meta_campaign_to_flow", names)
+        self.assertIn("sync_campaign_register", names)
+        self.assertIn("send_notion_sources_to_planner", names)
         self.assertNotIn("publish_approved_review_to_meta", names)
         self.assertIn("create_budget_preset", names)
         self.assertIn("update_saved_preset", names)
+        self.assertIn("delete_saved_preset", names)
         self.assertIn("list_meta_errors", names)
         self.assertIn("create_improvement_suggestion", names)
         self.assertIn("list_improvement_suggestions", names)
         self.assertNotIn("approve_review", names)
         self.assertNotIn("activate_ad", names)
         self.assertNotIn("delete_ad", names)
+        self.assertEqual(set(mcp_server.TOOL_HANDLERS), names)
+        self.assertEqual(set(TOOL_AUTH_POLICY), names)
         submit = next(item for item in listed["result"]["tools"] if item["name"] == "submit_planner_review")
         self.assertEqual(submit["title"], "Gửi phiếu cho Ads thủ")
         self.assertFalse(submit["annotations"]["destructiveHint"])
@@ -94,6 +111,105 @@ class McpServerTests(unittest.TestCase):
         self.assertTrue(creative["annotations"]["readOnlyHint"])
         dry_run = next(item for item in listed["result"]["tools"] if item["name"] == "preview_meta_publish_contract")
         self.assertTrue(dry_run["annotations"]["readOnlyHint"])
+        performance = next(item for item in listed["result"]["tools"] if item["name"] == "get_meta_campaign_performance")
+        self.assertTrue(performance["annotations"]["readOnlyHint"])
+        account_analysis = next(item for item in listed["result"]["tools"] if item["name"] == "get_meta_ads_analysis")
+        self.assertTrue(account_analysis["annotations"]["readOnlyHint"])
+        self.assertFalse(account_analysis["annotations"]["destructiveHint"])
+        notion_inbox = next(item for item in listed["result"]["tools"] if item["name"] == "send_notion_sources_to_planner")
+        self.assertFalse(notion_inbox["annotations"]["readOnlyHint"])
+        source_schema = notion_inbox["inputSchema"]["properties"]["sources"]["items"]
+        self.assertIn("items", source_schema["required"])
+        self.assertEqual(
+            source_schema["properties"]["items"]["items"]["properties"]["content_type"]["enum"],
+            ["notion_page"],
+        )
+
+    def test_campaign_performance_tool_reads_meta_without_exposing_secrets(self):
+        fake = {
+            "campaign": {"id": "1001", "name": "Campaign thật"},
+            "date_preset": "last_30d",
+            "summary": {"spend": 24.9},
+            "adsets": [],
+            "ads": [],
+            "breakdowns": {},
+            "access_token": "must-not-leak",
+        }
+        with patch("mcp_server._load_meta_config"), patch(
+            "mcp_server.get_campaign_performance", return_value=fake
+        ) as performance_mock:
+            result = mcp_server.call_tool(
+                "get_meta_campaign_performance",
+                {"campaign_id": "1001", "date_preset": "last_30d"},
+            )["structuredContent"]
+
+        performance_mock.assert_called_once()
+        self.assertEqual(result["campaign"]["id"], "1001")
+        self.assertNotIn("access_token", result)
+        self.assertNotIn("must-not-leak", str(result))
+
+    def test_account_ads_analysis_tool_returns_human_gated_recommendations(self):
+        fake = {
+            "summary": {"campaigns_found": 2, "campaigns_analyzed": 2},
+            "campaigns": [],
+            "recommendations": [{"action": "REVIEW_PAUSE", "requires_human_confirmation": True}],
+            "disclaimer": "Tool không tự bật, tắt Meta.",
+        }
+        with patch("mcp_server._load_meta_config"), patch(
+            "mcp_server.get_account_ads_analysis", return_value=fake
+        ) as analysis_mock:
+            result = mcp_server.call_tool(
+                "get_meta_ads_analysis",
+                {"date_preset": "last_14d", "campaign_status": "ACTIVE"},
+            )["structuredContent"]
+
+        analysis_mock.assert_called_once()
+        self.assertEqual(result["recommendations"][0]["action"], "REVIEW_PAUSE")
+        self.assertTrue(result["recommendations"][0]["requires_human_confirmation"])
+
+    def test_send_notion_sources_writes_inbox_deduplicates_and_records_audit(self):
+        with tempfile.TemporaryDirectory() as temp_dir, patch.dict(
+            os.environ,
+            {"NOTION_SOURCE_INBOX_PATH": str(Path(temp_dir) / "notion-source-inbox.json")},
+        ), patch("mcp_server._record_write") as audit_mock:
+            arguments = {
+                "sources": [{
+                    "url": "https://app.notion.com/p/noi-dung-mcp",
+                    "name": "Nội dung khách ấm",
+                    "page_name": "Khải Hoàn Skincare",
+                    "funnel_stage": "warm",
+                }],
+                "requested_by": "ChatGPT MCP",
+            }
+            first = mcp_server.call_tool(
+                "send_notion_sources_to_planner", arguments
+            )["structuredContent"]
+            repeated = mcp_server.call_tool(
+                "send_notion_sources_to_planner", arguments
+            )["structuredContent"]
+
+        self.assertEqual(first["summary"]["created"], 1)
+        self.assertEqual(repeated["summary"]["created"], 0)
+        self.assertEqual(repeated["summary"]["updated"], 1)
+        self.assertEqual(audit_mock.call_count, 2)
+
+    def test_get_funnel_map_still_returns_snapshot_after_notion_tool_registration(self):
+        snapshot = {
+            "stages": {"cold": [], "warm": [], "hot": [], "unknown": []},
+            "counts": {"cold": 0, "warm": 0, "hot": 0, "unknown": 0},
+            "gaps": [],
+            "overlaps": [],
+            "warnings": [],
+        }
+        with patch(
+            "mcp_server.get_live_planner_context", return_value={"flows": []}
+        ), patch("mcp_server.public_catalog", return_value={}), patch(
+            "mcp_server._load_meta_config", return_value={}
+        ), patch("mcp_server.build_funnel_snapshot", return_value=snapshot) as build_mock:
+            result = mcp_server.call_tool("get_funnel_map", {})["structuredContent"]
+
+        self.assertEqual(result, snapshot)
+        build_mock.assert_called_once()
 
     def test_stdio_protocol_returns_initialize_and_ignores_notifications(self):
         source = io.StringIO(
@@ -291,7 +407,7 @@ class McpServerTests(unittest.TestCase):
         self.assertIn('"actor":"Content A"', audit)
         self.assertNotIn("must-not-leak", audit)
 
-    def test_submit_review_is_pending_only_and_audited(self):
+    def test_submit_review_reports_handoff_status_instead_of_internal_review_status(self):
         review = {"id": "a" * 32, "status": "PENDING_REVIEW", "summary": {"ads_count": 2}}
         with tempfile.TemporaryDirectory() as temp_dir:
             audit_path = Path(temp_dir) / "audit.jsonl"
@@ -314,12 +430,69 @@ class McpServerTests(unittest.TestCase):
                 else:
                     os.environ["MCP_AUDIT_LOG"] = previous
 
-        self.assertEqual(result["review"]["status"], "PENDING_REVIEW")
+        self.assertNotIn("status", result["review"])
+        self.assertEqual(result["review"]["handoff_status"], "NEW")
+        self.assertEqual(result["review"]["handoff_status_label"], "Mới giao")
         self.assertFalse(result["deduplicated"])
         self.assertEqual(submit_mock.call_args.args[0]["submitted_by"], "Content B")
         self.assertEqual(submit_mock.call_args.args[0]["submission_source"], "mcp_chatgpt")
         self.assertIn("meta_preview_func", submit_mock.call_args.kwargs)
         self.assertIn('"actor":"Content B"', audit)
+
+    def test_review_read_tools_expose_business_handoff_status_only(self):
+        review = {"id": "c" * 32, "status": "PENDING_REVIEW", "summary": {"ads_count": 1}}
+        list_tool = next(item for item in mcp_server.TOOLS if item["name"] == "list_planner_reviews")
+        self.assertIn("NEW", list_tool["inputSchema"]["properties"]["status"]["enum"])
+        self.assertNotIn("PENDING_REVIEW", list_tool["inputSchema"]["properties"]["status"]["enum"])
+
+        with patch("mcp_server.list_reviews", return_value=[review]):
+            listed = mcp_server.call_tool("list_planner_reviews", {"status": "NEW"})["structuredContent"]
+        with patch("mcp_server.get_review", return_value=review):
+            detail = mcp_server.call_tool("get_planner_review", {"review_id": "c" * 32})["structuredContent"]
+
+        self.assertEqual(listed["reviews"][0]["handoff_status"], "NEW")
+        self.assertNotIn("status", listed["reviews"][0])
+        self.assertEqual(detail["review"]["handoff_status_label"], "Mới giao")
+        self.assertNotIn("status", detail["review"])
+
+    def test_planner_mcp_schema_and_submit_support_notion_only_source(self):
+        submit_tool = next(item for item in mcp_server.TOOLS if item["name"] == "submit_planner_review")
+        schema = submit_tool["inputSchema"]
+        self.assertIn("content_refs", schema["properties"])
+        self.assertIn("content_ref_ids", schema["properties"]["flows"]["items"]["properties"])
+
+        review = {"id": "b" * 32, "status": "PENDING_REVIEW", "summary": {"ads_count": 1}}
+        arguments = {
+            "links": [],
+            "content_refs": [
+                {
+                    "type": "notion_view",
+                    "id": "notion-warm",
+                    "url": "https://www.notion.so/warm-123",
+                    "name": "Tầng 2",
+                    "funnel_stage": "warm",
+                }
+            ],
+            "flows": [
+                {
+                    "campaign_code": "ENG_BASE",
+                    "adset_code": "ENG_EVENT_RESPONSES",
+                    "audience_codes": ["AUD_ENGAGED_PAGE_365D"],
+                    "placement_code": "PLC_FB_MSG_MOBILE",
+                    "content_ref_ids": ["notion-warm"],
+                    "creative_mode": "new_creative",
+                }
+            ],
+            "submitted_by": "Content Notion",
+        }
+        with patch("mcp_server.submit_review", return_value=(review, False)) as submit_mock:
+            result = mcp_server.call_tool("submit_planner_review", arguments)["structuredContent"]
+
+        submitted_payload = submit_mock.call_args.args[0]
+        self.assertNotIn("status", result["review"])
+        self.assertEqual(result["review"]["handoff_status"], "NEW")
+        self.assertEqual(submitted_payload["content_refs"][0]["id"], "notion-warm")
+        self.assertEqual(submitted_payload["flows"][0]["content_ref_ids"], ["notion-warm"])
 
     def test_budget_create_and_preset_update_use_strict_shared_service(self):
         budget_arguments = {
@@ -362,6 +535,43 @@ class McpServerTests(unittest.TestCase):
         update_mock.assert_called_once()
         self.assertTrue(update_mock.call_args.kwargs["strict"])
         self.assertTrue(updated["updated"])
+
+    def test_delete_saved_preset_requires_confirmation_rejects_meta_and_records_audit(self):
+        arguments = {
+            "kind": "audiences",
+            "code": "AUD_USER_CUSTOM",
+            "confirm_delete": True,
+            "requested_by": "Content A",
+        }
+        with self.assertRaisesRegex(mcp_server.McpToolError, "xác nhận"):
+            mcp_server.call_tool("delete_saved_preset", {**arguments, "confirm_delete": False})
+
+        with patch(
+            "mcp_server.list_presets",
+            return_value=[{"code": "AUD_META_PAGE", "name": "Tệp Meta", "origin": "system"}],
+        ), patch("mcp_server.delete_preset") as delete_mock:
+            with self.assertRaisesRegex(mcp_server.McpToolError, "chỉ đọc"):
+                mcp_server.call_tool(
+                    "delete_saved_preset",
+                    {**arguments, "code": "AUD_META_PAGE"},
+                )
+        delete_mock.assert_not_called()
+
+        deleted_preset = {"code": "AUD_USER_CUSTOM", "name": "Tệp tự tạo", "origin": "user"}
+        with patch("mcp_server.list_presets", return_value=[deleted_preset]), patch(
+            "mcp_server.delete_preset", return_value=deleted_preset
+        ) as delete_mock, patch("mcp_server._record_write") as audit_mock:
+            result = mcp_server.call_tool("delete_saved_preset", arguments)["structuredContent"]
+
+        delete_mock.assert_called_once_with("audiences", "AUD_USER_CUSTOM")
+        audit_mock.assert_called_once_with(
+            "delete_saved_preset",
+            "Content A",
+            "AUD_USER_CUSTOM",
+            {"kind": "audiences", "code": "AUD_USER_CUSTOM", "deleted": True},
+        )
+        self.assertTrue(result["deleted"])
+        self.assertEqual(result["preset"]["code"], "AUD_USER_CUSTOM")
 
     def test_preset_rejects_unknown_or_nested_notion_fields(self):
         with self.assertRaisesRegex(mcp_server.McpToolError, "không được hỗ trợ"):
@@ -538,7 +748,10 @@ class McpServerTests(unittest.TestCase):
                 [{"type": "oauth2", "scopes": expected_scopes}],
             )
             self.assertEqual(definition["annotations"]["readOnlyHint"], not policy.is_write)
-            self.assertIs(definition["annotations"]["destructiveHint"], False)
+            self.assertIs(
+                definition["annotations"]["destructiveHint"],
+                tool_name == "delete_saved_preset",
+            )
             self.assertIsInstance(definition["annotations"]["openWorldHint"], bool)
             if not policy.is_write:
                 self.assertIs(definition["annotations"]["idempotentHint"], True)

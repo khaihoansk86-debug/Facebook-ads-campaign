@@ -6,27 +6,39 @@ import unittest
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 from unittest.mock import patch
 
 import web_app
 from ads_core.chatgpt_package_service import ChatGptPackageArtifact
 from ads_core.meta_service import MetaValidationError
+from ads_core.notion_source_inbox_service import receive_notion_sources
 
 
 class WebApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.temp_dir = tempfile.TemporaryDirectory()
+        cls.previous_web_env_path = web_app.ENV_PATH
+        web_app.ENV_PATH = Path(cls.temp_dir.name) / ".env"
         cls.previous_review_store = os.environ.get("PLANNER_REVIEW_STORE")
         cls.previous_live_context_store = os.environ.get("PLANNER_LIVE_CONTEXT_STORE")
         cls.previous_meta_dry_run = os.environ.get("PLANNER_META_DRY_RUN_ON_SUBMIT")
         cls.previous_meta_runtime_credential = os.environ.get("META_RUNTIME_CREDENTIAL_PATH")
-        cls.previous_catalogue_store = os.environ.get("CATALOGUE_STORE_PATH")
+        cls.previous_campaign_tracking_store = os.environ.get("CAMPAIGN_TRACKING_STORE")
+        cls.previous_campaign_notion_summary = os.environ.get("NOTION_CAMPAIGN_SUMMARY_PAGE_ID")
+        cls.previous_campaign_notion_source = os.environ.get("NOTION_CAMPAIGN_DATA_SOURCE_ID")
+        cls.previous_campaign_notion_database = os.environ.get("NOTION_CAMPAIGN_DATABASE_ID")
+        cls.previous_notion_source_inbox = os.environ.get("NOTION_SOURCE_INBOX_PATH")
         os.environ["PLANNER_REVIEW_STORE"] = os.path.join(cls.temp_dir.name, "reviews.json")
         os.environ["PLANNER_LIVE_CONTEXT_STORE"] = os.path.join(cls.temp_dir.name, "planner_live_context.json")
         os.environ["PLANNER_META_DRY_RUN_ON_SUBMIT"] = "0"
         os.environ["META_RUNTIME_CREDENTIAL_PATH"] = os.path.join(cls.temp_dir.name, "meta-runtime.json")
-        os.environ["CATALOGUE_STORE_PATH"] = os.path.join(cls.temp_dir.name, "catalogues.json")
+        os.environ["CAMPAIGN_TRACKING_STORE"] = os.path.join(cls.temp_dir.name, "campaign-work-items.json")
+        os.environ["NOTION_CAMPAIGN_SUMMARY_PAGE_ID"] = ""
+        os.environ["NOTION_CAMPAIGN_DATA_SOURCE_ID"] = ""
+        os.environ["NOTION_CAMPAIGN_DATABASE_ID"] = ""
+        os.environ["NOTION_SOURCE_INBOX_PATH"] = os.path.join(cls.temp_dir.name, "notion-source-inbox.json")
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), web_app.ApiHandler)
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
@@ -37,6 +49,7 @@ class WebApiTests(unittest.TestCase):
         cls.server.shutdown()
         cls.server.server_close()
         cls.thread.join(timeout=2)
+        web_app.ENV_PATH = cls.previous_web_env_path
         if cls.previous_review_store is None:
             os.environ.pop("PLANNER_REVIEW_STORE", None)
         else:
@@ -53,10 +66,26 @@ class WebApiTests(unittest.TestCase):
             os.environ.pop("META_RUNTIME_CREDENTIAL_PATH", None)
         else:
             os.environ["META_RUNTIME_CREDENTIAL_PATH"] = cls.previous_meta_runtime_credential
-        if cls.previous_catalogue_store is None:
-            os.environ.pop("CATALOGUE_STORE_PATH", None)
+        if cls.previous_campaign_tracking_store is None:
+            os.environ.pop("CAMPAIGN_TRACKING_STORE", None)
         else:
-            os.environ["CATALOGUE_STORE_PATH"] = cls.previous_catalogue_store
+            os.environ["CAMPAIGN_TRACKING_STORE"] = cls.previous_campaign_tracking_store
+        if cls.previous_campaign_notion_source is None:
+            os.environ.pop("NOTION_CAMPAIGN_DATA_SOURCE_ID", None)
+        else:
+            os.environ["NOTION_CAMPAIGN_DATA_SOURCE_ID"] = cls.previous_campaign_notion_source
+        if cls.previous_campaign_notion_summary is None:
+            os.environ.pop("NOTION_CAMPAIGN_SUMMARY_PAGE_ID", None)
+        else:
+            os.environ["NOTION_CAMPAIGN_SUMMARY_PAGE_ID"] = cls.previous_campaign_notion_summary
+        if cls.previous_campaign_notion_database is None:
+            os.environ.pop("NOTION_CAMPAIGN_DATABASE_ID", None)
+        else:
+            os.environ["NOTION_CAMPAIGN_DATABASE_ID"] = cls.previous_campaign_notion_database
+        if cls.previous_notion_source_inbox is None:
+            os.environ.pop("NOTION_SOURCE_INBOX_PATH", None)
+        else:
+            os.environ["NOTION_SOURCE_INBOX_PATH"] = cls.previous_notion_source_inbox
         cls.temp_dir.cleanup()
 
     def request(self, path, payload=None, method=None, headers=None):
@@ -102,6 +131,32 @@ class WebApiTests(unittest.TestCase):
         self.assertIn("TCP 443", payload["user_action"])
         self.assertNotIn("access_token", json.dumps(payload).lower())
 
+    def test_notion_source_inbox_endpoint_returns_sources_received_from_mcp_store(self):
+        received = receive_notion_sources(
+            [{
+                "url": "https://app.notion.com/p/nguon-tang-2-api",
+                "name": "Nguồn tầng 2",
+                "page_name": "Khải Hoàn Skincare",
+                "funnel_stage": "warm",
+                "items": [
+                    {"url": "https://app.notion.com/p/article-one-api", "name": "Article one"},
+                    {"url": "https://app.notion.com/p/article-two-api", "name": "Article two"},
+                ],
+            }],
+            requested_by="ChatGPT MCP",
+        )
+
+        status, result = self.request("/api/planner/notion-sources")
+
+        self.assertEqual(status, 200)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["sources"], received["sources"])
+        self.assertEqual(result["summary"]["total"], 1)
+        self.assertEqual(
+            [item["name"] for item in result["sources"][0]["items"]],
+            ["Article one", "Article two"],
+        )
+
     def test_web_server_class_rejects_a_second_listener_on_same_port(self):
         first = web_app.ExclusiveThreadingHTTPServer(("127.0.0.1", 0), web_app.ApiHandler)
         try:
@@ -125,34 +180,6 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(result["reviewer"], "Người duyệt nội bộ")
         self.assertTrue(result["csrf_token"])
         self.assertIn(web_app.APPROVER_COOKIE, cookie)
-
-    def test_catalogue_draft_reaches_http_and_requires_review_before_sync(self):
-        status, created = self.request(
-            "/api/catalogues",
-            {
-                "name": "Catalogue qua frontend",
-                "business_id": "2524216234606163",
-                "ad_account_id": "act_1328593895341351",
-                "vertical": "commerce",
-                "currency": "VND",
-                "note": "Bản nháp kiểm thử",
-            },
-        )
-        self.assertEqual(status, 201)
-        catalogue_id = created["catalogue"]["id"]
-        self.assertEqual(created["catalogue"]["status"], "DRAFT")
-
-        status, result = self.request(
-            f"/api/catalogues/{catalogue_id}/sync",
-            {},
-        )
-        self.assertEqual(status, 403)
-        self.assertIn("Phiên", result["error"])
-
-        status, detail = self.request(f"/api/catalogues/{catalogue_id}")
-        self.assertEqual(status, 200)
-        self.assertFalse(detail["catalogue"]["readiness"]["ready"])
-        self.assertEqual(detail["catalogue"]["diff"]["total"], 0)
 
     def test_planner_live_context_endpoint_saves_selected_posts_for_gpt(self):
         status, result = self.request(
@@ -302,6 +329,45 @@ class WebApiTests(unittest.TestCase):
         status, result = self.request("/api/planner/preview", invalid)
         self.assertEqual(status, 400)
         self.assertFalse(result["ok"])
+
+    def test_notion_only_plan_can_be_previewed_and_handed_to_ads_operator(self):
+        payload = self.payload()
+        payload["links"] = []
+        payload["content_refs"] = [
+            {
+                "type": "notion_view",
+                "id": "notion-warm",
+                "url": "https://www.notion.so/khai-hoan/warm-123",
+                "name": "Tầng 2 — Nội dung khách ấm",
+                "funnel_stage": "warm",
+            }
+        ]
+        payload["flows"][0]["link_urls"] = []
+        payload["flows"][0]["content_ref_ids"] = ["notion-warm"]
+        payload["flows"][0]["creative_mode"] = "new_creative"
+
+        preview_status, preview = self.request("/api/planner/preview", payload)
+        review_status, submitted = self.request("/api/reviews", payload)
+
+        self.assertEqual(preview_status, 200)
+        self.assertEqual(preview["plan"]["summary"]["content_refs_count"], 1)
+        self.assertEqual(review_status, 201)
+        self.assertEqual(submitted["review"]["payload"]["content_refs"][0]["id"], "notion-warm")
+        self.assertEqual(
+            submitted["review"]["meta_check"]["code"],
+            "META_CHECK_NOT_APPLICABLE_NOTION_SOURCE",
+        )
+        self.assertEqual(submitted["work_order_sync"]["registered"]["created"], 1)
+        tracking_status, tracking = self.request(
+            f"/api/campaign-work-items?review_id={submitted['review']['id']}"
+        )
+        self.assertEqual(tracking_status, 200)
+        self.assertEqual(tracking["summary"]["total"], 1)
+        self.assertEqual(tracking["summary"]["awaiting_campaign"], 1)
+        self.assertEqual(
+            tracking["work_items"][0]["source_url"],
+            "https://www.notion.so/khai-hoan/warm-123",
+        )
 
     def test_drafts_endpoint_returns_detailed_counts(self):
         fake_result = {"total": 2, "created": 1, "skipped": 1, "failed": 0, "results": []}
@@ -568,6 +634,202 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(result["items"][0]["category"], "error")
         self.assertNotIn("access_token", str(result))
         report_mock.assert_called_once()
+
+    def test_campaign_tracking_endpoint_returns_running_campaign_register(self):
+        snapshot = {
+            "account_id": "act_1",
+            "summary": {"total": 2, "running": 1, "paused": 1},
+            "campaigns": [{"id": "1001", "name": "Camp chạy", "is_running": True}],
+        }
+        with patch("web_app.get_campaign_tracking", return_value=snapshot) as tracking_mock:
+            status, result = self.request("/api/meta/campaign-tracking")
+
+        self.assertEqual(status, 200)
+        self.assertEqual(result["summary"]["running"], 1)
+        self.assertEqual(result["campaigns"][0]["id"], "1001")
+        self.assertNotIn("access_token", str(result))
+        tracking_mock.assert_called_once()
+
+    def test_campaign_performance_endpoint_returns_read_only_breakdowns(self):
+        safe_result = {
+            "campaign": {"id": "1001", "name": "Campaign thật"},
+            "date_preset": "last_30d",
+            "summary": {"spend": 24.9, "impressions": 1000},
+            "adsets": [{"id": "2001", "name": "Nhóm ấm"}],
+            "ads": [{"id": "3001", "name": "Quảng cáo 1"}],
+            "breakdowns": {"age_gender": [{"age": "25-34", "gender": "female"}]},
+        }
+        with patch("web_app.get_campaign_performance", return_value=safe_result) as performance_mock:
+            status, result = self.request(
+                "/api/meta/campaign-performance?campaign_id=1001&date_preset=last_30d"
+            )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(result["summary"]["spend"], 24.9)
+        self.assertEqual(result["breakdowns"]["age_gender"][0]["gender"], "female")
+        self.assertNotIn("access_token", str(result))
+        performance_mock.assert_called_once()
+        args, kwargs = performance_mock.call_args
+        self.assertEqual(args[1], "1001")
+        self.assertEqual(kwargs["date_preset"], "last_30d")
+
+    def test_account_ads_analysis_endpoint_returns_full_read_only_snapshot(self):
+        safe_result = {
+            "summary": {"campaigns_found": 2, "campaigns_analyzed": 2},
+            "campaigns": [{"campaign": {"id": "1001"}, "breakdowns": {"region": []}}],
+            "recommendations": [{"action": "KEEP_RUNNING", "requires_human_confirmation": True}],
+            "disclaimer": "Tool không tự bật, tắt Meta.",
+        }
+        with patch("web_app.get_account_ads_analysis", return_value=safe_result) as analysis_mock:
+            status, result = self.request(
+                "/api/meta/ads-analysis?date_preset=last_14d&campaign_status=ALL"
+            )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(result["summary"]["campaigns_found"], 2)
+        self.assertTrue(result["recommendations"][0]["requires_human_confirmation"])
+        self.assertNotIn("access_token", str(result))
+        analysis_mock.assert_called_once()
+        _, kwargs = analysis_mock.call_args
+        self.assertEqual(kwargs["date_preset"], "last_14d")
+        self.assertEqual(kwargs["campaign_status"], "ALL")
+
+    def test_campaign_tracking_notion_sync_requires_internal_session(self):
+        with patch("web_app.sync_campaign_tracking_to_notion") as sync_mock:
+            status, result = self.request("/api/notion/campaign-sync", {})
+        self.assertEqual(status, 403)
+        self.assertFalse(result["ok"])
+        sync_mock.assert_not_called()
+
+        cookie, csrf = self.approver_session()
+        headers = {"Cookie": cookie, "X-CSRF-Token": csrf}
+        synced = {"configured": True, "created": 1, "updated": 0, "skipped_paused": 0}
+        with patch("web_app.sync_campaign_tracking_to_notion", return_value=synced) as sync_mock:
+            status, result = self.request("/api/notion/campaign-sync", {}, headers=headers)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["created"], 1)
+        sync_mock.assert_called_once()
+
+    def test_manual_work_item_notion_sync_requires_session_and_queues_exact_flow(self):
+        key = "a" * 32 + ":1"
+        with patch("web_app.queue_work_item_notion_sync") as queue_mock:
+            status, result = self.request(
+                "/api/campaign-work-items/sync",
+                {"work_item_key": key},
+            )
+        self.assertEqual(status, 403)
+        self.assertFalse(result["ok"])
+        queue_mock.assert_not_called()
+
+        cookie, csrf = self.approver_session()
+        headers = {"Cookie": cookie, "X-CSRF-Token": csrf}
+        with (
+            patch(
+                "web_app.queue_work_item_notion_sync",
+                return_value={"work_item": {"key": key}},
+            ) as queue_mock,
+            patch(
+                "web_app.sync_pending_work_items_to_notion",
+                return_value={"ok": True, "configured": True, "created": 1, "updated": 0},
+            ) as sync_mock,
+        ):
+            status, result = self.request(
+                "/api/campaign-work-items/sync",
+                {"work_item_key": key},
+                headers=headers,
+            )
+        self.assertEqual(status, 200)
+        self.assertTrue(result["ok"])
+        queue_mock.assert_called_once_with(key)
+        sync_mock.assert_called_once()
+
+    def test_attach_campaign_endpoint_requires_session_and_returns_get_only_validation(self):
+        key = "a" * 32 + ":1"
+        attached = {
+            "work_item": {"key": key, "meta_campaign_id": "123456"},
+            "warnings": [{"code": "META_PAGE_MISMATCH", "severity": "high"}],
+        }
+        with patch("web_app.attach_meta_campaign", return_value=attached) as attach_mock:
+            status, result = self.request(
+                f"/api/campaign-work-items/{key}/attach",
+                {"campaign_id": "123456"},
+            )
+        self.assertEqual(status, 403)
+        self.assertFalse(result["ok"])
+        attach_mock.assert_not_called()
+
+        cookie, csrf = self.approver_session()
+        headers = {"Cookie": cookie, "X-CSRF-Token": csrf}
+        with (
+            patch("web_app.attach_meta_campaign", return_value=attached) as attach_mock,
+            patch("web_app.sync_pending_work_items_to_notion", return_value={"configured": False}),
+        ):
+            status, result = self.request(
+                f"/api/campaign-work-items/{key}/attach",
+                {"campaign_id": "123456"},
+                headers=headers,
+            )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["work_item"]["meta_campaign_id"], "123456")
+        self.assertEqual(result["warnings"][0]["code"], "META_PAGE_MISMATCH")
+        attach_mock.assert_called_once()
+
+    def test_complete_work_item_requires_session_and_syncs_notion(self):
+        key = "a" * 32 + ":1"
+        with patch("web_app.update_work_item_status") as update_mock:
+            status, result = self.request(
+                f"/api/campaign-work-items/{key}/status",
+                {"status": "DONE"},
+            )
+        self.assertEqual(status, 403)
+        self.assertFalse(result["ok"])
+        update_mock.assert_not_called()
+
+        cookie, csrf = self.approver_session()
+        headers = {"Cookie": cookie, "X-CSRF-Token": csrf}
+        updated = {"work_item": {"key": key, "work_status": "DONE"}}
+        with (
+            patch("web_app.update_work_item_status", return_value=updated) as update_mock,
+            patch(
+                "web_app.sync_pending_work_items_to_notion",
+                return_value={"ok": True, "configured": True, "updated": 1},
+            ) as sync_mock,
+        ):
+            status, result = self.request(
+                f"/api/campaign-work-items/{key}/status",
+                {"status": "DONE"},
+                headers=headers,
+            )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["work_item"]["work_status"], "DONE")
+        update_mock.assert_called_once_with(key, "DONE")
+        sync_mock.assert_called_once()
+
+    def test_delete_campaign_draft_requires_session_and_deletes_only_local_work_item(self):
+        key = "f" * 32 + ":1"
+        with patch("web_app.delete_campaign_work_item") as delete_mock:
+            status, result = self.request(
+                f"/api/campaign-work-items/{key}",
+                method="DELETE",
+            )
+        self.assertEqual(status, 403)
+        self.assertFalse(result["ok"])
+        delete_mock.assert_not_called()
+
+        cookie, csrf = self.approver_session()
+        headers = {"Cookie": cookie, "X-CSRF-Token": csrf}
+        with patch(
+            "web_app.delete_campaign_work_item",
+            return_value={"work_item": {"key": key, "meta_campaign_id": ""}},
+        ) as delete_mock:
+            status, result = self.request(
+                f"/api/campaign-work-items/{key}",
+                method="DELETE",
+                headers=headers,
+            )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["deleted"]["key"], key)
+        delete_mock.assert_called_once_with(key)
 
     def test_meta_preview_is_read_only_and_direct_create_endpoint_is_removed(self):
         fake_preview = {

@@ -70,7 +70,9 @@ async function main() {
     PLANNER_USER_BUNDLES_PATH: path.join(testStateDir, 'planner_user_bundles.json'),
     PLANNER_REVIEW_STORE: path.join(testStateDir, 'planner_reviews.json'),
     PLANNER_LIVE_CONTEXT_STORE: path.join(testStateDir, 'planner_live_context.json'),
-    CATALOGUE_STORE_PATH: path.join(testStateDir, 'catalogue_store.json'),
+    CAMPAIGN_TRACKING_STORE: path.join(testStateDir, 'campaign_work_items.json'),
+    NOTION_CAMPAIGN_DATA_SOURCE_ID: '',
+    NOTION_CAMPAIGN_DATABASE_ID: '',
     PLANNER_META_DRY_RUN_ON_SUBMIT: '0',
   };
   const server = spawn(

@@ -20,7 +20,30 @@ description: Phân tích yêu cầu Meta Ads của Khải Hoàn, phân loại c�
 - `get_planning_context`: gọi trước khi tư vấn hoặc tạo dữ liệu để đọc catalog, live context, bài/flow đang chọn, review và lỗi Meta hiện có.
 - `get_funnel_map`: gọi trước khi tư vấn khi `live_planner_context.planner_mode == 'funnel'` để đọc đúng sơ đồ phễu, tầng còn thiếu (`gaps`) và nguy cơ chồng lấn (`overlaps`).
 - `get_creative_previews`: gọi với danh sách link hoặc post ID tường minh khi cần đọc nội dung, loại và media của creative; không suy luận creative chỉ từ tên hoặc thumbnail.
-- `preview_meta_publish_contract`: gọi trước `submit_planner_review` để kiểm tra dry-run hợp đồng Meta và sửa lỗi cấu hình trước khi gửi người duyệt.
+- `preview_meta_publish_contract`: gọi trước `submit_planner_review` khi flow dùng bài Facebook để kiểm tra dry-run hợp đồng Meta. Không gọi cho flow chỉ dùng nguồn Notion vì đó là phiếu Ads thủ tự triển khai.
+- `get_campaign_work_items`: gọi khi cần biết flow nào đang chờ Ads thủ, đã gắn Campaign nào, Page nào và Notion đã nhận phiếu chưa.
+- `get_meta_ads_analysis`: gọi khi người dùng hỏi toàn cảnh hiệu quả tài khoản hoặc cần biết Campaign/quảng cáo nào nên tiếp tục theo dõi, kiểm tra phân phối, xem xét tạm dừng/mở lại hay thử nội dung mới. Luôn nêu khoảng thời gian, bằng chứng số liệu và mức chắc chắn; đây là gợi ý hỗ trợ, không phải lệnh tự động.
+- `get_meta_campaign_performance`: gọi khi người dùng hỏi hiệu quả một Campaign thật trên Meta. Chọn khoảng thời gian rõ ràng; đọc cây Campaign → Nhóm quảng cáo → Quảng cáo và các bảng ngày, tuổi/giới tính, địa lý, vị trí, thiết bị trước khi kết luận.
+- `attach_meta_campaign_to_flow`: chỉ gọi sau khi người dùng/Ads thủ cung cấp Campaign ID đã tạo trên Meta. Tool dùng GET để đối chiếu tài khoản, Page và objective; cảnh báo lệch nhưng không sửa Campaign.
+- `sync_campaign_register`: gọi khi người dùng yêu cầu làm mới trạng thái Campaign và sổ Notion. Tool chỉ đọc Meta; không publish, bật, tắt hoặc xóa tài sản.
+
+## Nguồn nội dung Notion
+
+- Khi người dùng giao nội dung theo folder/view Notion, dùng Notion connector để đọc chiến lược hoặc cấu trúc khi được phép; không yêu cầu GET từng bài qua Meta.
+- Sau khi đọc đúng folder/database/view người dùng chỉ định, đưa **tên + link của từng bài** thuộc tầng phễu vào `content_refs` với `type="notion_page"`, giữ `source_url`/`source_name`; gán bài vào flow bằng `content_ref_ids` và dùng `creative_mode="new_creative"`.
+- Gọi `preview_planner_plan`; sau khi người dùng xác nhận cây kế hoạch, gọi `submit_planner_review` để tạo thẳng phiếu **Mới giao** cho Ads thủ. Không đưa nguồn Notion vào hàng chờ hoặc tab nhập của Planner web.
+- `send_notion_sources_to_planner` chỉ là đường tương thích với Planner cũ. Không dùng tool đó trong luồng mới khi người dùng đã yêu cầu tạo phiếu trực tiếp.
+- Không đưa URL Notion vào `links`, không gọi `get_creative_previews` cho URL Notion và không xem nguồn Notion là creative đã sẵn sàng publish.
+- Phiếu chuyển ý định, tầng phễu, link nguồn và đúng các link bài người dùng đã chọn. Ads thủ mở thẳng từng bài Notion và hoàn thiện quảng cáo trong Ads Manager.
+- Khi gửi phiếu, mỗi flow vẫn tạo một dòng công việc nội bộ để giữ liên kết Meta chính xác. Lớp hiển thị Notion gom theo `review_id + campaign_code`, nên mỗi Campaign trong phiếu chỉ có một dòng tổng quan với số nhóm và số quảng cáo. Notion lỗi không làm mất phiếu; lần đồng bộ sau sẽ thử lại.
+- Sau khi Ads thủ tạo Campaign, gắn Campaign ID vào đúng dòng flow. Meta là nguồn chuẩn của trạng thái và số liệu; Notion chỉ là bảng tổng quan cho con người.
+
+## Công cụ quản lý preset
+
+- Luôn gọi `get_saved_presets` đúng loại trước khi tạo, sửa hoặc xóa để kiểm tra mã, nguồn gốc và tránh thao tác nhầm.
+- Với tệp đối tượng, phải đọc riêng hai lớp metadata: `originLabel` cho biết preset do tool, Meta đồng bộ hay người dùng tạo; `metaAssetState`/`metaAssetLabel` cho biết preset có thật sự tham chiếu tài sản Meta hay chưa. Preset người dùng tạo vẫn có thể mang nhãn `Có tài sản Meta` nếu đã gắn ID Custom Audience hoặc Pixel/Dataset.
+- `delete_saved_preset` chỉ xóa preset lưu trong Planner sau khi người dùng xác nhận rõ (`confirm_delete=true`). Preset có nguồn Meta/hệ thống là chỉ đọc và phải được giữ nguyên.
+- Xóa preset trong Planner không xóa Custom Audience, Campaign, Ad set, Ads hay bất kỳ tài sản nào trên Meta.
 
 `funnelStage` là metadata nội bộ của Planner với các giá trị `cold`, `warm`, `hot` hoặc `unknown`. Trường này chỉ dùng để phân tầng, lọc gợi ý và cảnh báo phễu; không gửi `funnelStage` lên Meta.
 
@@ -32,6 +55,7 @@ description: Phân tích yêu cầu Meta Ads của Khải Hoàn, phân loại c�
 - Nếu thiếu nguồn Custom Audience, khoảng lưu, Page/tài sản hoặc điều kiện Lookalike, đánh dấu `CẦN ADS THỦ XÁC NHẬN`.
 - Chỉ chọn mã bundle tồn tại trong catalog được cung cấp. Không bịa ID Meta.
 - Tạo bản nháp để con người duyệt; không tự publish, bật, tắt hoặc xóa tài sản Meta.
+- Không kết luận bật/tắt chỉ từ một chỉ số. Với dữ liệu hiệu quả, phải nêu phạm vi thời gian, đối tượng đang so sánh và bằng chứng; mọi thay đổi trạng thái cần Ads thủ xác nhận trong Ads Manager.
 
 ## Đầu ra tư vấn tối thiểu
 
