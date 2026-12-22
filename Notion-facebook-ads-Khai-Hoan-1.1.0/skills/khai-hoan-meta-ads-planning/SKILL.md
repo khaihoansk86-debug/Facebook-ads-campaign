@@ -8,7 +8,8 @@ description: Phân tích yêu cầu Meta Ads của Khải Hoàn, phân loại c�
 ## Quy trình bắt buộc
 
 1. Đọc [product-principles.md](references/product-principles.md) trước khi đề xuất thay đổi workflow.
-2. Với yêu cầu về đối tượng, đọc đầy đủ [audience-taxonomy.md](references/audience-taxonomy.md).
+2. Đọc [meta-ads-manager-ui-standard.md](references/meta-ads-manager-ui-standard.md) (và [meta-ui-update-protocol.md](references/meta-ui-update-protocol.md) khi nghi ngờ Meta đổi giao diện) để nắm chính xác toàn bộ màn hình, dropdown, tùy chọn Advantage+ vs Thủ công và giới hạn API thật của Meta Ads Manager — không cần chạy quét lại UI mỗi phiên.
+3. Với yêu cầu về đối tượng, đọc đầy đủ [audience-taxonomy.md](references/audience-taxonomy.md).
 3. Với Planner hoặc phân tầng khách hàng, đọc [khai-hoan-funnel.md](references/khai-hoan-funnel.md) và [planner-analysis.md](references/planner-analysis.md).
 4. Với ngân sách hoặc giá thầu, đọc đầy đủ [budget-and-bidding.md](references/budget-and-bidding.md).
 5. Với vị trí quảng cáo, đọc đầy đủ [placement-planning.md](references/placement-planning.md).
@@ -16,6 +17,8 @@ description: Phân tích yêu cầu Meta Ads của Khải Hoàn, phân loại c�
 7. Khi dùng hình đào tạo, đọc [image-guide.md](references/image-guide.md); phân biệt sơ đồ tái dựng với ảnh chụp Meta.
 
 ## Công cụ đọc bắt buộc
+
+- `get_meta_connection_assets`: đọc tài khoản đang cấu hình (`account_id`) và danh sách tài khoản/Page token nhìn thấy trước khi chọn Page cho kế hoạch. Chỉ dùng ID trả về; nếu có nhiều Page, hỏi người dùng chọn đúng Page. `warnings` nghĩa là kết quả có thể chưa đầy đủ. Page nhìn thấy không đồng nghĩa Page thuộc tài khoản đó, và `has_token` không chứng minh mọi quyền đăng quảng cáo. Tool chỉ đọc, không đổi tài khoản toàn hệ thống và không nhận/trả token. Người dùng thêm Page bằng cách cấp quyền cho System User trong BM rồi bấm **Kết nối Meta → Làm mới danh sách**; không yêu cầu thay token nếu chưa có bằng chứng token hỏng.
 
 - `get_planning_context`: gọi trước khi tư vấn hoặc tạo dữ liệu để đọc catalog, live context, bài/flow đang chọn, review và lỗi Meta hiện có.
 - `get_funnel_map`: gọi trước khi tư vấn khi `live_planner_context.planner_mode == 'funnel'` để đọc đúng sơ đồ phễu, tầng còn thiếu (`gaps`) và nguy cơ chồng lấn (`overlaps`).
@@ -27,7 +30,21 @@ description: Phân tích yêu cầu Meta Ads của Khải Hoàn, phân loại c�
 - `attach_meta_campaign_to_flow`: chỉ gọi sau khi người dùng/Ads thủ cung cấp Campaign ID đã tạo trên Meta. Tool dùng GET để đối chiếu tài khoản, Page và objective; cảnh báo lệch nhưng không sửa Campaign.
 - `sync_campaign_register`: gọi khi người dùng yêu cầu làm mới trạng thái Campaign và sổ Notion. Tool chỉ đọc Meta; không publish, bật, tắt hoặc xóa tài sản.
 
-## Nguồn nội dung Notion
+## Quy tắc tên kế hoạch
+
+Khi lấy bài từ Page qua MCP: gọi `get_meta_connection_assets`, xác nhận Page với
+người dùng, rồi truyền đúng `page_id` vào `get_page_posts` cùng khoảng ngày.
+Bỏ trống `page_id` chỉ khi người dùng muốn Page mặc định. Với bài Facebook, giữ
+Page trong `link_metadata`; với nguồn Notion, giữ `page_id/page_name` trong
+`content_refs`. Không sửa cấu hình tài khoản chung để chọn Page cho một phiếu.
+
+- Gợi ý `plan_name` theo mẫu `Cách lập | Page | Mục tiêu | Chủ đề | YYYY-MM-DD`, tối đa 200 ký tự; ngày theo Việt Nam.
+- Cách lập: Tự do, Phễu hoặc Nguồn đối tượng. Dùng Page, mục tiêu và chủ đề đã được người dùng xác nhận, không bịa thông tin thiếu.
+- Người dùng có thể sửa tên. Luôn giữ tên đã sửa; chỉ đề xuất thay khi được yêu cầu. Đọc `live_planner_context.plan_name` nếu lập tiếp trên web.
+- Gửi `plan_name` trong preview và submit cùng một giá trị. Đây là tên phiếu, không phải `ad_name` (tên quảng cáo đơn), không tự đổi tên Campaign trên Meta.
+- Không đưa ngân sách, trạng thái chạy hoặc tên nhân viên vào tên kế hoạch.
+
+## Luồng nguồn Notion
 
 - Khi người dùng giao nội dung theo folder/view Notion, dùng Notion connector để đọc chiến lược hoặc cấu trúc khi được phép; không yêu cầu GET từng bài qua Meta.
 - Sau khi đọc đúng folder/database/view người dùng chỉ định, đưa **tên + link của từng bài** thuộc tầng phễu vào `content_refs` với `type="notion_page"`, giữ `source_url`/`source_name`; gán bài vào flow bằng `content_ref_ids` và dùng `creative_mode="new_creative"`.

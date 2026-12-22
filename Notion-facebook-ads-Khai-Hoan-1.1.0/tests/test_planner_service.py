@@ -6,6 +6,14 @@ from ads_core.planner_service import PlannerValidationError, preview_plan, publi
 
 
 class PlannerServiceTests(unittest.TestCase):
+    def test_plan_name_is_preserved_and_bounded(self):
+        payload = self.base_payload()
+        payload['plan_name'] = '  My plan  '
+        self.assertEqual(preview_plan(payload)['plan_name'], 'My plan')
+        payload['plan_name'] = 'x' * 201
+        with self.assertRaises(PlannerValidationError):
+            preview_plan(payload)
+
     def base_payload(self):
         return {
             "links": ["https://facebook.com/post-a", "https://facebook.com/post-b"],

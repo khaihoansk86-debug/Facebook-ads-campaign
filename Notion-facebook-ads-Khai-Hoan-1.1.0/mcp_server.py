@@ -16,6 +16,7 @@ import math
 import os
 import sys
 import threading
+import time
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -41,6 +42,7 @@ from ads_core.meta_service import (
     MetaValidationError,
     get_meta_audiences,
     get_meta_campaigns,
+    get_meta_connection_assets,
     page_hints_from_link_metadata,
 )
 from ads_core.mcp_auth_policy import TOOL_AUTH_POLICY, tool_auth_policy
@@ -74,7 +76,7 @@ from ads_core.planning_context_service import (
     get_live_planner_context,
     get_planning_context,
 )
-from ads_core.planner_service import PlannerValidationError, preview_plan, public_catalog
+from ads_core.planner_service import PlannerValidationError, preview_plan, public_catalog, clean_plan_destination
 from ads_core.preset_service import PresetValidationError, create_preset, delete_preset, list_presets, update_preset
 from ads_core.review_service import (
     DEFAULT_REVIEW_STORE_PATH,
@@ -82,6 +84,36 @@ from ads_core.review_service import (
     get_review,
     list_reviews,
     submit_review,
+)
+from ads_core.ai_activity_service import (
+    DEFAULT_AI_ACTIVITY_PATH,
+    AiActivityValidationError,
+    list_ai_activities,
+    list_ai_decisions,
+    record_ai_activity,
+    record_ai_decision,
+)
+from ads_core.page_workspace_service import (
+    DEFAULT_PAGE_WORKSPACES_PATH,
+    PageWorkspaceValidationError,
+    list_page_workspaces,
+    select_active_page_workspace,
+    upsert_page_workspace,
+)
+from ads_core.content_hub_bridge import (
+    DEFAULT_FEEDBACK_LEDGER_PATH,
+    ContentHubBridgeError,
+    fetch_content_hub_posts,
+    push_ads_feedback_to_content_hub,
+)
+from ads_core.page_audit_service import (
+    DEFAULT_PAGE_AUDITS_PATH,
+    PageAuditValidationError,
+    get_page_audit,
+    ingest_page_scan,
+    list_page_audits,
+    run_page_ocr_and_audit,
+    scan_page_via_meta_api,
 )
 
 
@@ -234,6 +266,13 @@ def _planner_payload_schema(*, include_submitter: bool) -> dict[str, Any]:
         "content_refs": {"type": "array", "items": CONTENT_REF_SCHEMA, "maxItems": 100},
         "flows": {"type": "array", "items": FLOW_SCHEMA, "minItems": 1, "maxItems": 100},
         "ad_name": {"type": "string", "maxLength": 200},
+        "plan_name": {"type": "string", "maxLength": 200, "description": "Tên kế hoạch do người dùng sửa được: Cách lập | Page | Mục tiêu | Chủ đề | YYYY-MM-DD. Khác ad_name; không đổi tên tài sản Meta."},
+        "plan_destination": _object_schema({
+            "account_id": {"type": "string", "pattern": "^(act_)?[0-9]+$", "maxLength": 36},
+            "account_name": {"type": "string", "maxLength": 200},
+            "page_id": {"type": "string", "pattern": "^[0-9]+$", "maxLength": 32},
+            "page_name": {"type": "string", "maxLength": 200},
+        }),
         "plan_note": {"type": "string", "maxLength": 4000},
         "link_metadata": {
             "type": "object",
@@ -283,6 +322,13 @@ PRESET_PROPERTIES = {
 
 
 TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "get_meta_connection_assets",
+        "title": "Đọc tài khoản quảng cáo và Page",
+        "description": "Đọc tài khoản đang cấu hình và danh sách tài khoản/Page token nhìn thấy. Gọi trước khi chọn Page cho kế hoạch. Không đổi tài khoản, không trả token; Page không mặc nhiên thuộc tài khoản đang dùng. Warnings nghĩa là danh sách có thể chưa đầy đủ.",
+        "inputSchema": _object_schema({}),
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+    },
     {
         "name": "get_planner_catalog",
         "title": "Đọc catalog Planner",
@@ -430,6 +476,7 @@ TOOLS: list[dict[str, Any]] = [
         ),
         "inputSchema": _object_schema(
             {
+                "page_id": {"type": "string", "pattern": "^[0-9]+$", "maxLength": 32, "description": "Page ID đã chọn từ get_meta_connection_assets; bỏ trống để dùng Page mặc định."},
                 "since": {"type": "string", "format": "date", "description": "Ngày bắt đầu YYYY-MM-DD."},
                 "until": {"type": "string", "format": "date", "description": "Ngày kết thúc YYYY-MM-DD, có tính ngày này."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
@@ -816,6 +863,191 @@ TOOLS: list[dict[str, Any]] = [
             "openWorldHint": False,
         },
     },
+    {
+        "name": "list_page_workspaces",
+        "title": "Xem danh sách Page Workspace (Multi-Page)",
+        "description": "Trả về tất cả Facebook Page, Ad Account, Pixel và trần ngân sách đang được quản lý cùng active_page_id.",
+        "inputSchema": _object_schema({}),
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "upsert_page_workspace",
+        "title": "Đăng ký hoặc cập nhật Page Workspace",
+        "description": "Thêm mới hoặc cập nhật cấu hình một Facebook Page (page_id, page_name, ad_account_id, pixel_id, content_hub_channel, daily_budget_cap).",
+        "inputSchema": _object_schema(
+            {
+                "page_id": {"type": "string", "minLength": 1, "maxLength": 64},
+                "page_name": {"type": "string", "minLength": 1, "maxLength": 160},
+                "ad_account_id": {"type": "string", "maxLength": 64},
+                "pixel_id": {"type": "string", "maxLength": 64},
+                "content_hub_channel": {"type": "string", "maxLength": 120},
+                "daily_budget_cap": {"type": "number", "minimum": 0},
+                "default_geo": {"type": "string", "maxLength": 200},
+                "funnel_notes": {"type": "string", "maxLength": 1000},
+                "status": {"type": "string", "enum": ["ACTIVE", "PAUSED", "ARCHIVED"], "default": "ACTIVE"},
+                "set_active": {"type": "boolean", "default": False},
+                "requested_by": {"type": "string", "maxLength": 80},
+            },
+            ["page_id", "page_name"],
+        ),
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "select_active_page_workspace",
+        "title": "Chuyển Page Workspace đang làm việc",
+        "description": "Chọn active_page_id để đồng bộ ngữ cảnh làm việc giữa AI và giao diện quan sát AI Console.",
+        "inputSchema": _object_schema(
+            {
+                "page_id": {"type": "string", "minLength": 1, "maxLength": 64},
+                "requested_by": {"type": "string", "maxLength": 80},
+            },
+            ["page_id"],
+        ),
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "get_content_hub_posts",
+        "title": "Lấy bài đã đăng từ Content Hub",
+        "description": "Kéo danh sách bài viết từ Content Hub (mặc định http://127.0.0.1:8896) để AI chọn bài đưa vào kế hoạch quảng cáo.",
+        "inputSchema": _object_schema(
+            {
+                "page_id": {"type": "string", "maxLength": 64},
+                "channel": {"type": "string", "maxLength": 120},
+                "status": {"type": "string", "maxLength": 64},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 30},
+            }
+        ),
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+    },
+    {
+        "name": "push_ads_feedback_to_content_hub",
+        "title": "Gửi kết quả Ads (WINNER/LOSER) về Content Hub",
+        "description": "Đồng bộ kết quả chạy quảng cáo của một bài viết (verdict, spend, cost_per_result, ctr) ngược về Content Hub và lưu sổ cái cục bộ.",
+        "inputSchema": _object_schema(
+            {
+                "verdict": {"type": "string", "enum": ["WINNER", "LOSER", "RUNNING", "PAUSED", "FATIGUED", "TESTING"]},
+                "summary": {"type": "string", "minLength": 1, "maxLength": 1000},
+                "post_id": {"type": "string", "maxLength": 120},
+                "post_url": {"type": "string", "maxLength": 500},
+                "page_id": {"type": "string", "maxLength": 64},
+                "campaign_id": {"type": "string", "maxLength": 64},
+                "ad_id": {"type": "string", "maxLength": 64},
+                "spend": {"type": "number", "minimum": 0},
+                "cost_per_result": {"type": "number", "minimum": 0},
+                "ctr": {"type": "number", "minimum": 0},
+                "requested_by": {"type": "string", "maxLength": 80},
+            },
+            ["verdict", "summary"],
+        ),
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
+    },
+    {
+        "name": "get_ai_activity_log",
+        "title": "Xem nhật ký thao tác và khuyến nghị AI",
+        "description": "Đọc các thao tác MCP gần nhất và danh sách khuyến nghị AI đang hiển thị cho con người trên AI Console.",
+        "inputSchema": _object_schema(
+            {
+                "page_id": {"type": "string", "maxLength": 64},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 30},
+            }
+        ),
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "log_ai_decision",
+        "title": "Ghi bản phân tích và khuyến nghị AI lên AI Console",
+        "description": "Dùng để AI công bố bản đánh giá Page/Campaign, danh sách bài nên chọn, hoặc đề xuất Scale/Kill/Refresh lên màn hình cho con người duyệt.",
+        "inputSchema": _object_schema(
+            {
+                "title": {"type": "string", "minLength": 1, "maxLength": 200},
+                "summary": {"type": "string", "minLength": 1, "maxLength": 1500},
+                "decision_type": {
+                    "type": "string",
+                    "enum": ["SELECT_POSTS", "FUNNEL_PLAN", "SCALE", "PAUSE", "REFRESH", "BUDGET_SHIFT", "AUDIT", "GENERAL"],
+                    "default": "GENERAL",
+                },
+                "confidence": {"type": "string", "enum": ["HIGH", "MEDIUM", "LOW"], "default": "MEDIUM"},
+                "rationale": {"type": "string", "maxLength": 1500},
+                "recommended_actions": {"type": "array", "items": {"type": "string", "maxLength": 300}, "maxItems": 15},
+                "metrics_snapshot": {"type": "object"},
+                "page_id": {"type": "string", "maxLength": 64},
+                "campaign_id": {"type": "string", "maxLength": 64},
+                "review_id": {"type": "string", "maxLength": 64},
+                "requested_by": {"type": "string", "maxLength": 80},
+            },
+            ["title", "summary"],
+        ),
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "ingest_page_scan",
+        "title": "Nạp dữ liệu lướt Page (Chrome/API) vào hệ thống",
+        "description": "Bước 1 của quy trình AI-first: lưu danh sách bài viết vừa lướt trên Page (post_url, caption, image_urls, ocr_text, reactions, comments, shares, views) để chạy OCR và phân tích hướng chạy Ads.",
+        "inputSchema": _object_schema(
+            {
+                "page_id": {"type": "string", "maxLength": 64},
+                "page_name": {"type": "string", "maxLength": 160},
+                "page_url": {"type": "string", "maxLength": 400},
+                "followers": {"type": "integer", "minimum": 0},
+                "likes": {"type": "integer", "minimum": 0},
+                "source": {"type": "string", "maxLength": 60, "default": "chrome_extension"},
+                "posts": {"type": "array", "minItems": 1, "maxItems": 60, "items": {"type": "object"}},
+                "auto_analyze": {"type": "boolean", "default": False},
+                "requested_by": {"type": "string", "maxLength": 80},
+            },
+            ["posts"],
+        ),
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "run_page_ocr_and_audit",
+        "title": "Chạy OCR ảnh/creative và phân tích hướng chạy Ads cho Page",
+        "description": "Chạy Gemini Vision OCR đọc chữ trên ảnh bài viết của một phiên quét Page (scan_id), chấm điểm từng bài, phân tầng T1/T2/T3, chỉ ra hướng chạy hợp lý và bài nên lên Ads ngay.",
+        "inputSchema": _object_schema(
+            {
+                "scan_id": {"type": "string", "minLength": 1, "maxLength": 64},
+                "max_ocr_posts": {"type": "integer", "minimum": 0, "maximum": 30, "default": 15},
+                "run_vision_ocr": {"type": "boolean", "default": True},
+                "requested_by": {"type": "string", "maxLength": 80},
+            },
+            ["scan_id"],
+        ),
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
+    },
+    {
+        "name": "scan_page_via_meta_api",
+        "title": "Quét toàn bộ bài + ảnh (subattachments) + video Page qua Meta Graph API & OCR",
+        "description": "Dùng System User Token kéo 100% ảnh gốc (kể cả bài 3-5-10 hình) và video/reel (kèm source .mp4 & views) từ Meta Graph API, chạy Gemini Vision OCR và ra chiến thuật chạy Ads tối ưu cho từng bài.",
+        "inputSchema": _object_schema(
+            {
+                "page_id": {"type": "string", "maxLength": 64},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20},
+                "auto_analyze": {"type": "boolean", "default": True},
+                "max_ocr_posts": {"type": "integer", "minimum": 0, "maximum": 30, "default": 10},
+                "run_vision_ocr": {"type": "boolean", "default": True},
+                "requested_by": {"type": "string", "maxLength": 80},
+            }
+        ),
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
+    },
+    {
+        "name": "get_page_audits",
+        "title": "Xem kết quả lướt Page, OCR và phân tích hướng chạy Ads",
+        "description": "Đọc danh sách các phiên quét Page hoặc chi tiết 1 phiên theo scan_id (kèm chữ OCR, điểm chấm từng bài, hướng chạy và lỗ hổng nội dung).",
+        "inputSchema": _object_schema(
+            {
+                "scan_id": {"type": "string", "maxLength": 64},
+                "page_id": {"type": "string", "maxLength": 64},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 15},
+            }
+        ),
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
 ]
 
 
@@ -1104,7 +1336,11 @@ def _get_planning_context(arguments: dict[str, Any]) -> dict[str, Any]:
 
 def _get_page_posts(arguments: dict[str, Any]) -> dict[str, Any]:
     limit = _bounded_int(arguments.get("limit"), default=50, minimum=1, maximum=100)
-    result = get_page_posts_by_date(arguments.get("since"), arguments.get("until"), _load_meta_config())
+    page_id = str(arguments.get("page_id") or "").strip()
+    if page_id and (not page_id.isascii() or not page_id.isdigit() or len(page_id) > 32):
+        raise McpToolError("page_id phải là ID Page dạng số lấy từ get_meta_connection_assets.")
+    options = {"page_id": page_id} if page_id else {}
+    result = get_page_posts_by_date(arguments.get("since"), arguments.get("until"), _load_meta_config(), **options)
     posts = result.get("posts") or []
     return {
         **result,
@@ -1369,6 +1605,14 @@ def _clean_planner_payload(arguments: dict[str, Any], *, actor_key: str | None =
         "ad_name": ad_name,
         "plan_note": plan_note,
     }
+    if "plan_name" in arguments:
+        plan_name = str(arguments.get("plan_name") or "").strip()
+        if len(plan_name) > 200:
+            raise McpToolError("Tên kế hoạch không được dài quá 200 ký tự.")
+        if plan_name:
+            payload["plan_name"] = plan_name
+    if arguments.get("plan_destination"):
+        payload["plan_destination"] = clean_plan_destination(arguments["plan_destination"])
     if actor_key:
         payload[actor_key] = _clean_actor(arguments.get(actor_key))
     return payload
@@ -1553,7 +1797,168 @@ def _get_planner_review(arguments: dict[str, Any]) -> dict[str, Any]:
     return {"review": _mcp_handoff_review(get_review(review_id, _review_store_path()))}
 
 
+def _ai_activity_store_path() -> Path:
+    configured = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+    if configured:
+        return Path(configured)
+    review_store = str(os.environ.get("PLANNER_REVIEW_STORE") or "").strip()
+    if review_store:
+        return Path(review_store).resolve().parent / "ai_activity_log.json"
+    return DEFAULT_AI_ACTIVITY_PATH
+
+
+def _page_workspace_store_path() -> Path:
+    configured = str(os.environ.get("PAGE_WORKSPACES_STORE_PATH") or "").strip()
+    return Path(configured) if configured else DEFAULT_PAGE_WORKSPACES_PATH
+
+
+def _content_hub_feedback_path() -> Path:
+    configured = str(os.environ.get("CONTENT_HUB_FEEDBACK_STORE_PATH") or "").strip()
+    return Path(configured) if configured else DEFAULT_FEEDBACK_LEDGER_PATH
+
+
+def _page_audits_store_path() -> Path:
+    configured = str(os.environ.get("PAGE_AUDITS_STORE_PATH") or "").strip()
+    return Path(configured) if configured else DEFAULT_PAGE_AUDITS_PATH
+
+
+def _ingest_page_scan(arguments: dict[str, Any]) -> dict[str, Any]:
+    tool.load_env(ENV_PATH, override=True)
+    scan = ingest_page_scan(
+        arguments,
+        requested_by=str(arguments.get("requested_by") or "AI / MCP"),
+        store_path=_page_audits_store_path(),
+    )
+    if arguments.get("auto_analyze"):
+        scan = run_page_ocr_and_audit(
+            scan["id"],
+            requested_by=str(arguments.get("requested_by") or "AI / MCP"),
+            store_path=_page_audits_store_path(),
+            activity_store_path=_ai_activity_store_path(),
+        )
+    return {"scan": scan}
+
+
+def _run_page_ocr_and_audit(arguments: dict[str, Any]) -> dict[str, Any]:
+    tool.load_env(ENV_PATH, override=True)
+    scan = run_page_ocr_and_audit(
+        str(arguments.get("scan_id") or ""),
+        max_ocr_posts=int(arguments.get("max_ocr_posts", 15)),
+        run_vision_ocr=bool(arguments.get("run_vision_ocr", True)),
+        requested_by=str(arguments.get("requested_by") or "AI / MCP"),
+        store_path=_page_audits_store_path(),
+        activity_store_path=_ai_activity_store_path(),
+    )
+    return {"scan": scan}
+
+
+def _scan_page_via_meta_api(arguments: dict[str, Any]) -> dict[str, Any]:
+    tool.load_env(ENV_PATH, override=True)
+    scan = scan_page_via_meta_api(
+        page_id=str(arguments.get("page_id") or ""),
+        limit=int(arguments.get("limit") or 20),
+        auto_analyze=bool(arguments.get("auto_analyze", True)),
+        max_ocr_posts=int(arguments.get("max_ocr_posts", 10)),
+        run_vision_ocr=bool(arguments.get("run_vision_ocr", True)),
+        requested_by=str(arguments.get("requested_by") or "AI / MCP"),
+        store_path=_page_audits_store_path(),
+        activity_store_path=_ai_activity_store_path(),
+        config=_load_meta_config(),
+    )
+    return {"scan": scan}
+
+
+def _get_page_audits(arguments: dict[str, Any]) -> dict[str, Any]:
+    scan_id = str(arguments.get("scan_id") or "").strip()
+    if scan_id:
+        return {"scan": get_page_audit(scan_id, store_path=_page_audits_store_path())}
+    return list_page_audits(
+        page_id=str(arguments.get("page_id") or ""),
+        limit=int(arguments.get("limit") or 15),
+        store_path=_page_audits_store_path(),
+    )
+
+
+def _list_page_workspaces(arguments: dict[str, Any]) -> dict[str, Any]:
+    _ = arguments
+    tool.load_env(ENV_PATH, override=True)
+    return list_page_workspaces(store_path=_page_workspace_store_path())
+
+
+def _upsert_page_workspace(arguments: dict[str, Any]) -> dict[str, Any]:
+    return upsert_page_workspace(
+        arguments,
+        requested_by=str(arguments.get("requested_by") or "AI / MCP"),
+        store_path=_page_workspace_store_path(),
+    )
+
+
+def _select_active_page_workspace(arguments: dict[str, Any]) -> dict[str, Any]:
+    return select_active_page_workspace(
+        str(arguments.get("page_id") or ""),
+        store_path=_page_workspace_store_path(),
+    )
+
+
+def _get_content_hub_posts(arguments: dict[str, Any]) -> dict[str, Any]:
+    tool.load_env(ENV_PATH, override=True)
+    return fetch_content_hub_posts(
+        page_id=str(arguments.get("page_id") or ""),
+        channel=str(arguments.get("channel") or ""),
+        status=str(arguments.get("status") or ""),
+        limit=int(arguments.get("limit") or 30),
+    )
+
+
+def _push_ads_feedback_to_content_hub(arguments: dict[str, Any]) -> dict[str, Any]:
+    tool.load_env(ENV_PATH, override=True)
+    record = push_ads_feedback_to_content_hub(
+        verdict=str(arguments.get("verdict") or ""),
+        summary=str(arguments.get("summary") or ""),
+        post_id=str(arguments.get("post_id") or ""),
+        post_url=str(arguments.get("post_url") or ""),
+        page_id=str(arguments.get("page_id") or ""),
+        campaign_id=str(arguments.get("campaign_id") or ""),
+        ad_id=str(arguments.get("ad_id") or ""),
+        spend=arguments.get("spend"),
+        cost_per_result=arguments.get("cost_per_result"),
+        ctr=arguments.get("ctr"),
+        requested_by=str(arguments.get("requested_by") or "AI / MCP"),
+        ledger_path=_content_hub_feedback_path(),
+    )
+    return {"feedback": record}
+
+
+def _get_ai_activity_log(arguments: dict[str, Any]) -> dict[str, Any]:
+    page_id = str(arguments.get("page_id") or "")
+    limit = int(arguments.get("limit") or 30)
+    store = _ai_activity_store_path()
+    return {
+        "activity": list_ai_activities(limit=limit, page_id=page_id, store_path=store),
+        "decisions": list_ai_decisions(limit=limit, page_id=page_id, store_path=store),
+    }
+
+
+def _log_ai_decision(arguments: dict[str, Any]) -> dict[str, Any]:
+    decision = record_ai_decision(
+        title=str(arguments.get("title") or ""),
+        summary=str(arguments.get("summary") or ""),
+        decision_type=str(arguments.get("decision_type") or "GENERAL"),
+        confidence=str(arguments.get("confidence") or "MEDIUM"),
+        rationale=str(arguments.get("rationale") or ""),
+        recommended_actions=arguments.get("recommended_actions"),
+        metrics_snapshot=arguments.get("metrics_snapshot"),
+        page_id=str(arguments.get("page_id") or ""),
+        campaign_id=str(arguments.get("campaign_id") or ""),
+        review_id=str(arguments.get("review_id") or ""),
+        requested_by=str(arguments.get("requested_by") or "AI / MCP"),
+        store_path=_ai_activity_store_path(),
+    )
+    return {"decision": decision}
+
+
 TOOL_HANDLERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
+    "get_meta_connection_assets": lambda arguments: get_meta_connection_assets(_load_meta_config()),
     "get_planner_catalog": _get_planner_catalog,
     "get_planning_context": _get_planning_context,
     "send_notion_sources_to_planner": _send_notion_sources_to_planner,
@@ -1580,6 +1985,17 @@ TOOL_HANDLERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "list_improvement_suggestions": _list_improvement_suggestions,
     "list_planner_reviews": _list_planner_reviews,
     "get_planner_review": _get_planner_review,
+    "list_page_workspaces": _list_page_workspaces,
+    "upsert_page_workspace": _upsert_page_workspace,
+    "select_active_page_workspace": _select_active_page_workspace,
+    "get_content_hub_posts": _get_content_hub_posts,
+    "push_ads_feedback_to_content_hub": _push_ads_feedback_to_content_hub,
+    "get_ai_activity_log": _get_ai_activity_log,
+    "log_ai_decision": _log_ai_decision,
+    "ingest_page_scan": _ingest_page_scan,
+    "run_page_ocr_and_audit": _run_page_ocr_and_audit,
+    "scan_page_via_meta_api": _scan_page_via_meta_api,
+    "get_page_audits": _get_page_audits,
 }
 
 
@@ -1606,10 +2022,55 @@ def call_tool(
     context_token = _INVOCATION_CONTEXT.set(
         McpInvocationContext(authenticated_identity, request_id)
     )
+    started = time.perf_counter()
+    actor_label = (
+        authenticated_identity.name
+        if authenticated_identity is not None
+        else str(clean_arguments.get("requested_by") or clean_arguments.get("submitted_by") or "AI / MCP")
+    )
+    page_hint = str(clean_arguments.get("page_id") or "")
     try:
         result = _sanitize(handler(clean_arguments))
+    except Exception as exc:
+        if name != "get_ai_activity_log":
+            try:
+                record_ai_activity(
+                    name,
+                    actor=actor_label,
+                    summary=f"Lỗi khi AI chạy {name}",
+                    status="ERROR",
+                    access=policy.access,
+                    page_id=page_hint,
+                    duration_ms=int((time.perf_counter() - started) * 1000),
+                    error_message=str(exc),
+                    store_path=_ai_activity_store_path(),
+                )
+            except Exception:
+                pass
+        raise
     finally:
         _INVOCATION_CONTEXT.reset(context_token)
+    if name != "get_ai_activity_log":
+        try:
+            review_hint = ""
+            if isinstance(result, dict):
+                rev = result.get("review")
+                if isinstance(rev, dict):
+                    review_hint = str(rev.get("id") or "")
+            status_tag = "PENDING_APPROVAL" if name in {"submit_planner_review", "log_ai_decision"} else "OK"
+            record_ai_activity(
+                name,
+                actor=actor_label,
+                summary=f"AI chạy {name}",
+                status=status_tag,
+                access=policy.access,
+                page_id=page_hint,
+                review_id=review_hint,
+                duration_ms=int((time.perf_counter() - started) * 1000),
+                store_path=_ai_activity_store_path(),
+            )
+        except Exception:
+            pass
     text = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
     return {
         "content": [{"type": "text", "text": text}],
@@ -1707,6 +2168,10 @@ def handle_request(
             OpsInsightValidationError,
             PlanningContextError,
             NotionSourceInboxValidationError,
+            AiActivityValidationError,
+            PageWorkspaceValidationError,
+            ContentHubBridgeError,
+            PageAuditValidationError,
         ) as exc:
             result = _error_tool_result(exc)
         except Exception:

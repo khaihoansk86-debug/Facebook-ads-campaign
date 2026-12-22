@@ -1,0 +1,1009 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#06080d">
+  <title>Khải Hoàn Ads · AI-First Cockpit</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="cockpit.css?v=20261222-domworker1">
+</head>
+<body>
+  <div class="app-layout">
+    <!-- SIDEBAR RAIL (LINEAR / VERCEL DARK OBSIDIAN) -->
+    <aside class="sidebar" id="appSidebar" aria-label="Điều hướng chính">
+      <div class="sidebar-top">
+        <div class="brand">
+          <div class="brand-badge" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          </div>
+          <div class="brand-copy">
+            <strong>Khải Hoàn Ads</strong>
+            <span>AI-First Operations</span>
+          </div>
+        </div>
+        <button class="btn-icon mobile-only" type="button" id="closeSidebarBtn" aria-label="Đóng menu">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <div class="sidebar-section">
+        <div class="sidebar-label">Không gian làm việc</div>
+        <nav class="tabs sidebar-nav" role="tablist" aria-label="Khu vực chính">
+          <button class="tab active" type="button" role="tab" aria-selected="true" data-tab="assets">
+            <svg class="nav-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            <span>1. Quản lý Tài nguyên</span>
+          </button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-tab="stats">
+            <svg class="nav-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            <span>2. Dự án &amp; Báo cáo</span>
+          </button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-tab="inbox">
+            <svg class="nav-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>3. Inbox &amp; Hiệu quả Tin nhắn</span>
+          </button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-tab="library">
+            <svg class="nav-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span>4. Giám sát &amp; Nhật ký</span>
+            <span class="redflag-count-pill hidden" id="navRedflagPill">0</span>
+          </button>
+        </nav>
+      </div>
+
+      <section class="sidebar-section sidebar-projects" id="statsProjectBar" aria-label="Ngữ cảnh Dự án đang làm việc">
+        <div class="sidebar-label-row">
+          <span class="sidebar-label">Folder Dự án</span>
+          <button class="btn-ghost-mini" type="button" id="manageProjectsBtn" title="Cấu hình & gắn tài nguyên Dự án">Cấu hình</button>
+        </div>
+        <div class="project-tabs sidebar-proj-list" id="statsProjectTabs" role="tablist" aria-label="Chọn dự án">
+          <button class="proj-tab active" type="button" data-project="ALL">Tất cả Dự án</button>
+        </div>
+      </section>
+
+      <div class="sidebar-footer">
+        <div class="conn-pill" id="serverPill" role="status" aria-live="polite">
+          <span class="dot" id="serverDot"></span>
+          <span id="serverLabel">Đang kết nối…</span>
+        </div>
+        <button class="btn btn-secondary btn-sm sidebar-token-btn" type="button" id="openTokenBtn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+          <span>Đổi Token Meta</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT STAGE -->
+    <div class="main-stage">
+      <header class="stage-topbar">
+        <div class="stage-topbar-left">
+          <button class="btn-icon mobile-only" type="button" id="openSidebarBtn" aria-label="Mở menu">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <div class="project-scope-strip" id="globalProjectScope">Đang xem toàn bộ Dự án · chọn Folder để lọc Camp, Báo cáo, Inbox &amp; Giám sát về cùng một ngữ cảnh.</div>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-secondary btn-sm" type="button" id="refreshBtn" title="Làm mới dữ liệu tab đang xem">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            <span>Làm mới</span>
+          </button>
+          <button class="btn btn-secondary btn-sm" type="button" id="topbarCopyAiBtn" title="Copy nội dung gói Connect AI để dán nhanh vào Gemini / ChatGPT / Agent">Copy AI</button>
+          <button class="btn btn-connect btn-sm" type="button" id="topbarConnectAiBtn" title="Tải gói Connect AI (.md) ném vào Gemini Web, ChatGPT hoặc Antigravity để phân tích ngay">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Connect AI (.md)</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="shell">
+        <div id="toastBanner" class="toast hidden" role="status" aria-live="polite"></div>
+
+        <!-- TAB 1: RESOURCES ONLY (PROJECTS · BM · TOKEN · FANPAGE · TKQC · AUDIENCE · PIXEL · PAGE POSTS) -->
+        <section id="tab-assets" class="tab-panel active" role="tabpanel">
+          <div class="page-head">
+            <div>
+              <h1>Quản lý Tài nguyên Meta</h1>
+              <p class="muted">Tổng quan tài nguyên theo từng Dự án, hồ sơ BM, Fanpage, TKQC &amp; kho bài kiểm tra nút Gửi tin nhắn.</p>
+            </div>
+            <div class="assets-kpi-pills" id="assetsOverviewChips" aria-label="Tóm tắt tài nguyên kết nối">
+              <span class="chip">Đang đồng bộ…</span>
+            </div>
+          </div>
+
+          <section class="surface-section" style="margin-bottom:14px;">
+            <div class="section-head" style="margin-bottom:10px;">
+              <div>
+                <h2>Tài nguyên theo Dự án</h2>
+                <p class="muted">Fanpage, TKQC, Pixel &amp; mục tiêu tháng theo từng Folder.</p>
+              </div>
+            </div>
+            <div id="resourceProjectsList" class="resource-proj-grid">
+              <div class="empty">Đang tải danh sách Dự án &amp; tài nguyên gắn kết…</div>
+            </div>
+          </section>
+
+          <details class="report-sec surface-section" id="infraAssetsSection">
+            <summary class="report-sec-head">
+              <div class="report-sec-title">
+                <span class="caret" aria-hidden="true">▸</span>
+                <strong>Hạ tầng Kết nối · Token BM · Fanpage · TKQC</strong>
+              </div>
+              <span class="muted report-sec-hint" id="infraSummaryHint">Đang đồng bộ tài nguyên…</span>
+            </summary>
+            <div class="report-sec-body">
+              <div class="readiness-grid" aria-label="Tổng quan tài nguyên Meta" style="margin-bottom:0;">
+                <article class="asset-card">
+                  <div class="asset-head">
+                    <span class="asset-title">Token &amp; Hồ sơ BM</span>
+                    <div class="asset-head-actions">
+                      <button class="btn btn-secondary btn-xs" type="button" id="copyTokenBtn" title="Copy Access Token đang hoạt động">Copy Token</button>
+                      <span class="badge" id="tokenBadge">—</span>
+                    </div>
+                  </div>
+                  <div class="asset-main" id="tokenOwner">—</div>
+                  <div class="asset-meta" id="tokenBmMeta">—</div>
+                  <details class="mini-drop asset-card-foot">
+                    <summary id="tokenMeta">—</summary>
+                    <div class="mini-panel-box">
+                      <div class="chip-row" id="tokenPerms"></div>
+                      <div class="bm-profile-row" id="bmProfileWrap">
+                        <select class="asset-select" id="bmProfileSelect" aria-label="Chọn hồ sơ Token theo BM"></select>
+                      </div>
+                      <form class="inline-token-row" id="quickTokenForm">
+                        <input id="quickProfileLabel" type="text" autocomplete="off" placeholder="Tên BM" style="max-width:110px;">
+                        <input id="quickTokenInput" type="password" autocomplete="off" placeholder="Dán Token BM mới (EAA…)">
+                        <button class="btn btn-primary btn-xs" type="submit" id="quickTokenBtn">Lưu</button>
+                      </form>
+                    </div>
+                  </details>
+                </article>
+
+                <article class="asset-card">
+                  <div class="asset-head">
+                    <span class="asset-title">Fanpage quản lý</span>
+                    <span class="badge" id="pageRoleBadge">—</span>
+                  </div>
+                  <select class="asset-select" id="pageSelect" aria-label="Chọn Fanpage mặc định"></select>
+                  <div class="asset-meta" id="pageMeta">—</div>
+                  <details class="mini-drop asset-card-foot">
+                    <summary id="pagesBmSummary">Thống kê Page thuộc BM</summary>
+                    <div class="mini-panel" id="pagesBmList"></div>
+                  </details>
+                </article>
+
+                <article class="asset-card">
+                  <div class="asset-head">
+                    <span class="asset-title">Tài khoản Quảng cáo &amp; Tệp</span>
+                    <span class="badge" id="accountStatusBadge">—</span>
+                  </div>
+                  <select class="asset-select" id="accountSelect" aria-label="Chọn Tài khoản quảng cáo mặc định"></select>
+                  <div class="asset-meta" id="accountMeta">—</div>
+                  <details class="mini-drop asset-card-foot">
+                    <summary id="audienceSummary">Custom Audiences (—)</summary>
+                    <div class="mini-panel-box">
+                      <div class="chip-row" id="audienceChips"></div>
+                      <div class="toolbar" style="margin-top:10px;">
+                        <a class="btn btn-secondary btn-xs" id="openAudiencesLink" target="_blank" rel="noopener noreferrer">Mở Đối tượng Meta</a>
+                        <a class="btn btn-ghost btn-xs" id="openAdsManagerLink" target="_blank" rel="noopener noreferrer">Mở Ads Manager</a>
+                      </div>
+                    </div>
+                  </details>
+                </article>
+              </div>
+            </div>
+          </details>
+
+          <details class="report-sec surface-section" id="pageLibrarySection">
+            <summary class="report-sec-head">
+              <div class="report-sec-title">
+                <span class="caret" aria-hidden="true">▸</span>
+                <strong>Kho bài Page &amp; Cờ nút Gửi tin nhắn</strong>
+              </div>
+              <span class="muted report-sec-hint" id="pageLibraryHint">Bấm mở để chọn Page &amp; kiểm tra sẵn CTA MESSAGE_PAGE</span>
+            </summary>
+            <div class="report-sec-body">
+              <div class="section-head" style="margin-bottom:10px;">
+                <span class="muted">Chọn Fanpage cần kiểm tra rồi bấm Quét bài Page.</span>
+                <div class="toolbar">
+                  <select class="select-sm" id="postsPageSelect" aria-label="Chọn Fanpage quét bài" style="max-width:260px;"></select>
+                  <select class="select-sm" id="postsDaysSelect" aria-label="Số ngày quét bài">
+                    <option value="14">14 ngày</option>
+                    <option value="30" selected>30 ngày</option>
+                    <option value="60">60 ngày</option>
+                  </select>
+                  <select class="select-sm" id="postsCtaFilter" aria-label="Lọc nút Gửi tin nhắn">
+                    <option value="ALL">Tất cả bài</option>
+                    <option value="READY">Có nút Gửi tin nhắn</option>
+                    <option value="MISSING">Thiếu nút Gửi tin nhắn</option>
+                  </select>
+                  <button class="btn btn-primary btn-sm" type="button" id="loadPostsBtn">Quét bài Page</button>
+                </div>
+              </div>
+              <div id="postsList" class="posts-list" style="max-height:420px;">
+                <div class="empty">Chọn Fanpage rồi bấm "Quét bài Page" để kiểm tra bài viết &amp; nút Gửi tin nhắn.</div>
+              </div>
+            </div>
+          </details>
+        </section>
+
+        <!-- TAB 2: DIRECT PROJECT WORKSPACE (CONTROLLED BY SIDEBAR PROJECT SELECTOR) -->
+        <section id="tab-stats" class="tab-panel" role="tabpanel">
+          <div id="projectWorkspaceView">
+            <div class="workspace-crumb-bar">
+              <div class="workspace-crumb-left">
+                <div>
+                  <div class="workspace-title-row">
+                    <strong id="workspaceFolderTitle">Tổng hợp Tất cả Dự án</strong>
+                    <span class="badge badge-info" id="workspaceModelBadge">Tất cả</span>
+                  </div>
+                  <div class="muted" id="workspaceAccountsStrip" style="font-size:12px;margin-top:2px;">Số liệu cache hiển thị ngay &amp; tự đồng bộ nền.</div>
+                </div>
+              </div>
+              <div class="toolbar">
+                <select class="select-sm" id="statsAccountSelect" aria-label="Chọn TKQC trong Dự án" style="max-width:220px;">
+                  <option value="ALL">Tất cả TKQC chạy Dự án</option>
+                </select>
+                <select class="select-sm" id="statsRangeSelect" aria-label="Khoảng thời gian thống kê">
+                  <option value="today">Hôm nay</option>
+                  <option value="yesterday">Hôm qua</option>
+                  <option value="last_7d" selected>7 ngày qua</option>
+                  <option value="last_14d">14 ngày qua</option>
+                  <option value="last_30d">30 ngày qua</option>
+                  <option value="this_month">Tháng này</option>
+                  <option value="last_month">Tháng trước</option>
+                  <option value="maximum">Toàn thời gian</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- TIER 1: WORKFLOWS -> KPI & INSIGHTS -> LIVE CAMPAIGNS -> DETAIL TABLE -->
+            <details id="handoffSection" class="handoff-box hidden" aria-label="Việc cần kiểm tra hoặc bấm tay trên Meta" style="margin-bottom:12px;">
+              <summary class="handoff-summary">
+                <div class="handoff-sum-left">
+                  <span class="caret" aria-hidden="true">▸</span>
+                  <span class="badge badge-warn" id="handoffCountBadge">0 lưu ý</span>
+                  <strong>Lưu ý cấu hình Meta trong Dự án này</strong>
+                </div>
+                <span class="muted" style="font-size:12px;">Chi tiết ở Tab 4</span>
+              </summary>
+              <div id="handoffList" class="handoff-list"></div>
+            </details>
+
+            <section class="surface-section" id="workspaceOverviewSec" style="margin-bottom:14px;">
+              <div class="section-head" style="margin-bottom:10px;">
+                <div>
+                  <h2>Nghiệp vụ Quảng cáo &amp; Tổng quan</h2>
+                  <p class="muted" id="statsMeta">Chọn Nghiệp vụ bên dưới để mở Chiến dịch Live &amp; điều khiển ngân sách.</p>
+                </div>
+              </div>
+
+              <div class="workflow-active-bar hidden" id="workflowActiveBar">
+                <div class="workflow-active-left">
+                  <button class="btn btn-secondary btn-sm" type="button" id="backToWorkflowsBtn">← Tổng quan</button>
+                  <div>
+                    <strong class="workflow-active-title" id="workflowActiveTitle">—</strong>
+                    <div class="muted" id="workflowActiveDesc" style="font-size:11.5px;">—</div>
+                  </div>
+                </div>
+                <div class="workflow-quick-pills" id="workflowQuickPills" aria-label="Chuyển nhanh Nghiệp vụ"></div>
+              </div>
+
+              <div class="workflow-switcher-wrap" id="workflowCardsWrap">
+                <div class="workflow-cards-grid" id="workflowCardsGrid" role="tablist" aria-label="Chọn nghiệp vụ quảng cáo"></div>
+              </div>
+
+              <div class="purpose-bar hidden" id="statsPurposeTabs" role="tablist" aria-label="Lọc tầng trong Phễu 3 Tầng">
+                <button class="purpose-tab active" type="button" role="tab" aria-selected="true" data-purpose="ALL">Tất cả 3 Tầng</button>
+                <button class="purpose-tab" type="button" role="tab" aria-selected="false" data-purpose="T1_VIDEO">T1 · Video &amp; Nuôi tệp</button>
+                <button class="purpose-tab" type="button" role="tab" aria-selected="false" data-purpose="T2_MESSAGES">T2 · Thu hút Tin nhắn</button>
+                <button class="purpose-tab" type="button" role="tab" aria-selected="false" data-purpose="T3_RETARGET">T3 · Chốt ấm &amp; Retarget</button>
+              </div>
+
+              <div id="workflowInsightPanel" class="workflow-insight-panel hidden"></div>
+
+              <div id="statsClockBanner" class="clock-pacing-bar hidden"></div>
+
+              <div class="kpi-strip kpi-strip-6" id="statsKpis">
+                <article class="kpi"><span class="kpi-label">Tổng chi tiêu</span><strong class="kpi-val">—</strong></article>
+                <article class="kpi"><span class="kpi-label">Kết quả chính</span><strong class="kpi-val">—</strong></article>
+                <article class="kpi"><span class="kpi-label">Giá / Kết quả TB</span><strong class="kpi-val">—</strong></article>
+                <article class="kpi"><span class="kpi-label">CPM &amp; CTR TB</span><strong class="kpi-val">—</strong></article>
+                <article class="kpi"><span class="kpi-label">ThruPlay / Xem &gt;75%</span><strong class="kpi-val">—</strong></article>
+                <article class="kpi"><span class="kpi-label">Cần xử lý ngay</span><strong class="kpi-val">—</strong></article>
+              </div>
+
+              <div id="aiBriefBox" class="ai-brief-box hidden"></div>
+
+              <details class="report-sec sub-sec" id="workspaceChartsSection" open>
+                <summary class="report-sec-head">
+                  <div class="report-sec-title">
+                    <span class="caret" aria-hidden="true">▸</span>
+                    <strong>Biểu đồ Xu hướng &amp; Phân bổ hiệu quả</strong>
+                  </div>
+                  <span class="muted report-sec-hint" id="sec1Summary">Biểu đồ ngày · Theo Nghiệp vụ / TKQC / Chiến dịch</span>
+                </summary>
+                <div class="report-sec-body">
+                  <div class="charts-grid compact-charts">
+                    <article class="chart-card" style="position:relative;">
+                      <div class="chart-head">
+                        <strong id="dailyChartTitle">Xu hướng ngày — Chi tiêu &amp; Tin nhắn</strong>
+                        <div class="chart-legend" id="dailyChartLegend">
+                          <span><i class="leg-dot bar"></i> Chi tiêu</span>
+                          <span><i class="leg-dot line"></i> Tin nhắn</span>
+                        </div>
+                      </div>
+                      <div id="dailyChartBox" class="chart-canvas">
+                        <div class="empty">Đang chờ tải biểu đồ ngày…</div>
+                      </div>
+                    </article>
+
+                    <article class="chart-card">
+                      <div class="chart-head">
+                        <strong id="groupChartTitle">Phân bổ theo Nghiệp vụ</strong>
+                        <div class="seg" role="group" aria-label="Chế độ nhóm biểu đồ">
+                          <button class="seg-btn" type="button" data-chart-group="project">Theo Dự án</button>
+                          <button class="seg-btn" type="button" data-chart-group="tkqc">Theo TKQC</button>
+                          <button class="seg-btn active" type="button" data-chart-group="funnel">Nghiệp vụ</button>
+                          <button class="seg-btn" type="button" data-chart-group="campaign">Chiến dịch Meta</button>
+                        </div>
+                      </div>
+                      <div id="funnelChartBox" class="funnel-bars">
+                        <div class="empty">Đang chờ tải dữ liệu tầng…</div>
+                      </div>
+                    </article>
+                  </div>
+                </div>
+              </details>
+
+              <details class="report-sec sub-sec hidden" id="deliveryAuditSection" style="margin-bottom:0;">
+                <summary class="report-sec-head">
+                  <div class="report-sec-title">
+                    <span class="caret" aria-hidden="true">▸</span>
+                    <strong>Soi Lãng phí &amp; Phân phối Thực tế (Tuổi · Vị trí · Vùng)</strong>
+                  </div>
+                  <span class="muted report-sec-hint" id="sec2Summary">Lọc đúng theo Nghiệp vụ đang chọn — bắt nhóm tuổi rẻ/đắt &amp; Reels vs Feed</span>
+                </summary>
+                <div class="report-sec-body">
+                  <div class="charts-grid" id="deliveryAuditGrid" style="margin-bottom:0;">
+                    <article class="chart-card">
+                      <div class="chart-head">
+                        <strong>Tuổi · Giới tính (Giá &amp; Sản lượng thật)</strong>
+                        <span class="muted" id="demoChartSub">Nhóm ăn tiền &amp; ra kết quả rẻ/đắt nhất</span>
+                      </div>
+                      <div id="demoChartBox" class="funnel-bars">
+                        <div class="empty">Đang chờ tải phân bổ tuổi &amp; giới tính…</div>
+                      </div>
+                    </article>
+
+                    <article class="chart-card">
+                      <div class="chart-head">
+                        <strong>Vị trí hiển thị &amp; Kiểm tra Vùng</strong>
+                        <span class="muted">Soi Reels/Feed/Stories &amp; cảnh báo tràn tỉnh</span>
+                      </div>
+                      <div id="placementChartBox" class="funnel-bars" style="margin-bottom:10px;">
+                        <div class="empty">Đang chờ tải phân bổ vị trí…</div>
+                      </div>
+                      <div id="regionChartBox" class="funnel-bars">
+                        <div class="empty">Đang chờ tải kiểm tra vùng…</div>
+                      </div>
+                    </article>
+                  </div>
+                </div>
+              </details>
+            </section>
+
+            <!-- WORKFLOW GATE HINT (when OVERVIEW is active) -->
+            <div class="workflow-gate-hint" id="workflowSelectPrompt">
+              <span><strong>Đang ở chế độ Tổng quan:</strong> Hãy bấm vào một thẻ Nghiệp vụ ở mục <strong>1</strong> (Phễu 3 Tầng · Chạy Pixel · Nhận biết Video · Lead · CRM) để mở danh sách Chiến dịch Live và Bảng phân tích chi tiết của đúng Nghiệp vụ đó.</span>
+            </div>
+
+            <!-- TIER 2: LIVE CAMPAIGNS FOR SELECTED WORKFLOW -->
+            <details class="report-sec surface-section hidden" id="workspaceCampaignsSec" open>
+              <summary class="report-sec-head">
+                <div class="report-sec-title">
+                  <span class="caret" aria-hidden="true">▸</span>
+                  <strong id="campaignsSecTitle">2. Chiến dịch &amp; Nhóm Live thuộc Nghiệp vụ</strong>
+                </div>
+                <span class="muted report-sec-hint" id="campaignsSub">Bật/tắt &amp; sửa ngân sách tại chỗ cho các camp thuộc Nghiệp vụ đang chọn</span>
+              </summary>
+              <div class="report-sec-body">
+                <div class="toolbar" style="justify-content:space-between;margin-bottom:12px;">
+                  <div class="seg" role="group" aria-label="Lọc trạng thái chiến dịch">
+                    <button class="seg-btn active" type="button" data-camp-filter="ACTIVE">Đang chạy</button>
+                    <button class="seg-btn" type="button" data-camp-filter="ALL">Tất cả (cả Tạm dừng)</button>
+                    <button class="seg-btn" type="button" data-camp-filter="HISTORY">Lịch sử Tool lên</button>
+                  </div>
+                  <div class="toolbar">
+                    <input class="search-input" id="campSearchInput" type="search" placeholder="Tìm tên camp / bài / TKQC…">
+                    <button class="btn btn-secondary btn-sm" type="button" id="toggleExpandAllBtn">Mở hết nhóm</button>
+                  </div>
+                </div>
+                <div id="campaignsTree" class="tree-list">
+                  <div class="empty">Đang tải dữ liệu chiến dịch từ Meta…</div>
+                </div>
+              </div>
+            </details>
+
+            <!-- TIER 3: DETAILED AD-BY-AD REPORT (collapsed by default to keep detail view compact) -->
+            <details class="report-sec surface-section hidden" id="workspaceDetailSec">
+              <summary class="report-sec-head">
+                <div class="report-sec-title">
+                  <span class="caret" aria-hidden="true">▸</span>
+                  <strong id="statsDetailTitle">3. Báo cáo Chi tiết Chiến dịch ▸ Nhóm ▸ Bài</strong>
+                </div>
+                <span class="muted report-sec-hint" id="sec3Summary">Bấm từng dòng để soi chi tiết từng bài, nhịp 3 ngày và chẩn đoán AI</span>
+              </summary>
+              <div class="report-sec-body">
+                <div class="stats-detail-head" style="margin-top:0;">
+                  <span class="muted" id="statsDetailSub">Tìm theo tên camp, nhóm, bài, vùng hoặc sở thích.</span>
+                  <div class="toolbar">
+                    <select class="select-sm" id="statsStatusSelect" aria-label="Trạng thái chiến dịch">
+                      <option value="ACTIVE">Đang chạy</option>
+                      <option value="ALL" selected>Tất cả Camp</option>
+                    </select>
+                    <input class="search-input" id="statsSearchInput" type="search" placeholder="Tìm camp, nhóm, bài…" style="max-width:210px;">
+                    <div class="seg" role="group" aria-label="Kiểu hiển thị chi tiết">
+                      <button class="seg-btn active" type="button" data-stats-view="tree">Cây Phân cấp</button>
+                      <button class="seg-btn" type="button" data-stats-view="flat">Bảng phẳng</button>
+                    </div>
+                    <button class="btn btn-secondary btn-sm" type="button" id="toggleStatsExpandBtn">Mở hết</button>
+                  </div>
+                </div>
+
+                <div id="statsTreeContainer" class="stats-tree"></div>
+
+                <div id="statsFlatWrap" class="table-wrap hidden">
+                  <table class="data-table">
+                    <thead id="statsTableHead">
+                      <tr>
+                        <th>Tầng</th>
+                        <th>Quảng cáo / Nhóm</th>
+                        <th class="num">Chi tiêu</th>
+                        <th class="num">Hiển thị / Tiếp cận</th>
+                        <th class="num">Tần suất</th>
+                        <th class="num">CPM</th>
+                        <th class="num">CTR</th>
+                        <th class="num">ThruPlay / &gt;75%</th>
+                        <th class="num">Tin nhắn</th>
+                        <th class="num">Giá / Tin</th>
+                        <th>Chẩn đoán AI</th>
+                      </tr>
+                    </thead>
+                    <tbody id="statsTableBody">
+                      <tr><td colspan="11" class="empty">Mở Folder Dự án hoặc bấm "Tải số liệu" để xem báo cáo chi tiết.</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <!-- TAB 3: PROJECT / CAMPAIGN INBOX CLASSIFICATION & SPAM/LEAD SCREENING -->
+        <section id="tab-inbox" class="tab-panel" role="tabpanel">
+          <div class="page-head">
+            <div>
+              <h1>Hiệu quả Camp Tin nhắn · Lọc Tiềm năng &amp; Chặn Rác</h1>
+              <p class="muted">Phân loại theo Dự án → Camp chạy tin nhắn để lọc ra Camp hiệu quả, khách tiềm năng thật và user nhắn rác cần chặn.</p>
+            </div>
+            <div class="toolbar">
+              <span class="badge badge-info" id="inboxProjectBadge">Tất cả Dự án</span>
+              <select class="select-sm" id="inboxCampaignSelect" aria-label="Chọn Chiến dịch Tin nhắn" style="max-width:220px;">
+                <option value="ALL">Tất cả Camp Tin nhắn</option>
+              </select>
+              <select class="select-sm" id="inboxPageSelect" aria-label="Chọn Fanpage Inbox">
+                <option value="ALL">Tất cả Fanpage</option>
+              </select>
+              <select class="select-sm" id="inboxRangeSelect" aria-label="Khoảng thời gian Inbox">
+                <option value="today">Hôm nay</option>
+                <option value="last_7d" selected>7 ngày qua</option>
+                <option value="last_14d">14 ngày qua</option>
+                <option value="last_30d">30 ngày qua</option>
+              </select>
+              <button class="btn btn-primary btn-sm" type="button" id="syncInboxBtn">Quét Inbox</button>
+            </div>
+          </div>
+
+          <div class="ops-subtabs-wrap">
+            <div class="ops-subtabs" id="inboxSubTabs" role="tablist" aria-label="Phân khu Tin nhắn">
+              <button class="ops-subtab active" type="button" role="tab" aria-selected="true" data-inbox-sub="distill">1. Hiệu quả Camp · Tiềm năng &amp; Lọc Rác</button>
+              <button class="ops-subtab" type="button" role="tab" aria-selected="false" data-inbox-sub="manage">
+                <span>2. Hội thoại theo Dự án &amp; Camp</span>
+                <span class="redflag-count-pill hidden" id="inboxSlaSubPill">0</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="muted inbox-sync-meta" id="inboxSyncMeta">Đang chờ tải dữ liệu Inbox &amp; Messenger Funnel…</div>
+
+          <!-- SUB-TAB 1: CAMPAIGN VERDICTS, POTENTIAL LEADS & SPAM USERS TO BLOCK -->
+          <div class="ops-subpanel active" id="inboxSubDistill">
+            <div class="kpi-strip kpi-strip-6" id="inboxKpis">
+              <article class="kpi"><span class="kpi-label">Mở chat / Chat 2 chiều</span><strong class="kpi-val">—</strong></article>
+              <article class="kpi"><span class="kpi-label">Khách Tiềm năng</span><strong class="kpi-val">—</strong></article>
+              <article class="kpi"><span class="kpi-label">Tin nhắn Rác (Chặn)</span><strong class="kpi-val">—</strong></article>
+              <article class="kpi"><span class="kpi-label">Camp Hiệu quả / Rác</span><strong class="kpi-val">—</strong></article>
+              <article class="kpi"><span class="kpi-label">Giá / Khách Tiềm năng</span><strong class="kpi-val">—</strong></article>
+              <article class="kpi"><span class="kpi-label">Doanh thu / Chờ rep</span><strong class="kpi-val">—</strong></article>
+            </div>
+
+            <section class="surface-section" id="inboxCampaignSection" style="margin-bottom:16px;">
+              <div class="section-head">
+                <div>
+                  <h2>1. Đánh giá Camp Tin nhắn theo Dự án</h2>
+                  <p class="muted" id="inboxCampVerdictMeta">Chỉ ra Camp nào sinh tin nhắn tiềm năng thật và Camp nào chỉ toàn tin nhắn rác · Bấm vào Camp để lọc chi tiết bên dưới.</p>
+                </div>
+              </div>
+              <div id="inboxCampaignStrip" class="inbox-proj-groups">
+                <div class="empty">Đang tổng hợp hiệu quả chiến dịch tin nhắn theo Dự án…</div>
+              </div>
+            </section>
+
+            <div class="distill-grid" style="margin-bottom:16px;">
+              <section class="surface-section">
+                <div class="section-head" style="margin-bottom:8px;">
+                  <div>
+                    <h2>2. Sàng lọc Khách Tiềm năng</h2>
+                    <p class="muted">Có SĐT, hẹn lịch hoặc tư vấn sâu — kèm nguồn Dự án &amp; Camp.</p>
+                  </div>
+                  <span class="badge badge-ok" id="inboxPotentialCountPill">0</span>
+                </div>
+                <div id="inboxPotentialLeadsList" class="funnel-bars screening-scroll">
+                  <div class="empty">Đang sàng lọc hội thoại tiềm năng…</div>
+                </div>
+              </section>
+
+              <section class="surface-section">
+                <div class="section-head" style="margin-bottom:8px;">
+                  <div>
+                    <h2>3. Sàng lọc Tin nhắn Rác để Chặn User</h2>
+                    <p class="muted">Tin nhắn spam, rỗng, quảng cáo dạo — mở Inbox Page để chặn user.</p>
+                  </div>
+                  <span class="badge badge-err" id="inboxSpamCountPill">0</span>
+                </div>
+                <div id="inboxSpamUsersList" class="funnel-bars screening-scroll">
+                  <div class="empty">Chưa phát hiện user tin nhắn rác.</div>
+                </div>
+              </section>
+            </div>
+
+            <div class="distill-grid" style="margin-bottom:14px;">
+              <section class="surface-section">
+                <div class="section-head" style="margin-bottom:8px;gap:8px;flex-wrap:wrap;">
+                  <div>
+                    <h2>3. Hàng đợi Đẩy CAPI (Chốt &amp; SĐT)</h2>
+                    <p class="muted">Ưu tiên ca có SĐT/Hẹn lịch &amp; Đơn xác nhận đẩy thẳng Dataset.</p>
+                  </div>
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <span class="badge badge-info" id="inboxCapiPendingPill">0 chờ đẩy</span>
+                    <button class="btn btn-primary btn-xs" type="button" id="pushAllHotCapiBtn">Đẩy Ca Chốt/SĐT lên CAPI</button>
+                  </div>
+                </div>
+                <div id="inboxCapiQueueList" class="funnel-bars screening-scroll">
+                  <div class="empty">Chưa có ca chốt / SĐT chờ đẩy CAPI.</div>
+                </div>
+              </section>
+
+              <section class="surface-section">
+                <div class="section-head" style="margin-bottom:8px;gap:8px;flex-wrap:wrap;">
+                  <div>
+                    <h2>Nhắc khách Im lặng (24h Meta)</h2>
+                    <p class="muted">Page đã trả lời nhưng khách im ≥ 2 giờ.</p>
+                  </div>
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <span class="badge badge-warn" id="inboxSilentPendingPill">0 khách</span>
+                    <button class="btn btn-secondary btn-xs" type="button" id="sendAllSilentFollowupBtn">Nhắc toàn bộ</button>
+                  </div>
+                </div>
+                <div id="inboxSilentLeadsList" class="funnel-bars screening-scroll">
+                  <div class="empty">Hiện không có khách im lặng trong khung 24h.</div>
+                </div>
+              </section>
+            </div>
+
+            <details class="report-sec surface-section" id="inboxSalesPlaybookSection" style="margin-bottom:16px;">
+              <summary class="report-sec-head">
+                <div class="report-sec-title">
+                  <span class="caret" aria-hidden="true">▸</span>
+                  <strong>Kịch bản Chốt Sale &amp; Xử lý Từ chối (5 Tình huống theo Dự án)</strong>
+                </div>
+                <span class="muted report-sec-hint">Auto-Reply đang áp dụng · Bấm để xem &amp; Copy mẫu cho Sale</span>
+              </summary>
+              <div class="report-sec-body">
+                <div id="inboxSalesPlaybookList" class="funnel-bars">
+                  <div class="empty">Đang tải kịch bản chốt sale theo Dự án…</div>
+                </div>
+              </div>
+            </details>
+
+            <details class="report-sec surface-section" id="inboxDistillSection" style="margin-bottom:16px;">
+              <summary class="report-sec-head">
+                <div class="report-sec-title">
+                  <span class="caret" aria-hidden="true">▸</span>
+                  <strong>Phễu Độ sâu Hội thoại · Chủ đề &amp; Ca chờ SLA</strong>
+                </div>
+                <span class="muted report-sec-hint">Nhấn để xem rào cản khách hỏi &amp; hàng đợi rep ≥ 10p</span>
+              </summary>
+              <div class="report-sec-body">
+                <div id="inboxDistillFunnel" class="wf-funnel-steps" style="margin-bottom:12px;"></div>
+                <div id="inboxFlowStrip" class="chip-row" style="margin-bottom:12px;"></div>
+                <div class="distill-grid">
+                  <article class="chart-card">
+                    <div class="chart-head">
+                      <strong>Chủ đề khách hỏi nhiều &amp; Tỷ lệ trôi</strong>
+                    </div>
+                    <div id="inboxTopicsList" class="funnel-bars">
+                      <div class="empty">Đang tổng hợp chủ đề từ hội thoại…</div>
+                    </div>
+                  </article>
+                  <article class="chart-card">
+                    <div class="chart-head">
+                      <strong>Chờ rep SLA ≥ 10 phút</strong>
+                      <span class="muted">Bấm dòng để xem chat</span>
+                    </div>
+                    <div id="inboxUrgentSlaList" class="funnel-bars">
+                      <div class="empty">Không có khách chờ quá 10 phút.</div>
+                    </div>
+                  </article>
+                </div>
+              </div>
+            </details>
+
+            <details class="report-sec surface-section">
+              <summary class="report-sec-head">
+                <div class="report-sec-title">
+                  <span class="caret" aria-hidden="true">▸</span>
+                  <strong>4. Chi tiết từng Bài Ads trong Camp Tin nhắn</strong>
+                </div>
+                <span class="muted report-sec-hint" id="inboxFunnelSummary">Bấm mở bảng chi tiết · Tiềm năng vs Rác</span>
+              </summary>
+              <div class="report-sec-body">
+                <div class="table-wrap">
+                  <table class="data-table inbox-funnel-table">
+                    <thead>
+                      <tr>
+                        <th>Bài Ads · Camp</th>
+                        <th class="num">Chi tiêu</th>
+                        <th class="num">Mở / 2 chiều</th>
+                        <th class="num">Sâu ≥2</th>
+                        <th class="num">Giá / 2C</th>
+                        <th class="num">Tiềm năng · Rác</th>
+                        <th class="num">Doanh thu / Ghi chú</th>
+                      </tr>
+                    </thead>
+                    <tbody id="inboxFunnelBody">
+                      <tr><td colspan="7" class="empty">Đang tải số liệu chất lượng tin nhắn…</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <!-- SUB-TAB 2: CONVERSATIONS CLASSIFIED BY PROJECT -> CAMPAIGN -> POTENTIAL/SPAM -->
+          <div class="ops-subpanel" id="inboxSubManage">
+            <section class="surface-section">
+              <div class="section-head">
+                <div>
+                  <h2>Hội thoại phân loại theo Dự án · Camp · Tiềm năng &amp; Rác</h2>
+                  <p class="muted" id="inboxConvSummary">Chọn Dự án, Camp hoặc phân loại Tiềm năng / Rác để xem chi tiết từng user.</p>
+                </div>
+              </div>
+              <div class="inbox-filter-bar" style="margin-bottom:12px;">
+                <input class="search-input" type="search" id="inboxConvSearch" placeholder="Tìm khách, PSID, Camp…">
+                <select class="select-sm" id="inboxConvCampaignFilter" aria-label="Lọc theo Chiến dịch Tin nhắn">
+                  <option value="ALL">Tất cả Camp Tin nhắn</option>
+                </select>
+                <select class="select-sm" id="inboxQualityFilter" aria-label="Lọc Tiềm năng / Tin rác">
+                  <option value="ALL">Mọi phân loại</option>
+                  <option value="POTENTIAL">★ Khách Tiềm năng (SĐT + Tư vấn sâu)</option>
+                  <option value="JUNK">⛔ Tin nhắn Rác (Cần chặn User)</option>
+                  <option value="BOOKED_OR_PHONE">✓ Có SĐT / Hẹn lịch</option>
+                  <option value="DEEP_ENGAGED">● Tư vấn sâu</option>
+                  <option value="PRICE_ONLY_OR_DROP">◔ Hỏi giá / Thả trôi</option>
+                  <option value="SLA_10M">⚠ Chờ rep ≥ 10 phút (SLA)</option>
+                  <option value="NEEDS_REPLY">Đang chờ Page trả lời</option>
+                </select>
+                <select class="select-sm" id="inboxFlowFilter" aria-label="Lọc theo Luồng tin nhắn">
+                  <option value="ALL">Mọi Luồng xử lý</option>
+                  <option value="FLOW_ESCALATE_SPECIALIST">Chuyển chuyên viên / Ảnh da</option>
+                  <option value="FLOW_BOOKING_CLOSE">Chốt lịch / Lên đơn</option>
+                  <option value="FLOW_CLINIC_PROCEDURE">Quy trình &amp; Chuẩn bị</option>
+                  <option value="FLOW_PRICE_OBJECTION">Báo giá &amp; Gỡ rào cản</option>
+                  <option value="FLOW_AD_DISCOVERY">Đón khách theo Ads</option>
+                  <option value="FLOW_NON_CUSTOMER">Lọc rác &amp; Tuyển dụng</option>
+                </select>
+                <select class="select-sm" id="inboxAttributionFilter" aria-label="Lọc nguồn gán Ads">
+                  <option value="ALL">Mọi nguồn Ads</option>
+                  <option value="VERIFIED">Xác thực 100% (Webhook / Tay)</option>
+                  <option value="SUGGESTED">Gợi ý theo nội dung</option>
+                  <option value="UNATTRIBUTED">Chưa rõ bài (câu mở chung)</option>
+                </select>
+              </div>
+              <div class="inbox-split">
+                <div id="inboxConvList" class="inbox-conv-list">
+                  <div class="empty">Chưa đồng bộ hội thoại — bấm "Quét Inbox" để kéo tin nhắn từ Page.</div>
+                </div>
+                <div id="inboxDetailPane" class="inbox-detail-pane">
+                  <div class="empty">Chọn một hội thoại bên trái để xem nội dung chat, phân loại Tiềm năng/Rác và nguồn Camp.</div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <div class="audit-item" id="inboxLearningLinkBar" style="margin-top:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <div class="muted" style="font-size:12px;">
+              Văn phong Dự án &amp; Kịch bản Tự động được cập nhật hằng ngày cùng Skill Ads.
+              <code id="inboxVerifyToken" class="hidden">khaihoan_webhook_verify</code>
+            </div>
+            <button class="btn btn-secondary btn-xs" type="button" id="jumpToTab4LearningBtn">Xem Giọng văn &amp; Skill tại Tab 4 →</button>
+          </div>
+        </section>
+
+        <!-- TAB 4: MONITORING, SELF-LEARNING & PLAYBOOK (2 CLEAN SUB-TABS) -->
+        <section id="tab-library" class="tab-panel" role="tabpanel">
+          <div class="page-head">
+            <div>
+              <h1>Giám sát Vận hành &amp; Tự học 24/24</h1>
+              <p class="muted" id="watchdogMeta">Theo dõi cảnh báo Đỏ 24/24, cơ chế tự học kép 1 lần/ngày &amp; Playbook bàn giao AI.</p>
+            </div>
+            <div class="toolbar">
+              <span class="badge" id="watchdogProjectBadge">Tất cả Dự án</span>
+              <span class="badge" id="watchdogStatusBadge">Chưa quét</span>
+              <button class="btn btn-primary btn-sm" type="button" id="runWatchdogBtn">Quét ngay 24/24</button>
+            </div>
+          </div>
+
+          <div class="ops-subtabs-wrap">
+            <div class="ops-subtabs" id="opsSubTabs" role="tablist" aria-label="Phân khu Giám sát &amp; Tự học">
+              <button class="ops-subtab active" type="button" role="tab" aria-selected="true" data-ops-sub="today">1. Cần chú ý &amp; Tự học hôm nay <span class="badge badge-err" id="opsRedflagsBadge" title="Số cảnh báo đỏ">0</span></button>
+              <button class="ops-subtab" type="button" role="tab" aria-selected="false" data-ops-sub="journal">2. Playbook &amp; Nhật ký 24/24 <span class="badge badge-ok" id="opsPlaybookBadge" title="Số mục Playbook đang mở/hiệu lực">0</span> <span class="badge" id="opsHistoryBadge" title="Số dòng nhật ký thao tác">0</span></button>
+            </div>
+          </div>
+
+          <!-- SUB-PANEL 4.1: ALERTS + DUAL SELF-LEARNING (21:00 VN DAILY) + BRIEF -->
+          <div id="opsSubToday" class="ops-subpanel active">
+            <div class="audit-item" id="domWorkerStrip" style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="badge badge-warn" id="domWorkerBadge">Trình duyệt DOM · Đang kiểm tra…</span>
+                <span class="muted" id="domWorkerMeta" style="font-size:12px;">Hỗ trợ rep Inbox 24/24 &amp; thao tác Ads khi Meta App chưa mở API.</span>
+              </div>
+              <div class="toolbar">
+                <button class="btn btn-secondary btn-xs" type="button" id="testDomWorkerBtn">Kiểm tra phiên DOM</button>
+                <button class="btn btn-primary btn-xs" type="button" id="openDomLoginBtn">Mở trình duyệt đăng nhập</button>
+              </div>
+            </div>
+            <details class="report-sec surface-section" id="tab4AlertsSection" style="margin-bottom:14px;">
+              <summary class="report-sec-head">
+                <div class="report-sec-title">
+                  <span class="caret" aria-hidden="true">▸</span>
+                  <strong>Phiếu Báo Đỏ · Cấu hình Meta &amp; Hồi nhịp 24/24</strong>
+                </div>
+                <span class="muted report-sec-hint" id="tab4AlertsHint">Hệ thống đang ổn định — bấm để xem chi tiết ngưỡng &amp; hàng đợi</span>
+              </summary>
+              <div class="report-sec-body" style="display:grid;gap:12px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <div class="seg" role="group" aria-label="Lọc mức độ Phiếu Báo Đỏ">
+                    <button class="seg-btn active" type="button" data-redflag-sev="ALL">Tất cả</button>
+                    <button class="seg-btn" type="button" data-redflag-sev="HIGH">Báo Đỏ (HIGH)</button>
+                    <button class="seg-btn" type="button" data-redflag-sev="MEDIUM">Lưu ý</button>
+                  </div>
+                  <details class="mini-drop mini-pill">
+                    <summary>Ngưỡng bảo vệ 24/24</summary>
+                    <div class="watchdog-policy-bar" style="margin-top:8px;">
+                      <label class="wd-check"><input type="checkbox" id="wdAutoPauseToggle"> Auto-Pause cắn thốc</label>
+                      <label class="wd-check"><input type="checkbox" id="wdAutoResumeToggle" checked> Tự hồi nhịp</label>
+                      <label class="wd-num">Thốc ≥ <input type="number" id="wdSpikeRatio" step="0.1" min="1.3" max="5" value="2.0">x</label>
+                      <label class="wd-num">Đốt 0 KQ ≥ $<input type="number" id="wdBurnUsd" step="0.5" min="1" max="100" value="4.0"></label>
+                      <button class="btn btn-secondary btn-sm" type="button" id="saveWatchdogPolicyBtn">Lưu luật</button>
+                    </div>
+                  </details>
+                </div>
+                <div id="watchdogAlertsList" class="audit-list" style="max-height:280px;">
+                  <div class="empty">Đang tải phiếu báo đỏ 24/24…</div>
+                </div>
+                <details class="mini-drop mini-pill" id="watchdogCooldownSection">
+                  <summary id="watchdogCooldownSummary">Hàng đợi Hồi nhịp (tạm dừng để hạ nhiệt)</summary>
+                  <div id="watchdogCooldownList" class="audit-list" style="margin-top:8px;max-height:200px;"></div>
+                </details>
+                <details class="mini-drop mini-pill">
+                  <summary>Phiếu Kiểm tra Cấu hình Meta (Loại trừ T3 / Khóa vùng Geo)</summary>
+                  <div id="handoffRedList" class="handoff-list" style="margin-top:8px;">
+                    <div class="empty">Không có lỗi cấu hình nào trên Meta.</div>
+                  </div>
+                </details>
+              </div>
+            </details>
+
+            <section class="surface-section" id="learningDigestSection" style="margin-bottom:14px;">
+              <div class="section-head">
+                <div>
+                  <h2>Tự học Kép Hằng ngày · Skill Chỉnh Camp &amp; Giọng văn Dự án</h2>
+                  <p class="muted" id="learningDigestMeta">Tự học mỗi ngày 1 lần tại khung giờ cố định + quét Inbox 2 ca để đúc kết Skill Ads, Giọng văn Dự án và Brief Content.</p>
+                </div>
+                <div class="toolbar">
+                  <button class="btn btn-primary btn-sm" type="button" id="runLearningDigestBtn">Tự học &amp; Đúc kết ngay</button>
+                  <button class="btn btn-secondary btn-sm" type="button" id="copyContentBriefBtn">Copy Brief Content</button>
+                  <button class="btn btn-danger btn-sm hidden" type="button" id="runQuickRepairAllBtn">Tự sửa nhanh bài lỗi</button>
+                </div>
+              </div>
+              <div id="learningDigestBody" style="margin-top:12px;display:grid;gap:12px;">
+                <div class="empty">Đang nạp lịch tự học &amp; file kiến thức Dự án…</div>
+              </div>
+            </section>
+
+            <details class="report-sec surface-section" id="dailyBriefSection">
+              <summary class="report-sec-head">
+                <div class="report-sec-title">
+                  <span class="caret" aria-hidden="true">▸</span>
+                  <strong>Báo cáo Phân tích Sâu Hằng ngày (AI Quan sát)</strong>
+                </div>
+                <span class="muted report-sec-hint" id="dailyBriefSummary">Bấm để mở báo cáo tổng hợp chi tiết</span>
+              </summary>
+              <div class="report-sec-body">
+                <div class="toolbar" style="margin-bottom:10px;">
+                  <button class="btn btn-primary btn-sm" type="button" id="generateDailyBriefBtn">Tạo / Cập nhật Báo cáo Sâu</button>
+                  <button class="btn btn-secondary btn-sm" type="button" id="copyDailyBriefBtn">Copy Báo cáo AI</button>
+                </div>
+                <pre id="dailyBriefContent" class="daily-brief-pre">Đang tải báo cáo tổng hợp hằng ngày…</pre>
+              </div>
+            </details>
+          </div>
+
+          <!-- SUB-PANEL 4.2: COMPACTED TEAM PLAYBOOK & HANDLING JOURNAL -->
+          <div id="opsSubJournal" class="ops-subpanel">
+            <section class="surface-section" style="margin-bottom:14px;">
+              <div class="section-head">
+                <div>
+                  <h2>Playbook &amp; Bàn giao AI (Nhỏ gọn &le;10 Rule)</h2>
+                  <p class="muted" id="playbookStatsSummary">Đang tải dữ liệu bàn giao &amp; bài học team…</p>
+                </div>
+                <div class="toolbar">
+                  <select class="select-sm" id="playbookFilterSelect" aria-label="Lọc trạng thái Playbook">
+                    <option value="OPEN_ACTIVE" selected>Đang hiệu lực / Chưa xử lý</option>
+                    <option value="CHECKPOINT">Chỉ Việc hẹn check</option>
+                    <option value="RULE">Chỉ Bài học &amp; Rule</option>
+                    <option value="ALL">Tất cả (cả Đã xong)</option>
+                  </select>
+                  <button class="btn btn-secondary btn-sm" type="button" id="compactPlaybookBtn">Thu gọn</button>
+                  <button class="btn btn-secondary btn-sm" type="button" id="refreshPlaybookBtn">Tải lại</button>
+                </div>
+              </div>
+              <details class="mini-drop mini-pill" style="margin:10px 0 14px;">
+                <summary>+ Ghi chú thủ công mới (thường do AI tự cập nhật)</summary>
+                <form id="playbookCreateForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:10px;">
+                  <select class="select-sm" id="playbookKindInput" aria-label="Loại ghi chú Playbook">
+                    <option value="CHECKPOINT">Hẹn kiểm tra tiếp (Checkpoint)</option>
+                    <option value="RULE">Bài học / Skill rút ra (Rule)</option>
+                    <option value="HANDOFF">Ghi chú bàn giao ca (Handoff)</option>
+                  </select>
+                  <input class="search-input" id="playbookActorInput" type="text" placeholder="Người ghi / Máy (vd: Danny · Máy chính)" value="Danny">
+                  <input class="search-input" id="playbookDueInput" type="text" placeholder="Hẹn check (vd: 2026-12-15 12:00)">
+                  <input class="search-input" id="playbookTitleInput" type="text" placeholder="Tiêu đề ngắn (bắt buộc)" required style="grid-column:1 / -1;">
+                  <textarea class="search-input" id="playbookContentInput" rows="2" placeholder="Chi tiết quy tắc, lỗi cần né hoặc việc máy sau cần check tiếp..." required style="grid-column:1 / -1;resize:vertical;padding-top:8px;"></textarea>
+                  <div style="grid-column:1 / -1;display:flex;justify-content:flex-end;">
+                    <button class="btn btn-primary btn-sm" type="submit" id="savePlaybookBtn">Lưu vào Kho chung</button>
+                  </div>
+                </form>
+              </details>
+              <div id="playbookList" class="timeline-list">
+                <div class="empty">Đang tải Playbook &amp; Bàn giao ca…</div>
+              </div>
+            </section>
+
+            <section class="surface-section" style="margin-bottom:14px;">
+              <div class="section-head">
+                <div>
+                  <h2>Lịch sử Xử lý &amp; Watchdog 24/24</h2>
+                  <p class="muted">Ghi vết lên bài, chỉnh sửa vận hành &amp; cảnh báo biến động (đã gộp quét lặp).</p>
+                </div>
+                <div class="toolbar">
+                  <select class="select-sm" id="journalDateSelect" aria-label="Khoảng ngày nhật ký">
+                    <option value="today">Hôm nay</option>
+                    <option value="7d" selected>7 ngày qua</option>
+                    <option value="30d">30 ngày qua</option>
+                    <option value="all">Tất cả</option>
+                  </select>
+                  <select class="select-sm" id="journalKindSelect" aria-label="Lọc loại xử lý">
+                    <option value="ALL">Tất cả loại xử lý</option>
+                    <option value="DEPLOY">Lên bài mới</option>
+                    <option value="ALERT_PAUSE">Cảnh báo / Pause / Hồi nhịp</option>
+                    <option value="OPS_OTHER">Ngân sách / CAPI / Dọn dẹp</option>
+                  </select>
+                  <input class="search-input" id="journalSearchInput" type="search" placeholder="Lọc TKQC / Page / bài…" style="max-width:190px;">
+                  <button class="btn btn-secondary btn-sm" type="button" id="refreshAuditBtn">Tải lại</button>
+                </div>
+              </div>
+              <div id="auditLogList" class="timeline-list">
+                <div class="empty">Đang tải lịch sử xử lý…</div>
+              </div>
+            </section>
+
+            <details class="mini-drop surface-section">
+              <summary id="watchdogEventsSummary">Lịch sử các lần quét tự động 24/24 gần đây</summary>
+              <div id="watchdogEventsList" class="audit-list" style="margin-top:10px;max-height:240px;"></div>
+            </details>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- TOKEN MODAL -->
+  <dialog id="tokenDialog" class="modal">
+    <form method="dialog" id="tokenForm">
+      <h3>Cập nhật System User Token Meta</h3>
+      <p class="muted">Token chỉ được gửi thẳng tới backend máy local để xác thực, không lưu trong trình duyệt.</p>
+      <label class="field-label" for="tokenInput">Access Token mới (EAA...)</label>
+      <textarea id="tokenInput" rows="3" placeholder="Dán mã truy cập System User..."></textarea>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" type="button" id="cancelTokenBtn">Hủy</button>
+        <button class="btn btn-primary" type="submit">Xác nhận &amp; Lưu Token</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- BUDGET MODAL -->
+  <dialog id="budgetDialog" class="modal">
+    <form method="dialog" id="budgetForm">
+      <h3 id="budgetModalTitle">Đổi ngân sách Nhóm quảng cáo</h3>
+      <p class="muted" id="budgetModalSub"></p>
+      <label class="field-label" for="budgetAmountInput" id="budgetAmountLabel">Ngân sách hàng ngày</label>
+      <input id="budgetAmountInput" type="number" step="0.5" min="1" required>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" type="button" id="cancelBudgetBtn">Hủy</button>
+        <button class="btn btn-primary" type="submit">Lưu lên Meta</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- PROJECT CONFIG MODAL -->
+  <dialog id="projectDialog" class="modal">
+    <form method="dialog" id="projectForm">
+      <h3>Cấu hình Dự án (Gom Page · Pixel · Ngân sách tháng)</h3>
+      <p class="muted">Mỗi Dự án là một Folder có thể gom nhiều Fanpage, nhiều Pixel/Dataset và nhiều TKQC (VND + USD) với KPI riêng.</p>
+      <div class="proj-form-grid">
+        <div>
+          <label class="field-label" for="projectEditSelect">Chọn dự án để sửa hoặc tạo mới</label>
+          <select id="projectEditSelect" class="asset-select"></select>
+        </div>
+        <div>
+          <label class="field-label" for="projNameInput">Tên dự án</label>
+          <input id="projNameInput" type="text" required placeholder="VD: Khải Hoàn Skincare (Spa)">
+        </div>
+        <div>
+          <label class="field-label" for="projModelSelect">Mô hình đo lường KPI &amp; Watchdog</label>
+          <select id="projModelSelect" class="asset-select">
+            <option value="SPA_MESSAGING">SPA_MESSAGING · Phễu Video + Tin nhắn + Đặt lịch</option>
+            <option value="PIXEL_ECOM">PIXEL_ECOM · Pixel Web (ATC / Checkout / Purchase / ROAS)</option>
+            <option value="HYBRID">HYBRID · Hỗn hợp (Tin nhắn + Pixel Web)</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" for="projBudgetInput">Ngân sách tháng mục tiêu (VNĐ, 0 = không đặt)</label>
+          <input id="projBudgetInput" type="number" min="0" step="100000" value="0">
+        </div>
+      </div>
+      <label class="field-label">Chọn Fanpage thuộc dự án này:</label>
+      <div id="projPagesChecklist" class="proj-check-grid"></div>
+      <label class="field-label">Chọn Pixel / Dataset thuộc dự án này:</label>
+      <div id="projPixelsChecklist" class="proj-check-grid"></div>
+      <label class="field-label" for="projExtraPixelsInput">Pixel ID bổ sung (nếu ở TKQC khác, cách nhau bằng dấu phẩy)</label>
+      <input id="projExtraPixelsInput" type="text" placeholder="VD: 123456789012345">
+      <label class="field-label" for="projKeywordsInput">Từ khóa nhận diện tên Camp/Nhóm dự phòng (cách nhau dấu phẩy)</label>
+      <input id="projKeywordsInput" type="text" placeholder="VD: skincare, peel, meso">
+      <div class="modal-actions" style="justify-content:space-between;">
+        <button class="btn btn-ghost btn-sm" type="button" id="deleteProjectBtn">Xóa dự án</button>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-secondary" type="button" id="cancelProjectBtn">Đóng</button>
+          <button class="btn btn-primary" type="submit" id="saveProjectBtn">Lưu Dự án</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="cockpit.js?v=20261222-domworker1"></script>
+</body>
+</html>

@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Ads Operations Console — Khải Hoàn</title>
+  <link rel="stylesheet" href="ai_console.css?v=20261207-01">
+</head>
+<body>
+  <div class="console-shell">
+    <header class="console-topbar">
+      <div class="console-brand">
+        <span class="brand-badge">AI</span>
+        <div>
+          <h1>AI Ads Operations Console</h1>
+          <p>AI thao tác qua MCP · Con người quan sát &amp; duyệt 1 chạm (Meta luôn tạo PAUSED)</p>
+        </div>
+      </div>
+
+      <div class="console-controls">
+        <label class="page-switcher">
+          <span>Page Workspace</span>
+          <select id="pageWorkspaceSelect" aria-label="Chọn Page Workspace">
+            <option value="">Tất cả Page</option>
+          </select>
+        </label>
+        <div class="status-pills">
+          <span class="pill pill-muted" id="metaStatusPill">Meta: kiểm tra…</span>
+          <span class="pill pill-muted" id="hubStatusPill">Content Hub: kiểm tra…</span>
+        </div>
+        <button class="btn btn-secondary" type="button" id="refreshAllBtn">Làm mới</button>
+        <a class="btn btn-ghost" href="/">Planner cổ điển</a>
+      </div>
+    </header>
+
+    <main class="console-main">
+      <section class="kpi-grid" aria-label="Tổng quan vận hành AI">
+        <article class="kpi-card">
+          <span class="kpi-label">Kế hoạch AI chờ duyệt</span>
+          <strong class="kpi-value" id="kpiPendingReviews">0</strong>
+          <small class="kpi-sub" id="kpiTotalReviews">Tổng 0 phiếu bàn giao</small>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Khuyến nghị AI mới</span>
+          <strong class="kpi-value" id="kpiProposedDecisions">0</strong>
+          <small class="kpi-sub" id="kpiTotalDecisions">Tổng 0 phân tích AI</small>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Thao tác MCP (24h)</span>
+          <strong class="kpi-value" id="kpiAiOps24h">0</strong>
+          <small class="kpi-sub" id="kpiAiWrites24h">0 lệnh ghi · 0 lỗi</small>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Page đang quản lý</span>
+          <strong class="kpi-value" id="kpiPageCount">0</strong>
+          <small class="kpi-sub" id="kpiFeedbackCount">0 phản hồi về Content Hub</small>
+        </article>
+      </section>
+
+      <div id="toastBanner" class="toast hidden" role="status" aria-live="polite"></div>
+
+      <section class="console-grid">
+        <div class="primary-column">
+          <section class="panel-card" aria-labelledby="auditsHeading">
+            <div class="panel-head">
+              <div>
+                <h2 id="auditsHeading">0. Quét Page (Meta API / Chrome) + OCR &amp; Chiến thuật từng bài</h2>
+                <p>Bước 1: Kéo toàn bộ bài, 100% ảnh gốc &amp; video từ Meta API (<code>scan_page_via_meta_api</code>) → OCR Vision → ra hướng chạy &amp; chiến thuật tối ưu cho từng bài.</p>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <button class="btn btn-primary btn-sm" type="button" id="scanMetaPageBtn">Quét Page Meta API + OCR</button>
+                <span class="pill pill-info" id="auditsCountPill">0 phiên quét</span>
+              </div>
+            </div>
+            <div id="pageAuditsList" class="card-stack">
+              <div class="empty-box">Chưa có phiên quét Page nào. Dùng Chrome Extension <code>SCRAPE_PUBLISHED_POSTS</code> hoặc MCP <code>ingest_page_scan</code> để nạp bài.</div>
+            </div>
+          </section>
+
+          <section class="panel-card" aria-labelledby="reviewsHeading">
+            <div class="panel-head">
+              <div>
+                <h2 id="reviewsHeading">1. Kế hoạch AI đề xuất (Hàng chờ duyệt 1 chạm)</h2>
+                <p>AI tạo phiếu qua MCP <code>submit_planner_review</code>. Chỉ khi bạn bấm duyệt mới được đẩy lên Meta ở trạng thái <code>PAUSED</code>.</p>
+              </div>
+              <span class="pill pill-info" id="reviewsCountPill">0 phiếu</span>
+            </div>
+            <div id="reviewsList" class="card-stack">
+              <div class="empty-box">Đang tải danh sách phiếu từ AI…</div>
+            </div>
+          </section>
+
+          <section class="panel-card" aria-labelledby="decisionsHeading">
+            <div class="panel-head">
+              <div>
+                <h2 id="decisionsHeading">2. Phân tích &amp; Khuyến nghị của AI</h2>
+                <p>Bản đánh giá Page, chọn bài từ Content Hub, hoặc đề xuất Scale / Kill / Refresh do AI công bố qua <code>log_ai_decision</code>.</p>
+              </div>
+              <div class="filter-group">
+                <select id="decisionStatusFilter" aria-label="Lọc trạng thái khuyến nghị">
+                  <option value="ALL">Tất cả</option>
+                  <option value="PROPOSED" selected>Chờ xem</option>
+                  <option value="ACKNOWLEDGED">Đã xem</option>
+                  <option value="APPLIED">Đã áp dụng</option>
+                  <option value="DISMISSED">Bỏ qua</option>
+                </select>
+              </div>
+            </div>
+            <div id="decisionsList" class="card-stack">
+              <div class="empty-box">Chưa có khuyến nghị nào từ AI.</div>
+            </div>
+          </section>
+
+          <section class="panel-card" aria-labelledby="hubHeading">
+            <div class="panel-head">
+              <div>
+                <h2 id="hubHeading">3. Cầu nối Content Hub ↔ Ads AI</h2>
+                <p>Bài viết đã đăng kéo từ Content Hub và kết quả <code>WINNER / LOSER</code> AI trả ngược về Hub.</p>
+              </div>
+              <button class="btn btn-secondary btn-sm" type="button" id="pullHubBtn">Kéo bài mới từ Hub</button>
+            </div>
+            <div class="hub-split">
+              <div>
+                <h3 class="subhead">Bài viết từ Content Hub</h3>
+                <div id="hubPostsList" class="compact-list">
+                  <div class="empty-box">Chưa tải bài từ Content Hub.</div>
+                </div>
+              </div>
+              <div>
+                <h3 class="subhead">Phản hồi Ads đã gửi về Hub</h3>
+                <div id="hubFeedbackList" class="compact-list">
+                  <div class="empty-box">Chưa có phản hồi Ads nào.</div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <aside class="rail-column">
+          <section class="panel-card" aria-labelledby="activityHeading">
+            <div class="panel-head">
+              <div>
+                <h2 id="activityHeading">Nhật ký Cánh tay AI (MCP Live)</h2>
+                <p>Tự cập nhật mỗi 5 giây khi AI gọi bất kỳ tool nào.</p>
+              </div>
+              <button class="btn btn-ghost btn-sm" type="button" id="togglePollBtn">Tạm dừng</button>
+            </div>
+            <div id="activityFeed" class="activity-feed">
+              <div class="empty-box">Chưa có thao tác MCP nào được ghi nhận.</div>
+            </div>
+          </section>
+
+          <section class="panel-card" aria-labelledby="mcpGuideHeading">
+            <div class="panel-head">
+              <div>
+                <h2 id="mcpGuideHeading">Cánh tay MCP đang mở cho AI</h2>
+                <p>Kết nối Antigravity / ChatGPT vào MCP server để AI tự vận hành.</p>
+              </div>
+            </div>
+            <ul class="mcp-checklist">
+              <li><strong>Đọc &amp; Phân tích:</strong> <code>get_page_posts</code>, <code>get_meta_campaign_performance</code>, <code>get_meta_ads_analysis</code>, <code>get_content_hub_posts</code></li>
+              <li><strong>Lập kế hoạch &amp; Ghi nhận:</strong> <code>preview_planner_plan</code>, <code>submit_planner_review</code>, <code>log_ai_decision</code></li>
+              <li><strong>Multi-Page &amp; Feedback:</strong> <code>list_page_workspaces</code>, <code>upsert_page_workspace</code>, <code>push_ads_feedback_to_content_hub</code></li>
+              <li><strong>Khóa an toàn:</strong> MCP không thể tự bật/xóa Ads thật; mọi thao tác đẩy Meta đi qua duyệt 1 chạm trên màn hình này và luôn ở trạng thái <code>PAUSED</code>.</li>
+            </ul>
+          </section>
+        </aside>
+      </section>
+    </main>
+  </div>
+
+  <script src="ai_console.js?v=20261207-01" defer></script>
+</body>
+</html>

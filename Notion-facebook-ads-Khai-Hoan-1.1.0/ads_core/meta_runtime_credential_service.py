@@ -17,6 +17,7 @@ _APP_DIR = (
     else Path(__file__).resolve().parent.parent
 )
 DEFAULT_RUNTIME_CREDENTIAL_PATH = _APP_DIR / ".web_state" / "meta_runtime_credential.json"
+DEFAULT_RUNTIME_PROFILES_PATH = _APP_DIR / ".web_state" / "meta_bm_profiles.json"
 _ENTROPY = b"KhaiHoanAds:MetaRuntimeCredential:v1"
 
 
@@ -200,3 +201,189 @@ def runtime_meta_credential_status(
         "readable": readable,
         "storage": "Windows DPAPI · chỉ tài khoản Windows hiện tại đọc được",
     }
+
+
+def _profiles_path(value: str | os.PathLike | None = None) -> Path | None:
+    if value is not None:
+        raw = str(value).strip()
+        if raw.lower() == "disabled":
+            return None
+        return Path(raw).resolve()
+    env_cred = str(os.environ.get("META_RUNTIME_CREDENTIAL_PATH", "")).strip()
+    if env_cred.lower() == "disabled":
+        return None
+    if env_cred:
+        return Path(env_cred).resolve().with_name("meta_bm_profiles.json")
+    return DEFAULT_RUNTIME_PROFILES_PATH
+
+
+def _read_profiles_doc(target: Path | None) -> dict:
+    if target is None or not target.exists():
+        return {"schema_version": 1, "active_profile_id": "", "profiles": []}
+    try:
+        doc = json.loads(target.read_text(encoding="utf-8"))
+        if isinstance(doc, dict) and isinstance(doc.get("profiles"), list):
+            return {
+                "schema_version": 1,
+                "active_profile_id": str(doc.get("active_profile_id") or ""),
+                "profiles": [p for p in doc["profiles"] if isinstance(p, dict)],
+            }
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        pass
+    return {"schema_version": 1, "active_profile_id": "", "profiles": []}
+
+
+def _write_profiles_doc(target: Path, doc: dict) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(target)
+
+
+def _safe_profile_meta(entry: dict, active_id: str) -> dict:
+    pid = str(entry.get("profile_id") or "")
+    return {
+        "profile_id": pid,
+        "label": str(entry.get("label") or entry.get("bm_name") or entry.get("system_user_name") or pid),
+        "bm_id": str(entry.get("bm_id") or ""),
+        "bm_name": str(entry.get("bm_name") or ""),
+        "system_user_id": str(entry.get("system_user_id") or ""),
+        "system_user_name": str(entry.get("system_user_name") or ""),
+        "default_account_id": str(entry.get("default_account_id") or ""),
+        "default_page_id": str(entry.get("default_page_id") or ""),
+        "account_count": int(entry.get("account_count") or 0),
+        "page_count": int(entry.get("page_count") or 0),
+        "updated_at": str(entry.get("updated_at") or ""),
+        "is_active": bool(pid and pid == active_id),
+    }
+
+
+def list_runtime_meta_profiles(*, profiles_path: str | os.PathLike | None = None) -> dict:
+    target = _profiles_path(profiles_path)
+    doc = _read_profiles_doc(target)
+    active_id = str(doc.get("active_profile_id") or "")
+    return {
+        "active_profile_id": active_id,
+        "profiles": [_safe_profile_meta(p, active_id) for p in doc["profiles"]],
+    }
+
+
+def save_runtime_meta_profile(
+    access_token: str,
+    *,
+    label: str = "",
+    validate_func: Callable[[str], dict],
+    path: str | os.PathLike | None = None,
+    profiles_path: str | os.PathLike | None = None,
+    protect_func: Callable[[bytes], bytes] = protect_with_windows_dpapi,
+) -> dict:
+    cred_res = save_runtime_meta_access_token(
+        access_token,
+        path=path,
+        validate_func=validate_func,
+        protect_func=protect_func,
+    )
+    target = _profiles_path(profiles_path)
+    if target is None:
+        return {"saved": True, "profile": None, "validation": cred_res["validation"]}
+
+    v = cred_res["validation"]
+    ident = v.get("identity") or {}
+    bm_id = str(v.get("bm_id") or "")
+    bm_name = str(v.get("bm_name") or "")
+    su_id = str(ident.get("id") or "")
+    su_name = str(ident.get("name") or "")
+    profile_id = f"bm_{bm_id or 'custom'}_{su_id or 'user'}"
+    clean_label = str(label or "").strip() or (f"{bm_name} · {su_name}" if bm_name and su_name else bm_name or su_name or profile_id)
+    token = str(access_token or "").strip()
+    encrypted = protect_func(token.encode("utf-8"))
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    doc = _read_profiles_doc(target)
+    entry = {
+        "profile_id": profile_id,
+        "label": clean_label[:120],
+        "bm_id": bm_id,
+        "bm_name": bm_name,
+        "system_user_id": su_id,
+        "system_user_name": su_name,
+        "default_account_id": str((v.get("account") or {}).get("id") or ""),
+        "default_page_id": str(v.get("default_page_id") or ""),
+        "account_count": int(v.get("account_count") or len(v.get("accounts") or [])),
+        "page_count": len(v.get("pages") or []),
+        "updated_at": now_iso,
+        "encrypted_token": base64.b64encode(encrypted).decode("ascii"),
+    }
+    doc["profiles"] = [p for p in doc["profiles"] if str(p.get("profile_id") or "") != profile_id]
+    doc["profiles"].insert(0, entry)
+    doc["active_profile_id"] = profile_id
+    _write_profiles_doc(target, doc)
+    return {
+        "saved": True,
+        "profile": _safe_profile_meta(entry, profile_id),
+        "validation": v,
+    }
+
+
+def activate_runtime_meta_profile(
+    profile_id: str,
+    *,
+    path: str | os.PathLike | None = None,
+    profiles_path: str | os.PathLike | None = None,
+    unprotect_func: Callable[[bytes], bytes] = unprotect_with_windows_dpapi,
+    protect_func: Callable[[bytes], bytes] = protect_with_windows_dpapi,
+) -> dict:
+    pid = str(profile_id or "").strip()
+    target = _profiles_path(profiles_path)
+    doc = _read_profiles_doc(target)
+    entry = next((p for p in doc["profiles"] if str(p.get("profile_id") or "") == pid), None)
+    if not entry:
+        raise MetaRuntimeCredentialError(f"Không tìm thấy hồ sơ BM '{pid}'.")
+    try:
+        raw_enc = base64.b64decode(str(entry["encrypted_token"]), validate=True)
+        token = unprotect_func(raw_enc).decode("utf-8").strip()
+    except Exception as exc:
+        raise MetaRuntimeCredentialError("Không thể giải mã Token của hồ sơ BM đã chọn.") from exc
+    if not token:
+        raise MetaRuntimeCredentialError("Token của hồ sơ BM đang trống.")
+
+    cred_target = _path(path)
+    if cred_target is not None:
+        re_encrypted = protect_func(token.encode("utf-8"))
+        cred_doc = {
+            "schema_version": 1,
+            "provider": "windows_dpapi_current_user",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "encrypted_token": base64.b64encode(re_encrypted).decode("ascii"),
+        }
+        cred_target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cred_target.with_suffix(".tmp")
+        tmp.write_text(json.dumps(cred_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(cred_target)
+
+    doc["active_profile_id"] = pid
+    if target is not None:
+        _write_profiles_doc(target, doc)
+    return {
+        "activated": True,
+        "profile": _safe_profile_meta(entry, pid),
+    }
+
+
+def delete_runtime_meta_profile(
+    profile_id: str,
+    *,
+    profiles_path: str | os.PathLike | None = None,
+) -> dict:
+    pid = str(profile_id or "").strip()
+    target = _profiles_path(profiles_path)
+    doc = _read_profiles_doc(target)
+    before = len(doc["profiles"])
+    doc["profiles"] = [p for p in doc["profiles"] if str(p.get("profile_id") or "") != pid]
+    if len(doc["profiles"]) == before:
+        raise MetaRuntimeCredentialError(f"Không tìm thấy hồ sơ BM '{pid}' để xóa.")
+    if doc.get("active_profile_id") == pid:
+        doc["active_profile_id"] = ""
+    if target is not None:
+        _write_profiles_doc(target, doc)
+    return {"deleted": True, "profile_id": pid}

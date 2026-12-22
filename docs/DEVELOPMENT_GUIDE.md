@@ -82,6 +82,12 @@ Nguồn Notion do GPT gửi thẳng trong phiếu MCP bằng `content_refs` cấ
 
 Payload cấp kế hoạch có thêm `plan_note`. Các trạng thái bàn giao flow hợp lệ là `DRAFT`, `READY_FOR_REVIEW`, `NEEDS_CHANGES`, `CONFIRMED`. Backend giới hạn `plan_note` ở 4.000 ký tự và mỗi ghi chú flow ở 2.000 ký tự.
 
+`plan_name` là tên kế hoạch tùy chọn, tối đa 200 ký tự; khác `ad_name` của quảng cáo đơn.
+Gợi ý: `Cách lập | Page | Mục tiêu | Chủ đề | YYYY-MM-DD`. Người dùng bấm nút để
+điền và có thể sửa; không tự ghi đè hoặc đổi tên tài sản Meta. Tên đi qua live context,
+MCP schema/cleaner, preview, review snapshot và danh sách/chi tiết phiếu. Tên có nội dung
+thuộc hash phiên bản phiếu; tên vắng/rỗng không thêm khóa snapshot để giữ hash kế hoạch cũ.
+
 `budget_level` là `Campaign` hoặc `Ad set`; ngân sách ngày/trọn đời được lấy từ `custom_budget_values`. `frequency_*` chỉ hợp lệ khi cấp ngân sách là `Campaign` và campaign là Engagement hoặc Awareness. Khi dùng Campaign budget, publisher đặt ngân sách ở Campaign và không lặp lại ngân sách trên từng Ad set.
 
 Đây chỉ là ví dụ cấu trúc; code và catalog hiện tại là nguồn chuẩn cho code hợp lệ.
@@ -315,6 +321,13 @@ Yêu cầu:
 - Import luôn tạo flow `DRAFT`, `creative_mode=existing_post`, `campaign_mode=new`; không gọi Meta và không bỏ qua review.
 
 ## 9.1. MCP dùng chung trong LAN và ChatGPT app
+
+- `GET /api/meta/connection-assets` và MCP `get_meta_connection_assets` dùng chung
+  service đọc danh sách tài khoản/Page, chỉ GET Meta, phân trang bằng cursor và
+  whitelist dữ liệu không có token. Lỗi một danh sách trả `warnings`, giữ danh sách còn lại.
+- `get_page_posts` nhận `page_id` tùy chọn (ID số); không truyền thì giữ Page mặc định.
+  Giao diện Kết nối Meta chọn Page để mở cửa sổ lấy bài, không đổi tài khoản chung.
+  Đây chưa phải bộ chuyển tài khoản đa tenant; dữ liệu vận hành vẫn theo cấu hình backend.
 
 - Transport HTTP nằm trong `ads_core/mcp_http_transport.py`; `mcp_server.py` chỉ chọn transport và tiếp tục dùng các service nghiệp vụ hiện có.
 - Endpoint `/mcp` bắt buộc Bearer token riêng theo từng nhân viên. Backend phải ghi đè `requested_by`/`submitted_by` bằng identity đã xác thực; không tin tên do client hoặc mô hình gửi.

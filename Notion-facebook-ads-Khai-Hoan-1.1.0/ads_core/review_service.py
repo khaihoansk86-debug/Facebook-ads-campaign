@@ -62,12 +62,22 @@ def _snapshot(payload: dict[str, Any]) -> dict[str, Any]:
         "content_refs": deepcopy(payload.get("content_refs") or []),
         "flows": deepcopy(payload.get("flows") or []),
         "ad_name": str(payload.get("ad_name") or "").strip(),
+        **({"plan_name": payload["plan_name"]} if payload.get("plan_name") else {}),
+        **({"plan_destination": deepcopy(payload["plan_destination"])} if payload.get("plan_destination") else {}),
         "plan_note": str(payload.get("plan_note") or "").strip(),
         "link_metadata": _clean_link_metadata(payload.get("link_metadata"), links),
     }
 
 
 def _apply_normalized_handoff(snapshot: dict[str, Any], plan: dict[str, Any]) -> None:
+    if plan.get("plan_destination"):
+        snapshot["plan_destination"] = deepcopy(plan["plan_destination"])
+    else:
+        snapshot.pop("plan_destination", None)
+    if plan.get("plan_name"):
+        snapshot["plan_name"] = plan["plan_name"]
+    else:
+        snapshot.pop("plan_name", None)
     snapshot["plan_note"] = plan.get("plan_note", "")
     for source_flow, normalized_flow in zip(snapshot["flows"], plan["flows"]):
         for key in ("content_note", "ai_note", "operator_note", "handoff_status"):
@@ -290,6 +300,7 @@ def submit_review(
             "id": uuid.uuid4().hex,
             "status": "PENDING_REVIEW",
             "payload_hash": digest,
+            "plan_name": plan.get("plan_name", ""),
             "submitted_by": str(payload.get("submitted_by") or "Content").strip()[:100] or "Content",
             "source": _clean_review_source(payload),
             "submitted_at": created_at,

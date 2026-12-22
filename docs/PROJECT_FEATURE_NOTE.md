@@ -40,6 +40,16 @@ Tài liệu này giúp quản lý, nhân viên Content, IT/Ads Operator hoặc n
 
 ## 3. Hành trình của một kế hoạch
 
+Khung nội dung Facebook chỉ giữ chọn bài từ Page, nhập link và chọn/xóa bài.
+Nút chọn tất cả/bỏ chọn chỉ hiện khi có bài. ZIP/JSON ChatGPT không còn trên
+giao diện; API tương thích vẫn được giữ ở backend, GPT dùng MCP làm luồng chính.
+
+Planner có hai lựa chọn đầu vào: **Lập tự do** và **Lập theo nghiệp vụ**.
+Lựa chọn thứ hai mở danh sách **Theo phễu / Theo nguồn đối tượng**, không tự chọn
+nghiệp vụ hay tự hiện sơ đồ phễu. Đổi lựa chọn giữ nguyên các flow đã tạo.
+Các mã `free/funnel/source`, payload phiếu và live context MCP giữ nguyên; bước chọn
+nhóm chỉ là điều hướng giao diện. Nghiệp vụ chỉ lọc/gợi ý và vẫn cho phép bỏ lọc.
+
 | Bước | Người thao tác | Việc nhìn thấy/làm | Kết quả |
 |---:|---|---|---|
 | 1 | Content | Chọn bài Facebook trong Planner, hoặc xác nhận danh sách bài Notion với GPT để gửi thẳng phiếu qua MCP | Nguồn nội dung cần quảng cáo kèm xuất xứ |
@@ -91,6 +101,12 @@ Bài A và B không cần nhập lại khi chuyển từ F1 sang F2. Tool chỉ 
 | Mở tool công khai | Chỉ LAN tin cậy; muốn Internet phải có HTTPS + authentication/reverse proxy |
 
 ## 7. Trạng thái tính năng
+
+Kết nối Meta có bảng tài khoản quảng cáo (đánh dấu tài khoản đang cấu hình),
+danh sách Page và nút chọn Page lấy bài; phần nhập/thay token được thu gọn.
+Danh sách chỉ để đọc, không chuyển tài khoản quảng cáo toàn hệ thống.
+MCP `get_meta_connection_assets` đọc cùng dữ liệu, không nhận/trả token.
+Quyền Page và tài khoản được liệt kê độc lập, không suy diễn quan hệ giữa chúng.
 
 | Trạng thái | Hạng mục |
 |---|---|

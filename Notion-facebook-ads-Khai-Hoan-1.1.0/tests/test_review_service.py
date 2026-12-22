@@ -46,6 +46,26 @@ class ReviewServiceTests(unittest.TestCase):
         else:
             os.environ["PLANNER_USER_BUNDLES_PATH"] = self.previous_user_bundles_path
 
+    def test_plan_name_survives_snapshot_and_deduplicates(self):
+        self.payload['plan_name'] = 'Tu do | KH | Tin nhan | Cham soc da | 2026-10-16'
+        review, _ = submit_review(self.payload, self.store_path)
+        self.assertEqual(review['payload']['plan_name'], self.payload['plan_name'])
+        self.assertEqual(review['plan_name'], self.payload['plan_name'])
+        self.assertEqual(list_reviews(self.store_path)[0]['plan_name'], self.payload['plan_name'])
+        _, duplicate = submit_review(self.payload, self.store_path)
+        self.assertTrue(duplicate)
+
+    def test_plan_destination_survives_snapshot_and_changes_hash(self):
+        self.payload['plan_destination'] = {'account_id':'act_123','account_name':'Account A','page_id':'456','page_name':'Page A'}
+        review, _ = submit_review(self.payload, self.store_path)
+        self.assertEqual(review['payload']['plan_destination'], self.payload['plan_destination'])
+        _, duplicate = submit_review(self.payload, self.store_path)
+        self.assertTrue(duplicate)
+        self.payload['plan_destination']['account_id'] = 'act_789'
+        other, duplicate = submit_review(self.payload, self.store_path)
+        self.assertFalse(duplicate)
+        self.assertNotEqual(other['id'],review['id'])
+
     def test_submit_builds_meta_style_tree_and_deduplicates(self):
         review, duplicate = submit_review(self.payload, self.store_path)
         second, second_duplicate = submit_review(self.payload, self.store_path)

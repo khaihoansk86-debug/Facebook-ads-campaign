@@ -11,6 +11,7 @@ import os
 import secrets
 import socket
 import sys
+import threading
 import time
 import traceback
 import webbrowser
@@ -40,12 +41,115 @@ from ads_core.chatgpt_package_service import (
     import_chatgpt_result,
 )
 from ads_core.creative_preview_service import get_creative_previews, get_page_posts_by_date
+from ads_core.cockpit_service import (
+    build_ai_connect_markdown,
+    delete_meta_project,
+    generate_daily_deep_brief,
+    get_camp_watchdog_status,
+    get_cockpit_analytics,
+    get_cockpit_snapshot,
+    get_daily_ops_journal,
+    get_latest_daily_deep_brief,
+    list_meta_projects,
+    resume_watchdog_cooldown_item,
+    run_camp_watchdog_check,
+    save_meta_project,
+    select_cockpit_assets,
+    update_meta_object_control,
+    update_watchdog_policy,
+)
+from ads_core.dom_browser_worker import (
+    check_dom_login_session,
+    get_dom_worker_status,
+    open_dom_login_session,
+)
+from ads_core.messenger_attribution_service import (
+    DEFAULT_INBOX_STORE_PATH,
+    auto_reply_pending_inbox,
+    delete_messenger_script,
+    dispatch_silent_lead_followups,
+    dispatch_webhook_auto_replies,
+    get_messenger_attribution_report,
+    get_webhook_verify_token,
+    list_messenger_scripts,
+    push_capi_candidates_batch,
+    record_messenger_webhook_payload,
+    save_messenger_script,
+    send_messenger_conversion_event,
+    send_messenger_reply,
+    sync_page_ice_breakers,
+    sync_page_inbox_conversations,
+    update_conversation_attribution_and_outcome,
+)
 from ads_core.draft_service import create_drafts_safely
 from ads_core.funnel_service import build_funnel_snapshot
 from ads_core.export_service import ExportValidationError, export_selected_pages, list_export_candidates
 from ads_core.meta_audience_workflow import create_and_save_meta_audience
 from ads_core.meta_delivery_service import get_meta_delivery_issues
 from ads_core.meta_publish_workflow import publish_review_to_meta_paused
+from ads_core.ai_activity_service import (
+    DEFAULT_AI_ACTIVITY_PATH,
+    AiActivityValidationError,
+    compact_ai_playbook,
+    list_ai_activities,
+    list_ai_decisions,
+    list_ai_playbook_items,
+    record_ai_decision,
+    record_ai_playbook_item,
+    update_ai_decision_status,
+    update_ai_playbook_status,
+)
+from ads_core.learning_loop_service import (
+    DEFAULT_LEARNING_DIGEST_DIR,
+    due_digest_slot,
+    execute_quick_repairs,
+    get_ads_skill_overview,
+    get_daily_learning_schedule,
+    get_learning_digest_state,
+    is_daily_learning_due,
+    run_dual_self_learning_cycle,
+    run_inbox_and_content_digest,
+    run_scheduled_daily_learning,
+    save_daily_learning_schedule,
+)
+from ads_core.page_workspace_service import (
+    DEFAULT_PAGE_WORKSPACES_PATH,
+    PageWorkspaceValidationError,
+    delete_page_workspace,
+    list_page_workspaces,
+    select_active_page_workspace,
+    upsert_page_workspace,
+)
+from ads_core.content_hub_bridge import (
+    DEFAULT_FEEDBACK_LEDGER_PATH,
+    ContentHubBridgeError,
+    fetch_content_hub_posts,
+    get_content_hub_status,
+    list_content_hub_feedback,
+    push_ads_feedback_to_content_hub,
+)
+from ads_core.page_audit_service import (
+    DEFAULT_PAGE_AUDITS_PATH,
+    PageAuditValidationError,
+    get_page_audit,
+    ingest_page_scan,
+    list_page_audits,
+    run_page_ocr_and_audit,
+    scan_page_via_meta_api,
+)
+from ads_core.video_storyboard_service import DEFAULT_STORYBOARD_DIR
+from ads_core.messenger_knowledge_service import (
+    generate_ad_welcome_script_from_creative,
+    get_project_knowledge_overview,
+    synthesize_project_reply_knowledge,
+)
+from ads_core.inbox_shard_store import read_inbox_manifest
+from ads_core.operator_key_service import (
+    detect_lan_ipv4,
+    get_or_create_operator_key,
+    verify_operator_key,
+)
+from ads_core.project_router import get_multi_project_routing_overview
 from ai_core.orchestrator import AIValidationError, handle_ai_chat_request
 from ai_core.knowledge_service import (
     KnowledgeValidationError,
@@ -58,16 +162,22 @@ from ads_core.meta_service import (
     MetaValidationError,
     get_meta_audiences,
     get_meta_campaigns,
+    get_meta_connection_assets,
     get_meta_pixels,
     get_meta_status,
     page_hints_from_link_metadata,
     preview_meta_plan,
     validate_runtime_meta_access_token,
+    validate_runtime_meta_token_for_profile,
 )
 from ads_core.meta_runtime_credential_service import (
     MetaRuntimeCredentialError,
+    activate_runtime_meta_profile,
+    delete_runtime_meta_profile,
+    list_runtime_meta_profiles,
     runtime_meta_credential_status,
     save_runtime_meta_access_token,
+    save_runtime_meta_profile,
 )
 from ads_core.notion_source_inbox_service import (
     NotionSourceInboxValidationError,
@@ -183,14 +293,21 @@ def _parse_session(handler: SimpleHTTPRequestHandler) -> dict | None:
         return None
 
 
+def _has_valid_operator_key(handler: SimpleHTTPRequestHandler) -> bool:
+    supplied = handler.headers.get("X-Operator-Key", "")
+    return verify_operator_key(supplied)
+
+
 def _require_approver(handler: SimpleHTTPRequestHandler) -> dict:
     session = _parse_session(handler)
-    if not session:
-        raise AuthorizationError("Phiên duyệt nội bộ chưa sẵn sàng. Hãy tải lại trang.")
-    supplied_csrf = handler.headers.get("X-CSRF-Token", "")
-    if not hmac.compare_digest(str(session.get("csrf") or ""), supplied_csrf):
-        raise AuthorizationError("Phiên xác thực không hợp lệ. Hãy đăng nhập lại.")
-    return session
+    if session:
+        supplied_csrf = handler.headers.get("X-CSRF-Token", "")
+        if not hmac.compare_digest(str(session.get("csrf") or ""), supplied_csrf):
+            raise AuthorizationError("Phiên xác thực không hợp lệ. Hãy đăng nhập lại.")
+        return session
+    if _has_valid_operator_key(handler):
+        return {"reviewer": "Operator Key", "role": "approver", "operator_key": True}
+    raise AuthorizationError("Phiên duyệt nội bộ chưa sẵn sàng. Hãy tải lại trang.")
 
 
 def _require_local_machine(handler: SimpleHTTPRequestHandler) -> None:
@@ -201,6 +318,20 @@ def _require_local_machine(handler: SimpleHTTPRequestHandler) -> None:
         pass
     raise AuthorizationError(
         "Chỉ được thay Access Token ngay trên máy đang chạy Khải Hoàn Ads."
+    )
+
+
+def _require_operator_access(handler: SimpleHTTPRequestHandler) -> None:
+    """Allow loopback callers OR cross-machine Antigravity callers carrying valid `X-Operator-Key`."""
+    try:
+        if ipaddress.ip_address(handler.client_address[0]).is_loopback:
+            return
+    except ValueError:
+        pass
+    if _has_valid_operator_key(handler):
+        return
+    raise AuthorizationError(
+        "Truy cập từ máy khác cần header `X-Operator-Key` từ file Connect AI (.md)."
     )
 
 
@@ -282,6 +413,19 @@ class ApiHandler(SimpleHTTPRequestHandler):
 
     def _error(self, status: int, message: str) -> None:
         self._json(status, {"ok": False, "error": message})
+
+    def _text(self, status: int, body: str) -> None:
+        payload = str(body or "").encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        try:
+            self.end_headers()
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            self.close_connection = True
 
     def _meta_error(self, exc: MetaApiError) -> None:
         self._json(502, _meta_api_error_payload(exc))
@@ -431,12 +575,30 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 },
             )
             return
+        if path == "/api/meta/cockpit":
+            try:
+                tool.load_env(ENV_PATH, override=True)
+                self._json(200, {"ok": True, **get_cockpit_snapshot(MetaConfig.from_env())})
+            except MetaValidationError as exc:
+                self._error(400, str(exc))
+            except MetaApiError as exc:
+                self._meta_error(exc)
+            return
         if path == "/api/meta/status":
             try:
                 tool.load_env(ENV_PATH, override=True)
                 config = MetaConfig.from_env()
                 verify = parse_qs(parsed_url.query).get("verify", ["false"])[0].lower() in {"1", "true", "yes"}
                 self._json(200, {"ok": True, **get_meta_status(config, verify=verify)})
+            except MetaValidationError as exc:
+                self._error(400, str(exc))
+            except MetaApiError as exc:
+                self._meta_error(exc)
+            return
+        if path == "/api/meta/connection-assets":
+            try:
+                tool.load_env(ENV_PATH, override=True)
+                self._json(200, {"ok": True, **get_meta_connection_assets(MetaConfig.from_env())})
             except MetaValidationError as exc:
                 self._error(400, str(exc))
             except MetaApiError as exc:
@@ -566,6 +728,248 @@ class ApiHandler(SimpleHTTPRequestHandler):
             except MetaApiError as exc:
                 self._meta_error(exc)
             return
+        if path == "/api/meta/projects":
+            self._json(200, {"ok": True, "projects": list_meta_projects()})
+            return
+        if path == "/api/meta/cockpit-analytics":
+            try:
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                query = parse_qs(parsed_url.query)
+                date_preset = query.get("date_preset", ["last_14d"])[0]
+                campaign_status = query.get("campaign_status", ["ALL"])[0]
+                ad_account_id = query.get("ad_account_id", [""])[0]
+                project_id = query.get("project_id", [""])[0]
+                self._json(
+                    200,
+                    {
+                        "ok": True,
+                        **get_cockpit_analytics(
+                            config,
+                            date_preset=date_preset,
+                            campaign_status=campaign_status,
+                            ad_account_id=ad_account_id,
+                            project_id=project_id,
+                        ),
+                    },
+                )
+            except MetaValidationError as exc:
+                self._error(400, str(exc))
+            except MetaApiError as exc:
+                self._meta_error(exc)
+            return
+        if path == "/api/meta/ai-connect-pack":
+            try:
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                query = parse_qs(parsed_url.query)
+                date_preset = query.get("date_preset", ["last_7d"])[0]
+                campaign_status = query.get("campaign_status", ["ALL"])[0]
+                ad_account_id = query.get("ad_account_id", [""])[0]
+                project_id = query.get("project_id", [""])[0]
+                fmt = query.get("format", ["download"])[0].lower()
+                analytics = get_cockpit_analytics(
+                    config,
+                    date_preset=date_preset,
+                    campaign_status=campaign_status,
+                    ad_account_id=ad_account_id,
+                    project_id=project_id,
+                )
+                snap = None
+                try:
+                    snap = get_cockpit_snapshot(config)
+                except (MetaApiError, MetaValidationError):
+                    snap = None
+                host = str(self.headers.get("Host") or "127.0.0.1:8897").strip()
+                store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                act_store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+                playbook_items = list_ai_playbook_items(
+                    project_id=project_id,
+                    limit=30,
+                    store_path=act_store,
+                ).get("items") or []
+                _noise_tools = {
+                    "submit_planner_review",
+                    "delete_saved_preset",
+                    "create_placement_preset",
+                    "create_audience_preset",
+                    "send_notion_sources_to_planner",
+                    "create_improvement_suggestion",
+                }
+                _noise_actors = {"Content A", "Content B", "Content OAuth", "Content", "Content Notion", "ChatGPT MCP", "GPT"}
+                raw_acts = list_ai_activities(
+                    limit=60,
+                    access="write",
+                    store_path=act_store,
+                ).get("activities") or []
+                recent_acts = [
+                    a for a in raw_acts
+                    if str(a.get("tool_name") or "") not in _noise_tools
+                    and str(a.get("actor") or "") not in _noise_actors
+                ][:15]
+                creative_notes: dict[str, str] = {}
+                try:
+                    audits_file = Path(APP_DIR) / ".web_state" / "page_audits.json"
+                    if audits_file.is_file():
+                        aud_doc = json.loads(audits_file.read_text(encoding="utf-8"))
+                        for rev in aud_doc.get("reviews") or []:
+                            for post in rev.get("posts") or []:
+                                pid = str(post.get("post_id") or "")
+                                if pid and pid not in creative_notes:
+                                    cap = " ".join(str(post.get("caption") or "").split())[:90]
+                                    ocr = " ".join(str(post.get("ocr_text") or "").split())[:100]
+                                    creative_notes[pid] = f"[{post.get('media_type', '')} · score {post.get('ads_score', '—')}] {cap}" + (f" | OCR: {ocr}" if ocr else "")
+                except Exception:
+                    pass
+                digest_override = str(os.environ.get("LEARNING_DIGEST_DIR") or "").strip()
+                digest_dir = Path(digest_override) if digest_override else DEFAULT_LEARNING_DIGEST_DIR
+                pub_base = str(os.environ.get("KH_PUBLIC_BASE_URL") or "").strip().rstrip("/")
+                resolved_base = pub_base or f"http://{host}"
+                port_part = resolved_base.rsplit(":", 1)[-1] if ":" in resolved_base.split("//", 1)[-1] else "8897"
+                lan_ip = detect_lan_ipv4()
+                lan_url = f"http://{lan_ip}:{port_part}" if lan_ip else ""
+                op_key = get_or_create_operator_key()
+                md = build_ai_connect_markdown(
+                    analytics,
+                    snapshot=snap,
+                    base_url=resolved_base,
+                    lan_url=lan_url,
+                    operator_key=op_key,
+                    playbook_items=playbook_items,
+                    recent_activities=recent_acts,
+                    creative_notes=creative_notes,
+                    learning_digest=get_learning_digest_state(digest_dir=digest_dir),
+                    watchdog_doc=get_camp_watchdog_status(),
+                    routing_overview=get_multi_project_routing_overview(),
+                    inbox_manifest=read_inbox_manifest(DEFAULT_INBOX_STORE_PATH),
+                )
+                stamp = time.strftime("%Y%m%d-%H%M")
+                fname = f"khaihoan-ads-connect-{stamp}.md"
+                if fmt == "json":
+                    self._json(200, {"ok": True, "filename": fname, "markdown": md})
+                else:
+                    self._binary_download(md.encode("utf-8"), fname, "text/markdown; charset=utf-8")
+            except MetaValidationError as exc:
+                self._error(400, str(exc))
+            except MetaApiError as exc:
+                self._meta_error(exc)
+            return
+        if path == "/api/meta/dom-worker":
+            self._json(200, get_dom_worker_status())
+            return
+        if path == "/api/meta/watchdog":
+            try:
+                query = parse_qs(parsed_url.query)
+                force_run = query.get("run", ["0"])[0] == "1"
+                doc = get_camp_watchdog_status()
+                if force_run or not doc.get("last_checked_at"):
+                    tool.load_env(ENV_PATH, override=True)
+                    config = MetaConfig.from_env()
+                    doc = run_camp_watchdog_check(config, inbox_store=DEFAULT_INBOX_STORE_PATH)
+                self._json(200, {"ok": True, **doc})
+            except MetaValidationError as exc:
+                self._error(400, str(exc))
+            except MetaApiError as exc:
+                self._meta_error(exc)
+            return
+        if path == "/api/meta/ops-journal":
+            try:
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                query = parse_qs(parsed_url.query)
+                date_filter = query.get("date_filter", ["7d"])[0]
+                self._json(200, {"ok": True, **get_daily_ops_journal(config, date_filter=date_filter)})
+            except MetaValidationError as exc:
+                self._error(400, str(exc))
+            except MetaApiError as exc:
+                self._meta_error(exc)
+            return
+        if path == "/api/meta/daily-brief":
+            try:
+                query = parse_qs(parsed_url.query)
+                force_refresh = query.get("refresh", ["0"])[0] == "1"
+                brief = get_latest_daily_deep_brief()
+                if force_refresh or brief is None:
+                    tool.load_env(ENV_PATH, override=True)
+                    config = MetaConfig.from_env()
+                    brief = generate_daily_deep_brief(config)
+                self._json(200, {"ok": True, **brief})
+            except MetaValidationError as exc:
+                self._error(400, str(exc))
+            except MetaApiError as exc:
+                self._meta_error(exc)
+            return
+        if path == "/api/meta/messenger-webhook":
+            query = parse_qs(parsed_url.query)
+            mode = query.get("hub.mode", [""])[0]
+            token = query.get("hub.verify_token", [""])[0]
+            challenge = query.get("hub.challenge", [""])[0]
+            expected = get_webhook_verify_token()
+            if mode == "subscribe" and expected and hmac.compare_digest(token, expected):
+                self._text(200, challenge)
+            else:
+                self._error(403, "Verify token Messenger Webhook không khớp.")
+            return
+        if path == "/api/meta/messenger-report":
+            try:
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                query = parse_qs(parsed_url.query)
+                req_pid = query.get("project_id", [""])[0]
+                report = get_messenger_attribution_report(
+                    config,
+                    page_id=query.get("page_id", [""])[0],
+                    date_preset=query.get("date_preset", ["last_7d"])[0],
+                    ad_account_id=query.get("ad_account_id", [""])[0],
+                    project_id=req_pid,
+                )
+                pb_items = get_project_knowledge_overview(project_id=req_pid or "ALL").get("items") or []
+                report["closing_playbooks"] = [
+                    {
+                        "project_id": it.get("project_id") or "",
+                        "project_name": it.get("project_name") or "",
+                        "sales_closing_playbook": it.get("sales_closing_playbook") or [],
+                    }
+                    for it in pb_items
+                ]
+                self._json(200, {"ok": True, **report})
+            except MetaValidationError as exc:
+                self._error(400, str(exc))
+            except MetaApiError as exc:
+                self._meta_error(exc)
+            return
+        if path == "/api/meta/messenger-scripts":
+            self._json(200, {"ok": True, **list_messenger_scripts()})
+            return
+        if path == "/api/meta/project-reply-knowledge":
+            query = parse_qs(parsed_url.query)
+            pid = query.get("project_id", ["ALL"])[0]
+            self._json(200, {"ok": True, **get_project_knowledge_overview(project_id=pid)})
+            return
+        if path == "/api/meta/routing-overview":
+            ov = get_multi_project_routing_overview()
+            manifest = read_inbox_manifest(DEFAULT_INBOX_STORE_PATH)
+            ov["inbox_shards"] = {
+                "last_synced_at": manifest.get("last_synced_at") or "",
+                "total_conversations": len(manifest.get("conv_index") or {}),
+                "pages_indexed": len(manifest.get("page_stats") or {}),
+                "page_stats": manifest.get("page_stats") or {},
+            }
+            self._json(200, ov)
+            return
+        if path == "/api/meta/ads-skill-knowledge":
+            query = parse_qs(parsed_url.query)
+            pid = query.get("project_id", ["ALL"])[0]
+            self._json(
+                200,
+                {
+                    "ok": True,
+                    "ads_skills": get_ads_skill_overview(project_id=pid),
+                    "voices": get_project_knowledge_overview(project_id=pid),
+                    "schedule": get_daily_learning_schedule(),
+                },
+            )
+            return
         if path == "/api/campaign-work-items":
             query = parse_qs(parsed_url.query)
             self._json(
@@ -618,6 +1022,15 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 traceback.print_exc()
                 self._error(500, f"Không thể đọc danh sách Notion: {exc}")
             return
+        if path.startswith("/api/storyboards/"):
+            file_name = Path(unquote(path.removeprefix("/api/storyboards/"))).name
+            sb_dir = DEFAULT_STORYBOARD_DIR.resolve()
+            file_path = (sb_dir / file_name).resolve()
+            if file_path.parent != sb_dir or not file_path.is_file() or file_path.suffix.lower() != ".jpg":
+                self._error(404, "Không tìm thấy ảnh storyboard.")
+                return
+            self._binary_asset(file_path.read_bytes(), "image/jpeg")
+            return
         if path.startswith("/api/exports/"):
             file_name = Path(unquote(path.removeprefix("/api/exports/"))).name
             export_dir = (APP_DIR / "exports").resolve()
@@ -632,6 +1045,163 @@ class ApiHandler(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
+            return
+
+        if path == "/":
+            self.path = "/cockpit.html"
+            super().do_GET()
+            return
+        if path in {"/ai", "/ai/"}:
+            self.path = "/ai_console.html"
+            super().do_GET()
+            return
+        if path == "/api/ai/activity":
+            query = parse_qs(parsed_url.query)
+            try:
+                limit = int(query.get("limit", ["50"])[0])
+            except ValueError:
+                limit = 50
+            store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+            store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+            self._json(
+                200,
+                {
+                    "ok": True,
+                    **list_ai_activities(
+                        limit=limit,
+                        page_id=query.get("page_id", [""])[0],
+                        status=query.get("status", ["ALL"])[0],
+                        tool_name=query.get("tool_name", [""])[0],
+                        store_path=store,
+                    ),
+                },
+            )
+            return
+        if path == "/api/ai/decisions":
+            query = parse_qs(parsed_url.query)
+            try:
+                limit = int(query.get("limit", ["30"])[0])
+            except ValueError:
+                limit = 30
+            store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+            store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+            self._json(
+                200,
+                {
+                    "ok": True,
+                    **list_ai_decisions(
+                        status=query.get("status", ["ALL"])[0],
+                        page_id=query.get("page_id", [""])[0],
+                        limit=limit,
+                        store_path=store,
+                    ),
+                },
+            )
+            return
+        if path == "/api/ai/playbook":
+            query = parse_qs(parsed_url.query)
+            try:
+                limit = int(query.get("limit", ["50"])[0])
+            except ValueError:
+                limit = 50
+            store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+            store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+            self._json(
+                200,
+                {
+                    "ok": True,
+                    **list_ai_playbook_items(
+                        kind=query.get("kind", ["ALL"])[0],
+                        status=query.get("status", ["ALL"])[0],
+                        project_id=query.get("project_id", [""])[0],
+                        page_id=query.get("page_id", [""])[0],
+                        limit=limit,
+                        store_path=store,
+                    ),
+                },
+            )
+            return
+        if path == "/api/ai/learning-digest":
+            digest_override = str(os.environ.get("LEARNING_DIGEST_DIR") or "").strip()
+            digest_dir = Path(digest_override) if digest_override else DEFAULT_LEARNING_DIGEST_DIR
+            self._json(200, {"ok": True, **get_learning_digest_state(digest_dir=digest_dir)})
+            return
+        if path == "/api/pages/workspaces":
+            tool.load_env(ENV_PATH, override=True)
+            store_override = str(os.environ.get("PAGE_WORKSPACES_STORE_PATH") or "").strip()
+            store = Path(store_override) if store_override else DEFAULT_PAGE_WORKSPACES_PATH
+            self._json(200, {"ok": True, **list_page_workspaces(store_path=store)})
+            return
+        if path == "/api/content-hub/status":
+            tool.load_env(ENV_PATH, override=True)
+            self._json(200, {"ok": True, **get_content_hub_status()})
+            return
+        if path == "/api/content-hub/posts":
+            tool.load_env(ENV_PATH, override=True)
+            query = parse_qs(parsed_url.query)
+            try:
+                limit = int(query.get("limit", ["30"])[0])
+            except ValueError:
+                limit = 30
+            self._json(
+                200,
+                {
+                    "ok": True,
+                    **fetch_content_hub_posts(
+                        page_id=query.get("page_id", [""])[0],
+                        channel=query.get("channel", [""])[0],
+                        status=query.get("status", [""])[0],
+                        limit=limit,
+                    ),
+                },
+            )
+            return
+        if path == "/api/content-hub/feedback":
+            query = parse_qs(parsed_url.query)
+            try:
+                limit = int(query.get("limit", ["30"])[0])
+            except ValueError:
+                limit = 30
+            ledger_override = str(os.environ.get("CONTENT_HUB_FEEDBACK_STORE_PATH") or "").strip()
+            ledger = Path(ledger_override) if ledger_override else DEFAULT_FEEDBACK_LEDGER_PATH
+            self._json(
+                200,
+                {
+                    "ok": True,
+                    **list_content_hub_feedback(
+                        limit=limit,
+                        page_id=query.get("page_id", [""])[0],
+                        ledger_path=ledger,
+                    ),
+                },
+            )
+            return
+        if path == "/api/page-audits":
+            query = parse_qs(parsed_url.query)
+            try:
+                limit = int(query.get("limit", ["15"])[0])
+            except ValueError:
+                limit = 15
+            store_override = str(os.environ.get("PAGE_AUDITS_STORE_PATH") or "").strip()
+            store = Path(store_override) if store_override else DEFAULT_PAGE_AUDITS_PATH
+            scan_id = query.get("scan_id", [""])[0].strip()
+            try:
+                if scan_id:
+                    self._json(200, {"ok": True, "scan": get_page_audit(scan_id, store_path=store)})
+                else:
+                    self._json(
+                        200,
+                        {
+                            "ok": True,
+                            **list_page_audits(
+                                page_id=query.get("page_id", [""])[0],
+                                limit=limit,
+                                store_path=store,
+                            ),
+                        },
+                    )
+            except PageAuditValidationError as exc:
+                self._error(404, str(exc))
             return
 
         if path.startswith("/api/"):
@@ -653,6 +1223,452 @@ class ApiHandler(SimpleHTTPRequestHandler):
                     validate_func=lambda token: validate_runtime_meta_access_token(base_config, token),
                 )
                 self._json(200, {"ok": True, "credential": result})
+                return
+            if path == "/api/meta/bm-profiles/save":
+                _require_local_machine(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                base_config = MetaConfig.from_env(use_runtime_token=False)
+                result = save_runtime_meta_profile(
+                    payload.get("access_token"),
+                    label=str(payload.get("label") or ""),
+                    validate_func=lambda token: validate_runtime_meta_token_for_profile(base_config, token),
+                )
+                prof = result.get("profile") or {}
+                if prof.get("default_account_id") or prof.get("default_page_id"):
+                    select_cockpit_assets(
+                        {
+                            "ad_account_id": prof.get("default_account_id") or "",
+                            "page_id": prof.get("default_page_id") or "",
+                        },
+                        env_path=ENV_PATH,
+                    )
+                self._json(200, {"ok": True, **result})
+                return
+            if path == "/api/meta/bm-profiles/activate":
+                _require_local_machine(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                result = activate_runtime_meta_profile(payload.get("profile_id"))
+                prof = result.get("profile") or {}
+                if prof.get("default_account_id") or prof.get("default_page_id"):
+                    select_cockpit_assets(
+                        {
+                            "ad_account_id": prof.get("default_account_id") or "",
+                            "page_id": prof.get("default_page_id") or "",
+                        },
+                        env_path=ENV_PATH,
+                    )
+                self._json(200, {"ok": True, **result})
+                return
+            if path == "/api/meta/bm-profiles/delete":
+                _require_local_machine(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                result = delete_runtime_meta_profile(payload.get("profile_id"))
+                self._json(200, {"ok": True, **result})
+                return
+            if path == "/api/meta/dom-worker/test":
+                _require_operator_access(self)
+                _require_approver(self)
+                res = check_dom_login_session()
+                self._json(200, {**res, "status": get_dom_worker_status()})
+                return
+            if path == "/api/meta/dom-worker/login":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                res = open_dom_login_session(
+                    target_url=str(payload.get("url") or "https://business.facebook.com/latest/inbox/all")
+                )
+                self._json(200, {**res, "status": get_dom_worker_status()})
+                return
+            if path == "/api/meta/watchdog/run":
+                _require_operator_access(self)
+                _require_approver(self)
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                doc = run_camp_watchdog_check(config, inbox_store=DEFAULT_INBOX_STORE_PATH)
+                self._json(200, {"ok": True, **doc})
+                return
+            if path == "/api/meta/watchdog/policy":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                pol = update_watchdog_policy(payload)
+                self._json(200, {"ok": True, "policy": pol})
+                return
+            if path == "/api/meta/watchdog/resume":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                res = resume_watchdog_cooldown_item(config, str(payload.get("object_id") or ""))
+                self._json(200, {"ok": True, **res})
+                return
+            if path == "/api/meta/projects":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                res = save_meta_project(payload)
+                self._json(200, {"ok": True, **res})
+                return
+            if path == "/api/meta/projects/delete":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                res = delete_meta_project(str(payload.get("project_id") or ""))
+                self._json(200, {"ok": True, **res})
+                return
+            if path == "/api/meta/daily-brief/generate":
+                _require_operator_access(self)
+                _require_approver(self)
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                brief = generate_daily_deep_brief(config)
+                self._json(200, {"ok": True, **brief})
+                return
+            if path == "/api/meta/messenger-webhook":
+                tool.load_env(ENV_PATH, override=True)
+                try:
+                    size = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    self._error(400, "Content-Length không hợp lệ.")
+                    return
+                if size <= 0 or size > 2_000_000:
+                    self._error(400, "Payload webhook rỗng hoặc vượt giới hạn.")
+                    return
+                raw_body = self.rfile.read(size)
+                app_secret = os.environ.get("META_APP_SECRET", "").strip()
+                if app_secret:
+                    sig_hdr = str(self.headers.get("X-Hub-Signature-256") or "")
+                    expected_sig = "sha256=" + hmac.new(app_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+                    if not hmac.compare_digest(sig_hdr, expected_sig):
+                        raise AuthorizationError("Chữ ký webhook Meta không hợp lệ.")
+                try:
+                    payload = json.loads(raw_body.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    self._error(400, "Payload JSON webhook không hợp lệ.")
+                    return
+                if not isinstance(payload, dict):
+                    self._error(400, "Payload webhook phải là JSON object.")
+                    return
+                res = record_messenger_webhook_payload(payload)
+                try:
+                    config = MetaConfig.from_env()
+                    if config.access_token:
+                        auto_res = dispatch_webhook_auto_replies(payload, config=config)
+                        if auto_res.get("sent_count"):
+                            res["auto_replies_sent"] = auto_res["sent_count"]
+                except Exception:
+                    pass
+                self._json(200, {"ok": True, **res})
+                return
+            if path == "/api/meta/messenger-sync":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                try:
+                    limit = int(payload.get("limit") or 30)
+                except (TypeError, ValueError):
+                    limit = 30
+                try:
+                    batch_sz = int(payload.get("batch_size") or 0)
+                except (TypeError, ValueError):
+                    batch_sz = 0
+                res = sync_page_inbox_conversations(
+                    config,
+                    page_id=str(payload.get("page_id") or ""),
+                    limit=max(1, min(100, limit)),
+                    ad_account_id=str(payload.get("ad_account_id") or ""),
+                    project_id=str(payload.get("project_id") or ""),
+                    round_robin=bool(payload.get("round_robin", False)),
+                    batch_size=batch_sz,
+                )
+                self._json(200, {"ok": True, **res})
+                return
+            if path == "/api/meta/messenger-conversation":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                conv_id = str(payload.get("conv_id") or "").strip()
+                if not conv_id:
+                    self._error(400, "Thiếu conv_id để cập nhật hội thoại.")
+                    return
+                res = update_conversation_attribution_and_outcome(conv_id, payload, config=config)
+                self._json(200, {"ok": True, **res})
+                return
+            if path == "/api/meta/messenger-capi":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                conv_id = str(payload.get("conv_id") or "").strip()
+                if not conv_id:
+                    self._error(400, "Thiếu conv_id để gửi sự kiện CAPI.")
+                    return
+                res = send_messenger_conversion_event(conv_id, payload, config=config)
+                self._json(200, {"ok": True, **res})
+                return
+            if path == "/api/meta/messenger-capi-batch":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                act_store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+                cids = payload.get("conv_ids") if isinstance(payload.get("conv_ids"), list) else None
+                res = push_capi_candidates_batch(
+                    config,
+                    conv_ids=cids,
+                    dataset_id=str(payload.get("dataset_id") or ""),
+                    project_id=str(payload.get("project_id") or ""),
+                    only_hot=bool(payload.get("only_hot", True)),
+                    force=bool(payload.get("force", False)),
+                    test_event_code=str(payload.get("test_event_code") or ""),
+                    activity_store=act_store,
+                )
+                self._json(200, res)
+                return
+            if path == "/api/meta/messenger-silent-followup":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                act_store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+                cids = payload.get("conv_ids") if isinstance(payload.get("conv_ids"), list) else None
+                custom_msgs = payload.get("custom_messages") if isinstance(payload.get("custom_messages"), dict) else None
+                try:
+                    min_h = float(payload.get("min_silence_hours") or 2.0)
+                except (TypeError, ValueError):
+                    min_h = 2.0
+                res = dispatch_silent_lead_followups(
+                    config,
+                    conv_ids=cids,
+                    custom_messages=custom_msgs,
+                    project_id=str(payload.get("project_id") or ""),
+                    min_silence_hours=min_h,
+                    dry_run=bool(payload.get("dry_run", False)),
+                    use_llm=bool(payload.get("use_llm", True)),
+                    activity_store=act_store,
+                )
+                self._json(200, res)
+                return
+            if path == "/api/meta/messenger-scripts":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                act_store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+                res = save_messenger_script(payload, activity_store=act_store)
+                self._json(200, {"ok": True, **res})
+                return
+            if path == "/api/meta/messenger-scripts/delete":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                res = delete_messenger_script(payload)
+                self._json(200, {"ok": True, **res})
+                return
+            if path == "/api/meta/messenger-reply":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                act_store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+                res = send_messenger_reply(
+                    str(payload.get("conv_id") or ""),
+                    str(payload.get("message_text") or payload.get("text") or ""),
+                    quick_replies=payload.get("quick_replies") if isinstance(payload.get("quick_replies"), list) else None,
+                    config=config,
+                    activity_store=act_store,
+                )
+                self._json(200, {"ok": True, **res})
+                return
+            if path == "/api/meta/messenger-auto-reply":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                act_store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+                try:
+                    max_age = int(payload.get("max_age_minutes") or 120)
+                except (TypeError, ValueError):
+                    max_age = 120
+                res = auto_reply_pending_inbox(
+                    config,
+                    max_age_minutes=max_age,
+                    dry_run=bool(payload.get("dry_run", False)),
+                    activity_store=act_store,
+                )
+                self._json(200, res)
+                return
+            if path == "/api/meta/messenger-ice-breakers":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                act_store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+                res = sync_page_ice_breakers(
+                    str(payload.get("page_id") or ""),
+                    payload.get("ice_breakers") if isinstance(payload.get("ice_breakers"), list) else [],
+                    config=config,
+                    activity_store=act_store,
+                )
+                self._json(200, {"ok": True, **res})
+                return
+            if path == "/api/meta/project-reply-knowledge/build":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                act_store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+                req_pid = str(payload.get("project_id") or "ALL").strip()
+                use_llm = bool(payload.get("use_llm", True))
+                built_items = []
+                targets = (
+                    [p["project_id"] for p in list_meta_projects()]
+                    if not req_pid or req_pid == "ALL"
+                    else [req_pid]
+                )
+                for pid in targets:
+                    built_items.append(
+                        synthesize_project_reply_knowledge(
+                            pid,
+                            activity_store=act_store,
+                            use_llm=use_llm,
+                        )
+                    )
+                generated_ads = []
+                if bool(payload.get("auto_scan_ads", False)):
+                    config = MetaConfig.from_env()
+                    if config.access_token:
+                        analytics = get_cockpit_analytics(config, project_id=req_pid if req_pid != "ALL" else "")
+                        for ad in (analytics.get("ads") or [])[:12]:
+                            if ad.get("purpose_tag") in {"T2_MESSAGES", "T3_RETARGET"} or str(ad.get("status") or "").upper() == "ACTIVE":
+                                if int(ad.get("messages") or 0) > 0 or ad.get("purpose_tag") != "T1_VIDEO":
+                                    try:
+                                        generated_ads.append(
+                                            generate_ad_welcome_script_from_creative(
+                                                ad_id=str(ad["ad_id"]),
+                                                ad_name=str(ad.get("ad_name") or ""),
+                                                campaign_name=str(ad.get("campaign_name") or ""),
+                                                project_id=str(ad.get("project_id") or req_pid),
+                                                config=config,
+                                                activity_store=act_store,
+                                            )
+                                        )
+                                    except Exception:
+                                        continue
+                self._json(200, {"ok": True, "built": built_items, "generated_ads": generated_ads})
+                return
+            if path == "/api/meta/ad-auto-script":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                act_store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+                res = generate_ad_welcome_script_from_creative(
+                    ad_id=str(payload.get("ad_id") or ""),
+                    ad_name=str(payload.get("ad_name") or ""),
+                    post_id=str(payload.get("post_id") or ""),
+                    post_url=str(payload.get("post_url") or ""),
+                    page_id=str(payload.get("page_id") or ""),
+                    campaign_name=str(payload.get("campaign_name") or ""),
+                    project_id=str(payload.get("project_id") or ""),
+                    auto_enable=bool(payload.get("auto_enable", True)),
+                    save_to_scripts=bool(payload.get("save_to_scripts", True)),
+                    analyze_video=bool(payload.get("analyze_video", True)),
+                    config=config,
+                    activity_store=act_store,
+                )
+                self._json(200, res)
+                return
+            if path == "/api/meta/ads-skill-knowledge/schedule":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                try:
+                    sched = save_daily_learning_schedule(payload)
+                except ValueError as exc:
+                    self._error(400, str(exc))
+                    return
+                self._json(200, {"ok": True, "schedule": sched})
+                return
+            if path == "/api/meta/ads-skill-knowledge/learn":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                act_store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+                req_pid = str(payload.get("project_id") or "ALL").strip() or "ALL"
+                use_llm = bool(payload.get("use_llm", True))
+                if req_pid == "ALL":
+                    res = run_scheduled_daily_learning(
+                        config=config if config.access_token else None,
+                        force=True,
+                        trigger="manual",
+                        sync_inbox=bool(payload.get("sync_inbox", False)),
+                        use_llm=use_llm,
+                        activity_store=act_store,
+                    )
+                else:
+                    res = run_dual_self_learning_cycle(
+                        config=config if config.access_token else None,
+                        project_id=req_pid,
+                        activity_store=act_store,
+                        auto_distill_playbook=bool(payload.get("auto_distill_playbook", True)),
+                        use_llm=use_llm,
+                    )
+                self._json(200, res)
+                return
+            if path == "/api/meta/reveal-token":
+                _require_local_machine(self)
+                _require_approver(self)
+                tool.load_env(ENV_PATH, override=True)
+                cfg = MetaConfig.from_env()
+                if not cfg.access_token:
+                    self._error(400, "Chưa cấu hình Access Token Meta.")
+                    return
+                self._json(200, {"ok": True, "access_token": cfg.access_token})
+                return
+            if path == "/api/meta/select-assets":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                result = select_cockpit_assets(payload, env_path=ENV_PATH)
+                self._json(200, {"ok": True, "updated": result})
+                return
+            if path == "/api/meta/object-control":
+                _require_operator_access(self)
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                result = update_meta_object_control(payload, MetaConfig.from_env())
+                self._json(200, {"ok": True, **result})
                 return
             if path == "/api/reviews":
                 review, deduplicated = submit_review(
@@ -885,8 +1901,237 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 result = handle_ai_chat_request(payload)
                 self._json(200, {"ok": True, **result})
                 return
+            if path == "/api/ai/decisions":
+                payload = _read_json(self)
+                store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+                decision = record_ai_decision(
+                    title=str(payload.get("title") or ""),
+                    summary=str(payload.get("summary") or ""),
+                    decision_type=str(payload.get("decision_type") or "GENERAL"),
+                    confidence=str(payload.get("confidence") or "MEDIUM"),
+                    rationale=str(payload.get("rationale") or ""),
+                    recommended_actions=payload.get("recommended_actions"),
+                    metrics_snapshot=payload.get("metrics_snapshot"),
+                    page_id=str(payload.get("page_id") or ""),
+                    campaign_id=str(payload.get("campaign_id") or ""),
+                    review_id=str(payload.get("review_id") or ""),
+                    requested_by=str(payload.get("requested_by") or "AI / MCP"),
+                    store_path=store,
+                )
+                self._json(201, {"ok": True, "decision": decision})
+                return
+            if path.startswith("/api/ai/decisions/") and path.endswith("/status"):
+                actor = _require_approver(self)
+                decision_id = unquote(path.removeprefix("/api/ai/decisions/").removesuffix("/status")).strip("/")
+                payload = _read_json(self)
+                store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+                decision = update_ai_decision_status(
+                    decision_id,
+                    str(payload.get("status") or ""),
+                    note=str(payload.get("note") or ""),
+                    updated_by=actor,
+                    store_path=store,
+                )
+                self._json(200, {"ok": True, "decision": decision})
+                return
+            if path == "/api/ai/playbook":
+                payload = _read_json(self)
+                sess = _parse_session(self)
+                actor_name = str(payload.get("actor") or (sess or {}).get("reviewer") or "Operator / AI")
+                store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+                tags = payload.get("tags") if isinstance(payload.get("tags"), list) else None
+                item = record_ai_playbook_item(
+                    title=str(payload.get("title") or ""),
+                    content=str(payload.get("content") or ""),
+                    kind=str(payload.get("kind") or "RULE"),
+                    project_id=str(payload.get("project_id") or ""),
+                    page_id=str(payload.get("page_id") or ""),
+                    account_id=str(payload.get("account_id") or ""),
+                    due_at=str(payload.get("due_at") or ""),
+                    actor=actor_name,
+                    tags=tags,
+                    store_path=store,
+                )
+                self._json(201, {"ok": True, "item": item})
+                return
+            if path.startswith("/api/ai/playbook/") and path.endswith("/status"):
+                sess = _require_approver(self)
+                item_id = unquote(path.removeprefix("/api/ai/playbook/").removesuffix("/status")).strip("/")
+                payload = _read_json(self)
+                store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+                item = update_ai_playbook_status(
+                    item_id,
+                    str(payload.get("status") or ""),
+                    note=str(payload.get("note") or ""),
+                    updated_by=str(sess.get("reviewer") or "Operator"),
+                    store_path=store,
+                )
+                self._json(200, {"ok": True, "item": item})
+                return
+            if path == "/api/ai/playbook/compact":
+                payload = _read_json(self)
+                store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+                summary = compact_ai_playbook(
+                    max_active_rules=int(payload.get("max_active_rules") or 10),
+                    max_done_history=int(payload.get("max_done_history") or 15),
+                    store_path=store,
+                )
+                self._json(200, {"ok": True, **summary})
+                return
+            if path == "/api/ai/learning-digest/run":
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                act_store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+                digest_override = str(os.environ.get("LEARNING_DIGEST_DIR") or "").strip()
+                digest_dir = Path(digest_override) if digest_override else DEFAULT_LEARNING_DIGEST_DIR
+                result = run_inbox_and_content_digest(
+                    config,
+                    slot_label=str(payload.get("slot") or "manual"),
+                    page_id=str(payload.get("page_id") or ""),
+                    project_id=str(payload.get("project_id") or ""),
+                    ad_account_id=str(payload.get("ad_account_id") or ""),
+                    sync_inbox=bool(payload.get("sync_inbox", True)),
+                    sync_content_hub=bool(payload.get("sync_content_hub", True)),
+                    auto_distill_playbook=bool(payload.get("auto_distill_playbook", True)),
+                    auto_fix_disapproved=bool(payload.get("auto_fix_disapproved", False)),
+                    digest_dir=digest_dir,
+                    activity_store=act_store,
+                )
+                self._json(200, {"ok": True, **result})
+                return
+            if path == "/api/ai/learning-digest/quick-repair":
+                _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                act_store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+                digest_override = str(os.environ.get("LEARNING_DIGEST_DIR") or "").strip()
+                digest_dir = Path(digest_override) if digest_override else DEFAULT_LEARNING_DIGEST_DIR
+                obj_ids = payload.get("object_ids") if isinstance(payload.get("object_ids"), list) else None
+                res = execute_quick_repairs(
+                    config,
+                    object_ids=obj_ids,
+                    digest_dir=digest_dir,
+                    activity_store=act_store,
+                )
+                self._json(200, {"ok": True, **res})
+                return
+            if path == "/api/pages/workspaces":
+                actor = _require_approver(self)
+                payload = _read_json(self)
+                store_override = str(os.environ.get("PAGE_WORKSPACES_STORE_PATH") or "").strip()
+                store = Path(store_override) if store_override else DEFAULT_PAGE_WORKSPACES_PATH
+                result = upsert_page_workspace(payload, requested_by=actor, store_path=store)
+                self._json(201 if result.get("created") else 200, {"ok": True, **result})
+                return
+            if path == "/api/pages/workspaces/select":
+                payload = _read_json(self)
+                store_override = str(os.environ.get("PAGE_WORKSPACES_STORE_PATH") or "").strip()
+                store = Path(store_override) if store_override else DEFAULT_PAGE_WORKSPACES_PATH
+                result = select_active_page_workspace(str(payload.get("page_id") or ""), store_path=store)
+                self._json(200, {"ok": True, **result})
+                return
+            if path == "/api/content-hub/feedback":
+                actor = _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                ledger_override = str(os.environ.get("CONTENT_HUB_FEEDBACK_STORE_PATH") or "").strip()
+                ledger = Path(ledger_override) if ledger_override else DEFAULT_FEEDBACK_LEDGER_PATH
+                record = push_ads_feedback_to_content_hub(
+                    verdict=str(payload.get("verdict") or ""),
+                    summary=str(payload.get("summary") or ""),
+                    post_id=str(payload.get("post_id") or ""),
+                    post_url=str(payload.get("post_url") or ""),
+                    page_id=str(payload.get("page_id") or ""),
+                    campaign_id=str(payload.get("campaign_id") or ""),
+                    ad_id=str(payload.get("ad_id") or ""),
+                    spend=payload.get("spend"),
+                    cost_per_result=payload.get("cost_per_result"),
+                    ctr=payload.get("ctr"),
+                    requested_by=actor,
+                    ledger_path=ledger,
+                )
+                self._json(201, {"ok": True, "feedback": record})
+                return
+            if path == "/api/page-audits/ingest":
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                store_override = str(os.environ.get("PAGE_AUDITS_STORE_PATH") or "").strip()
+                store = Path(store_override) if store_override else DEFAULT_PAGE_AUDITS_PATH
+                activity_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                activity_store = Path(activity_override) if activity_override else DEFAULT_AI_ACTIVITY_PATH
+                scan = ingest_page_scan(
+                    payload,
+                    requested_by=str(payload.get("requested_by") or "Chrome Extension"),
+                    store_path=store,
+                )
+                if payload.get("auto_analyze"):
+                    scan = run_page_ocr_and_audit(
+                        scan["id"],
+                        run_vision_ocr=bool(payload.get("run_vision_ocr", True)),
+                        requested_by=str(payload.get("requested_by") or "Chrome Extension"),
+                        store_path=store,
+                        activity_store_path=activity_store,
+                    )
+                self._json(201, {"ok": True, "scan": scan})
+                return
+            if path.startswith("/api/page-audits/") and path.endswith("/analyze"):
+                actor = _require_approver(self)
+                scan_id = unquote(path.removeprefix("/api/page-audits/").removesuffix("/analyze")).strip("/")
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                store_override = str(os.environ.get("PAGE_AUDITS_STORE_PATH") or "").strip()
+                store = Path(store_override) if store_override else DEFAULT_PAGE_AUDITS_PATH
+                activity_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                activity_store = Path(activity_override) if activity_override else DEFAULT_AI_ACTIVITY_PATH
+                scan = run_page_ocr_and_audit(
+                    scan_id,
+                    max_ocr_posts=int(payload.get("max_ocr_posts", 15)),
+                    run_vision_ocr=bool(payload.get("run_vision_ocr", True)),
+                    requested_by=actor,
+                    store_path=store,
+                    activity_store_path=activity_store,
+                )
+                self._json(200, {"ok": True, "scan": scan})
+                return
+            if path == "/api/page-audits/scan-meta":
+                actor = _require_approver(self)
+                payload = _read_json(self)
+                tool.load_env(ENV_PATH, override=True)
+                store_override = str(os.environ.get("PAGE_AUDITS_STORE_PATH") or "").strip()
+                store = Path(store_override) if store_override else DEFAULT_PAGE_AUDITS_PATH
+                activity_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+                activity_store = Path(activity_override) if activity_override else DEFAULT_AI_ACTIVITY_PATH
+                scan = scan_page_via_meta_api(
+                    page_id=str(payload.get("page_id") or ""),
+                    limit=int(payload.get("limit") or 20),
+                    auto_analyze=bool(payload.get("auto_analyze", True)),
+                    max_ocr_posts=int(payload.get("max_ocr_posts", 10)),
+                    run_vision_ocr=bool(payload.get("run_vision_ocr", True)),
+                    requested_by=actor,
+                    store_path=store,
+                    activity_store_path=activity_store,
+                )
+                self._json(201, {"ok": True, "scan": scan})
+                return
             self._error(404, "Không tìm thấy API.")
         except PlannerValidationError as exc:
+            self._error(400, str(exc))
+        except AiActivityValidationError as exc:
+            self._error(400, str(exc))
+        except PageWorkspaceValidationError as exc:
+            self._error(400, str(exc))
+        except ContentHubBridgeError as exc:
+            self._error(400, str(exc))
+        except PageAuditValidationError as exc:
             self._error(400, str(exc))
 
         except LivePlannerContextError as exc:
@@ -982,6 +2227,55 @@ class ApiHandler(SimpleHTTPRequestHandler):
         print(f"{self.address_string()} - {fmt % args}")
 
 
+def _start_camp_watchdog_daemon(stop_event: threading.Event, *, interval_seconds: int = 900) -> None:
+    try:
+        env_interval = int(os.environ.get("KH_WATCHDOG_INTERVAL_SECONDS") or interval_seconds)
+        effective_interval = max(60, min(3600, env_interval))
+    except ValueError:
+        effective_interval = interval_seconds
+
+    def _loop() -> None:
+        if stop_event.wait(15):
+            return
+        while not stop_event.is_set():
+            try:
+                tool.load_env(ENV_PATH, override=True)
+                cfg = MetaConfig.from_env()
+                if cfg.access_token and cfg.ad_account_id:
+                    run_camp_watchdog_check(cfg, inbox_store=DEFAULT_INBOX_STORE_PATH)
+                    try:
+                        sync_page_inbox_conversations(cfg, limit=25, round_robin=True)
+                        if str(os.environ.get("KH_AUTO_POLL_REPLY", "1")).strip() != "0":
+                            auto_reply_pending_inbox(cfg, max_age_minutes=120)
+                        if str(os.environ.get("KH_AUTO_SILENT_FOLLOWUP", "0")).strip() == "1":
+                            dispatch_silent_lead_followups(cfg, min_silence_hours=2.0, dry_run=False, use_llm=True)
+                    except Exception:
+                        pass
+                    latest = get_latest_daily_deep_brief()
+                    today_vn = time.strftime("%Y-%m-%d")
+                    slot = due_digest_slot()
+                    if not latest or latest.get("date") != today_vn or slot:
+                        generate_daily_deep_brief(cfg)
+                    if slot:
+                        run_inbox_and_content_digest(
+                            cfg,
+                            slot_label=slot,
+                            sync_inbox=True,
+                            sync_content_hub=True,
+                            auto_distill_playbook=True,
+                            auto_fix_disapproved=True,
+                        )
+                    if is_daily_learning_due():
+                        run_scheduled_daily_learning(cfg, sync_inbox=False, use_llm=True)
+            except Exception as exc:
+                print(f"[Watchdog 24/24] Bỏ qua lượt quét: {exc}")
+            if stop_event.wait(effective_interval):
+                return
+
+    t = threading.Thread(target=_loop, name="Watchdog-24x7", daemon=True)
+    t.start()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Chạy Khải Hoàn Ads trên trình duyệt của máy hiện tại.")
     parser.add_argument("--host", default="127.0.0.1")
@@ -996,6 +2290,8 @@ def main() -> None:
             "Cổng đang được backend khác sử dụng; hãy đóng server cũ rồi mở lại tool. "
             f"Chi tiết hệ thống: {exc}"
         ) from exc
+    stop_event = threading.Event()
+    _start_camp_watchdog_daemon(stop_event, interval_seconds=900)
     url = f"http://{args.host}:{args.port}"
     print(f"Khải Hoàn Ads đang chạy tại {url}")
     print("Nhấn Ctrl+C để dừng.")
@@ -1006,6 +2302,7 @@ def main() -> None:
     except KeyboardInterrupt:
         print("\nĐã dừng máy chủ.")
     finally:
+        stop_event.set()
         server.server_close()
 
 

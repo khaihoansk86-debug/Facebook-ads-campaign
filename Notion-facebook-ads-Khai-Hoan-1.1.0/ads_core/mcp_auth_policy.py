@@ -17,6 +17,7 @@ class McpToolAuthPolicy:
 
 
 TOOL_AUTH_POLICY: dict[str, McpToolAuthPolicy] = {
+    "get_meta_connection_assets": McpToolAuthPolicy("read"),
     "get_planner_catalog": McpToolAuthPolicy("read"),
     "get_planning_context": McpToolAuthPolicy("read"),
     "send_notion_sources_to_planner": McpToolAuthPolicy("write", "requested_by"),
@@ -43,6 +44,17 @@ TOOL_AUTH_POLICY: dict[str, McpToolAuthPolicy] = {
     "list_improvement_suggestions": McpToolAuthPolicy("read"),
     "list_planner_reviews": McpToolAuthPolicy("read"),
     "get_planner_review": McpToolAuthPolicy("read"),
+    "list_page_workspaces": McpToolAuthPolicy("read"),
+    "upsert_page_workspace": McpToolAuthPolicy("write", "requested_by"),
+    "select_active_page_workspace": McpToolAuthPolicy("write", "requested_by"),
+    "get_content_hub_posts": McpToolAuthPolicy("read"),
+    "push_ads_feedback_to_content_hub": McpToolAuthPolicy("write", "requested_by"),
+    "get_ai_activity_log": McpToolAuthPolicy("read"),
+    "log_ai_decision": McpToolAuthPolicy("write", "requested_by"),
+    "ingest_page_scan": McpToolAuthPolicy("write", "requested_by"),
+    "run_page_ocr_and_audit": McpToolAuthPolicy("write", "requested_by"),
+    "scan_page_via_meta_api": McpToolAuthPolicy("write", "requested_by"),
+    "get_page_audits": McpToolAuthPolicy("read"),
 }
 
 

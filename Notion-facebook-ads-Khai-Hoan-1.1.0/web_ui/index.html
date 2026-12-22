@@ -22,22 +22,23 @@
 
     <main class="planner" id="mainContent" tabindex="-1">
       <section class="page-heading">
-        <div><h1 id="pageTitle">Phiếu giao việc Ads</h1><p id="pageSubtitle">Tóm tắt đúng ý định để Ads thủ triển khai và chủ động hoàn thiện trên Meta.</p></div>
+        <div><h1 id="pageTitle">AI Điều phối</h1><p id="pageSubtitle">Tóm tắt ngắn gọn: chạy cho Page nào, nghiệp vụ gì, gồm các link bài nào — duyệt 1 chạm.</p></div>
       </section>
 
       <div class="app-nav-frame">
         <div class="app-nav-scroll-frame">
           <nav class="app-nav" aria-label="Khu vực làm việc">
-            <button class="app-nav-item active" type="button" data-app-view="planner" data-nav-group="brief">Lập kế hoạch</button>
-            <button class="app-nav-item" type="button" data-app-view="reviews">Bàn giao Ads thủ</button>
-            <button class="app-nav-item" type="button" data-app-view="delivery">Theo dõi quảng cáo</button>
+            <button class="app-nav-item active" type="button" data-app-view="ai-ops">AI Điều phối</button>
+            <button class="app-nav-item" type="button" data-app-view="reviews">Bàn giao &amp; Duyệt</button>
+            <button class="app-nav-item" type="button" data-app-view="delivery">Theo dõi &amp; Insights</button>
+            <button class="app-nav-item" type="button" data-app-view="planner" data-nav-group="brief">Chỉnh tay (Planner)</button>
           </nav>
           <span class="app-nav-cue" aria-hidden="true">Vuốt ↔</span>
         </div>
-        <button class="button secondary app-nav-reset" type="button" id="resetButton">Làm kế hoạch mới</button>
+        <button class="button secondary app-nav-reset hidden" type="button" id="resetButton">Làm kế hoạch mới</button>
       </div>
 
-      <div class="app-subnav-frame" id="briefSubnavFrame">
+      <div class="app-subnav-frame hidden" id="briefSubnavFrame">
         <nav class="app-subnav" id="briefSubnav" aria-label="Công cụ lập kế hoạch">
           <button class="app-subnav-item active" type="button" data-app-view="planner">Đang lập</button>
           <button class="app-subnav-item" type="button" data-app-view="funnel">Toàn cảnh phễu</button>
@@ -48,7 +49,7 @@
         </nav>
       </div>
 
-      <section class="ai-bridge-bar" id="aiBridgeBar" aria-labelledby="aiBridgeTitle">
+      <section class="ai-bridge-bar hidden" id="aiBridgeBar" aria-labelledby="aiBridgeTitle">
         <div class="ai-bridge-copy">
           <span class="ai-bridge-mark" aria-hidden="true">MCP</span>
           <div class="ai-bridge-summary">
@@ -62,13 +63,19 @@
         </div>
       </section>
 
-      <section class="planner-mode-panel panel" aria-labelledby="plannerModeTitle">
+      <section class="planner-mode-panel panel hidden" aria-labelledby="plannerModeTitle">
         <div class="planner-mode-heading">
-          <div><span class="eyebrow">3 NGHIỆP VỤ</span><h2 id="plannerModeTitle">Cách lập kế hoạch</h2></div>
+          <div><span class="eyebrow">PHIẾU GIAO VIỆC</span><h2 id="plannerModeTitle">Cách lập kế hoạch</h2></div>
           <div class="planner-mode-switch" role="radiogroup" aria-label="Chế độ lập kế hoạch">
-            <button class="planner-mode-button active" type="button" role="radio" aria-checked="true" data-planner-mode="free"><span><strong>Tự do</strong><em class="planner-mode-status">✓ Đang dùng</em></span><small>Chọn đầy đủ mục tiêu và tệp</small></button>
+            <button class="planner-mode-button active" type="button" role="radio" aria-checked="true" data-planner-mode="free"><span><strong>Lập tự do</strong><em class="planner-mode-status">✓ Đang dùng</em></span><small>Chọn nội dung và cách chạy</small></button>
+            <button class="planner-mode-button" id="plannerWorkflowButton" type="button" role="radio" aria-checked="false" aria-controls="plannerWorkflowChoices"><span><strong>Lập theo nghiệp vụ</strong></span><small>Chọn hướng dẫn phù hợp</small></button>
+          </div>
+        </div>
+        <div id="plannerWorkflowChoices" class="hidden">
+          <p>Chọn nghiệp vụ để xem hướng dẫn. Chỉ lọc gợi ý; các chỉ dẫn đã tạo được giữ nguyên.</p>
+          <div class="planner-mode-switch" role="radiogroup" aria-label="Chọn nghiệp vụ">
             <button class="planner-mode-button" type="button" role="radio" aria-checked="false" data-planner-mode="funnel"><span><strong>Theo phễu</strong><em class="planner-mode-status">✓ Đang dùng</em></span><small>Lạnh → Ấm → Nóng</small></button>
-            <button class="planner-mode-button" type="button" role="radio" aria-checked="false" data-planner-mode="source"><span><strong>Theo nguồn dữ liệu</strong><em class="planner-mode-status">✓ Đang dùng</em></span><small>Pixel/Page → Tệp → Cách chạy</small></button>
+            <button class="planner-mode-button" type="button" role="radio" aria-checked="false" data-planner-mode="source"><span><strong>Theo nguồn đối tượng</strong><em class="planner-mode-status">✓ Đang dùng</em></span><small>Pixel/Page → Tệp → Cách chạy</small></button>
           </div>
         </div>
         <ol class="work-order-progress" aria-label="Bốn bước tạo phiếu giao việc">
@@ -85,32 +92,28 @@
         <div class="planner-mode-assistant hidden" id="plannerModeAssistant" aria-live="polite"></div>
       </section>
 
-      <section class="workspace" id="plannerWorkspace">
+      <section class="workspace hidden" id="plannerWorkspace">
         <aside class="links-panel panel" tabindex="-1">
           <div class="panel-title"><span class="step">1</span><div><h2>Nội dung cần chạy</h2><p>Bài Facebook đã đăng hoặc link bài có sẵn</p></div></div>
-          <p class="planner-mcp-source-note">Nội dung Notion được GPT/MCP giao thẳng sang Bàn giao Ads thủ.</p>
           <div class="content-source-panel" id="facebookContentPanel" role="tabpanel">
-            <button class="button secondary full page-posts-open" type="button" id="openPagePostsButton">Lấy bài từ Page theo ngày</button>
-            <div class="chatgpt-package-actions">
-              <button class="button secondary" type="button" id="exportChatGptPackageButton">Xuất gói cho ChatGPT</button>
-              <button class="button secondary" type="button" id="importChatGptResultButton">Nhập kết quả JSON</button>
-              <input class="hidden" type="file" id="chatGptResultFile" accept=".json,application/json">
-            </div>
-            <small class="chatgpt-package-status" id="chatGptPackageStatus">ChatGPT phân tích ZIP; tool chỉ nhập lại file JSON đã kiểm tra.</small>
+            <button class="button secondary page-posts-open" type="button" id="openPagePostsButton">Chọn bài từ Page</button>
             <div class="link-entry-row">
-              <textarea id="linksInput" rows="1" placeholder="Dán link Facebook rồi nhấn Enter để thêm…"></textarea>
+              <textarea id="linksInput" rows="1" aria-label="Link bài Facebook" placeholder="Dán link Facebook, nhấn Enter…"></textarea>
               <button class="button secondary" type="button" id="addLinkButton">Thêm link</button>
             </div>
-            <small class="link-entry-hint">Mỗi lần thêm xong, ô sẽ trống để dán link tiếp theo. Link cũ chỉ mất khi bạn bấm Xóa.</small>
             <div class="link-selection-toolbar">
               <strong id="selectedLinkCount">0 bài đang chọn</strong>
-              <div>
+              <div id="linkSelectionActions" class="hidden">
                 <button class="text-button" type="button" id="selectAllLinksButton">Chọn tất cả</button>
                 <button class="text-button" type="button" id="clearLinkSelectionButton">Bỏ chọn</button>
               </div>
             </div>
             <div id="linkSelectionList" class="link-selection-list empty-state">Dán link để chọn bài cần áp dụng</div>
           </div>
+          <label class="field-label" for="planNameInput">Tên kế hoạch <small>dùng cho toàn bộ phiếu</small></label>
+          <input id="planNameInput" type="text" maxlength="200" placeholder="Cách lập | Page | Mục tiêu | Chủ đề | YYYY-MM-DD">
+          <button class="text-button" type="button" id="suggestPlanNameButton">Gợi ý tên kế hoạch</button>
+          <small>Gợi ý dựa trên lựa chọn hiện tại. Bạn có thể sửa; tool không tự đổi tên trên Meta.</small>
           <label class="field-label" for="adNameInput">Tên quảng cáo <small>chỉ dùng khi có một bài</small></label>
           <input id="adNameInput" type="text" placeholder="Có thể để trống">
           <label class="field-label planner-core-note" for="planNoteInput">Chỉ đạo chung <small>Mục tiêu, ưu tiên và điều Ads thủ cần chú ý</small></label>
@@ -463,11 +466,48 @@
         </section>
       </section>
 
-      <footer class="actionbar" id="plannerActionbar">
+      <footer class="actionbar hidden" id="plannerActionbar">
         <div><strong id="actionSummary">Phiếu giao việc chưa đủ</strong><span id="actionHint">Thêm nội dung và ít nhất một chỉ dẫn</span></div>
         <button class="button secondary" id="previewButton" disabled>Xem trước</button>
         <button class="button primary" id="createDraftsButton" disabled>Gửi phiếu cho Ads thủ</button>
       </footer>
+      <section class="ai-ops-view" id="aiOpsView" aria-label="Báo cáo AI Điều phối">
+        <div class="ai-ops-toolbar panel">
+          <div class="ai-ops-toolbar-info">
+            <strong>Báo cáo vận hành AI</strong>
+            <span class="ai-ops-sub" id="aiOpsHeadline">Đang tải trạng thái…</span>
+          </div>
+          <div class="ai-ops-actions">
+            <select id="aiOpsPageFilter" aria-label="Lọc theo Page"><option value="">Tất cả Page</option></select>
+            <button class="button primary" type="button" id="aiOpsScanMetaBtn">Quét lại Page</button>
+            <button class="button secondary" type="button" id="aiOpsRefreshBtn">Làm mới</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title"><span class="step">1</span><div><h2>Kế hoạch AI đang chạy / chờ duyệt</h2><p>Hiển thị đúng 3 thông tin chính: Page nào · Nghiệp vụ gì · Link các bài.</p></div></div>
+          <div id="aiOpsReviewsList" class="ai-ops-stack empty-state">Đang tải kế hoạch…</div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title"><span class="step">2</span><div><h2>Bài Page AI vừa chọn ra hướng chạy</h2><p>Gom gọn theo Page, nghiệp vụ đề xuất và link bài viết.</p></div></div>
+          <div id="aiOpsAuditsList" class="ai-ops-stack empty-state">Đang tải danh sách bài…</div>
+        </div>
+
+        <details class="panel ai-ops-debug">
+          <summary>Chi tiết kỹ thuật (Khuyến nghị AI · OCR/Storyboard · Nhật ký MCP)</summary>
+          <div class="ai-ops-debug-body">
+            <div>
+              <h3>Khuyến nghị AI</h3>
+              <div id="aiOpsDecisionsList" class="ai-ops-stack empty-state">Chưa có khuyến nghị.</div>
+            </div>
+            <div>
+              <h3>Nhật ký lệnh MCP</h3>
+              <div id="aiOpsActivityList" class="ai-ops-stack empty-state">Chưa có nhật ký.</div>
+            </div>
+          </div>
+        </details>
+      </section>
     </main>
   </div>
 
@@ -493,10 +533,13 @@
   </dialog>
   <dialog id="metaConnectionDialog" class="meta-connection-dialog" aria-labelledby="metaConnectionTitle">
     <div class="dialog-head">
-      <div><span class="meta-connection-eyebrow">KẾT NỐI NỘI BỘ</span><h2 id="metaConnectionTitle">Access Token Meta</h2><p>Dán token System User một lần; tool kiểm tra tài khoản và Page trước khi lưu.</p></div>
+      <div><span class="meta-connection-eyebrow">KẾT NỐI NỘI BỘ</span><h2 id="metaConnectionTitle">Tài khoản & Page</h2><p>Xem tài sản được cấp quyền và chọn Page để lấy bài. Không thay đổi quảng cáo trên Meta.</p></div>
       <button type="button" id="closeMetaConnectionButton" aria-label="Đóng kết nối Meta">×</button>
     </div>
     <div class="meta-connection-body">
+      <div class="meta-connection-actions"><strong>Tài sản Meta</strong><button class="button secondary" type="button" id="refreshMetaAssetsButton">Làm mới danh sách</button></div>
+      <section id="metaConnectionAssets" aria-live="polite">Đang đọc tài khoản và Page…</section>
+      <details id="metaTokenDetails"><summary>Token người dùng hệ thống Facebook · Nhập / thay token</summary>
       <section class="meta-connection-status" id="metaConnectionStatus" role="status" aria-live="polite">
         <strong>Đang đọc trạng thái kết nối…</strong>
         <span>Token không bao giờ được hiện lại trên giao diện.</span>
@@ -511,6 +554,7 @@
           <button class="button primary" type="submit" id="saveMetaAccessTokenButton">Kiểm tra và lưu token</button>
         </div>
       </form>
+      </details>
     </div>
   </dialog>
   <dialog id="pagePostsDialog" class="page-posts-dialog" aria-labelledby="pagePostsTitle">
@@ -540,6 +584,7 @@
       <button class="button primary" type="button" id="addPagePostsButton" disabled>Thêm bài đã chọn vào Planner</button>
     </div>
   </dialog>
-  <script src="app.js?v=20260929-01"></script>
+  <script src="app.js?v=20261208-01"></script>
+  <script src="ai_ops_tab.js?v=20261208-01" defer></script>
 </body>
 </html>

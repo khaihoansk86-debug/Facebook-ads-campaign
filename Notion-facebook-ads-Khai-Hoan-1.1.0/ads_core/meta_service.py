@@ -780,20 +780,112 @@ def resolve_existing_posts(
     return resolved
 
 
+def get_meta_connection_assets(config: MetaConfig, client: MetaClient | None = None) -> dict[str, Any]:
+    """Read-only inventory. Page access does not imply an account/Page pairing."""
+    if not config.access_token:
+        raise MetaValidationError("Chưa có token. Hãy mở Kết nối Meta để nhập token System User.")
+    api = client or MetaClient(config)
+    result = {"account_id": config.ad_account_id, "default_page_id": config.page_id,
+              "accounts": [], "pages": [], "warnings": []}
+    def _fetch_edge(key: str, path: str, fields: str) -> None:
+        cursor = None
+        seen = set()
+        for _ in range(100):
+            params = {"fields": fields, "limit": 100}
+            if cursor:
+                params["after"] = cursor
+            response = api.get(path, **params)
+            for item in response.get("data", []):
+                asset_id = str(item.get("id") or "")
+                if not asset_id or any(row["id"] == asset_id for row in result[key]):
+                    continue
+                if key == "accounts":
+                    biz = item.get("business") if isinstance(item.get("business"), dict) else {}
+                    row = _safe_account(item, config)
+                    row["is_current"] = asset_id == config.ad_account_id
+                    row["business_id"] = str(biz.get("id") or "")
+                    row["business_name"] = str(biz.get("name") or "")
+                    px_rows = (item.get("adspixels") or {}).get("data") if isinstance(item.get("adspixels"), dict) else []
+                    row["pixels"] = [
+                        {
+                            "id": str(px.get("id") or ""),
+                            "name": str(px.get("name") or px.get("id") or ""),
+                            "account_id": asset_id,
+                            "account_name": row.get("name") or asset_id,
+                        }
+                        for px in (px_rows or [])
+                        if isinstance(px, dict) and str(px.get("id") or "").strip()
+                    ]
+                else:
+                    biz = item.get("business") if isinstance(item.get("business"), dict) else {}
+                    row = {
+                        "id": asset_id,
+                        "name": str(item.get("name") or ""),
+                        "has_token": bool(item.get("access_token")),
+                        "tasks": [str(task) for task in item.get("tasks", [])],
+                        "is_default": asset_id == config.page_id,
+                        "business_id": str(biz.get("id") or ""),
+                        "business_name": str(biz.get("name") or ""),
+                        "followers_count": int(item.get("followers_count") or 0),
+                    }
+                result[key].append(row)
+            paging = response.get("paging") or {}
+            if not paging.get("next"):
+                break
+            cursor = (paging.get("cursors") or {}).get("after")
+            if not cursor or cursor in seen:
+                result["warnings"].append(f"Danh sách {key} chưa đầy đủ: Meta không trả cursor tiếp hợp lệ.")
+                break
+            seen.add(cursor)
+        else:
+            result["warnings"].append(f"Danh sách {key} chưa đầy đủ: đã đạt giới hạn 100 trang.")
+
+    account_fields = "id,name,account_status,currency,timezone_name,business{id,name},adspixels{id,name}"
+    for key, path, fields in (
+        ("accounts", "me/adaccounts", account_fields),
+        ("pages", "me/accounts", "id,name,tasks,access_token,business{id,name},followers_count"),
+    ):
+        try:
+            _fetch_edge(key, path, fields)
+        except MetaApiError as exc:
+            # Tokens without `business_management` fail `me/adaccounts` (#100) even when
+            # System User ad accounts are directly assigned or configured.
+            if key == "accounts":
+                try:
+                    _fetch_edge("accounts", "me/assigned_ad_accounts", account_fields)
+                except MetaApiError:
+                    pass
+                if config.ad_account_id and not any(r["id"] == config.ad_account_id for r in result["accounts"]):
+                    try:
+                        direct = api.get(config.ad_account_id, fields=account_fields)
+                        if str(direct.get("id") or ""):
+                            row = _safe_account(direct, config)
+                            row["is_current"] = True
+                            result["accounts"].append(row)
+                    except MetaApiError:
+                        pass
+                if result["accounts"]:
+                    continue
+            result["warnings"].append(f"Không đọc đầy đủ {key}: {exc}")
+    return result
+
+
 def get_meta_pages(
     config: MetaConfig,
     client: MetaClient | None = None,
 ) -> dict[str, Any]:
     """Return all Facebook Pages managed by the System User token."""
+    from ads_core.project_router import fetch_all_managed_pages
+
     config.validate()
     api = client or MetaClient(config)
-    accounts = api.get(
-        "me/accounts",
+    page_items = fetch_all_managed_pages(
+        api,
         fields="id,name,tasks,access_token,picture{url}",
-        limit=100,
+        limit_per_page=100,
     )
     pages = []
-    for item in accounts.get("data", []):
+    for item in page_items:
         page_id = str(item.get("id") or "").strip()
         name = str(item.get("name") or "").strip()
         access_token = str(item.get("access_token") or "").strip()
@@ -809,6 +901,40 @@ def get_meta_pages(
         })
     pages.sort(key=lambda item: (not item["is_default"], item["name"].casefold()))
     return {"account_id": config.ad_account_id, "default_page_id": config.page_id, "pages": pages}
+
+
+def validate_runtime_meta_token_for_profile(
+    config: MetaConfig,
+    access_token: str,
+    client: MetaClient | None = None,
+) -> dict[str, Any]:
+    """Validate a candidate token for any BM, auto-discovering its own Pages, Ad Accounts & owning BM."""
+    token = str(access_token or "").strip()
+    if not token:
+        raise MetaValidationError("Hãy dán Access Token trước khi lưu.")
+    candidate = replace(config, access_token=token, page_access_token="", ad_account_id="", page_id="")
+    api = client or MetaClient(candidate)
+    identity = api.get("me", fields="id,name")
+    assets = get_meta_connection_assets(candidate, client=api)
+    accounts = list(assets.get("accounts") or [])
+    pages = list(assets.get("pages") or [])
+    if not accounts and not pages:
+        raise MetaValidationError("Token hợp lệ nhưng chưa thấy Page hoặc TKQC nào được cấp quyền.")
+
+    active_acc = next((a for a in accounts if a.get("account_status") == 1), accounts[0] if accounts else {})
+    active_page = next((p for p in pages if "MANAGE" in (p.get("tasks") or [])), pages[0] if pages else {})
+    bm_id = str(active_page.get("business_id") or active_acc.get("business_id") or "")
+    bm_name = str(active_page.get("business_name") or active_acc.get("business_name") or "")
+    return {
+        "identity": {"id": str(identity.get("id") or ""), "name": str(identity.get("name") or "")},
+        "bm_id": bm_id,
+        "bm_name": bm_name,
+        "account": active_acc,
+        "accounts": accounts,
+        "account_count": len(accounts),
+        "default_page_id": str(active_page.get("id") or ""),
+        "pages": pages,
+    }
 
 
 def validate_runtime_meta_access_token(
@@ -844,18 +970,21 @@ def validate_runtime_meta_access_token(
 
 
 def get_page_client(config: MetaConfig, client: MetaClient, page_id: str | None = None) -> MetaClient:
+    from ads_core.project_router import fetch_all_managed_pages
+
     target_page_id = str(page_id or config.page_id or "").strip()
     if not target_page_id:
         config.validate(require_page=True)
     if config.page_access_token and target_page_id == config.page_id:
         return client.with_access_token(config.page_access_token)
-    accounts = client.get(
-        "me/accounts",
+    page_items = fetch_all_managed_pages(
+        client,
         fields="id,name,tasks,access_token",
-        limit=100,
+        limit_per_page=100,
+        ttl_seconds=180.0,
     )
     page_asset = next(
-        (item for item in accounts.get("data", []) if str(item.get("id") or "") == target_page_id),
+        (item for item in page_items if str(item.get("id") or "") == target_page_id),
         None,
     )
     if not page_asset:
@@ -1309,6 +1438,11 @@ def preview_meta_plan(
     config.validate()
     publish_status = _requested_publish_status(payload, config)
     plan = preview_plan(payload)
+    destination = plan.get("plan_destination") or {}
+    if destination.get("account_id") and destination["account_id"] != config.ad_account_id:
+        raise MetaValidationError("TKQC trong phiếu khác TKQC cấu hình backend. Ads thủ triển khai đúng tài khoản ghi trên phiếu; không publish bằng cấu hình khác.")
+    if destination.get("page_id"):
+        config = replace(config, page_id=destination["page_id"], page_access_token=config.page_access_token if destination["page_id"] == config.page_id else "")
     api = client or MetaClient(config)
     account = api.get(
         config.ad_account_id,
@@ -1686,9 +1820,14 @@ def create_paused_meta_drafts(
     config: MetaConfig,
     client: MetaClient | None = None,
     ledger_path: Path = DEFAULT_META_LEDGER_PATH,
+    *,
+    auto_generate_msg_scripts: bool | None = None,
 ) -> dict[str, Any]:
     publish_status = _requested_publish_status(payload, config)
     api = client or MetaClient(config)
+    should_auto_script = (client is None) if auto_generate_msg_scripts is None else bool(auto_generate_msg_scripts)
+    if bool(payload.get("auto_generate_msg_scripts")):
+        should_auto_script = True
     operation_key = _ledger_key(payload, config.ad_account_id)
     ad_name = str(payload.get("ad_name") or "").strip()
     with _META_LEDGER_LOCK:
@@ -1918,6 +2057,33 @@ def create_paused_meta_drafts(
                     ad_state["ad_id"] = str(ad["id"])
                     ad_state.pop("error", None)
                     created_ads += 1
+                    is_msg_flow = (
+                        str(((flow.get("source_adset") or {}).get("create_spec") or {}).get("destination_type") or "").upper()
+                        == "MESSENGER"
+                        or str(flow.get("adset_code") or "").startswith("ENG_MESSAGE_")
+                    )
+                    if should_auto_script and is_msg_flow:
+                        try:
+                            from ads_core.messenger_knowledge_service import generate_ad_welcome_script_from_creative
+
+                            gen_res = generate_ad_welcome_script_from_creative(
+                                ad_id=ad_state["ad_id"],
+                                ad_name=chosen_name,
+                                post_id=story_id,
+                                post_url=str(link.get("url") or ""),
+                                page_id=str(link.get("page_id") or ""),
+                                campaign_name=str(flow.get("campaign_name") or ""),
+                                project_id=str(payload.get("project_id") or ""),
+                                config=config,
+                                client=api,
+                            )
+                            ad_state["auto_script"] = {
+                                "generated": True,
+                                "source_summary": gen_res.get("source_summary") or "",
+                                "project_id": gen_res.get("project_id") or "",
+                            }
+                        except Exception:
+                            pass
                     _write_ledger(Path(ledger_path), ledger)
                 except Exception as exc:
                     failure = _safe_meta_failure(exc, stage=stage, flow=flow, link=link)

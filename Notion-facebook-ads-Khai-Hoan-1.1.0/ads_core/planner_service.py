@@ -509,6 +509,24 @@ def public_catalog(catalog: dict[str, Any] | None = None) -> dict[str, Any]:
     }
 
 
+def clean_plan_destination(value: Any) -> dict[str, str]:
+    """Brief metadata only; never switches shared Meta configuration."""
+    if value is None or value == {}:
+        return {}
+    if not isinstance(value, dict):
+        raise PlannerValidationError("Nơi triển khai phải là một đối tượng TKQC/Page.")
+    result = {}
+    for key in ("account_id", "page_id"):
+        raw = str(value.get(key) or "").strip()
+        digits = raw.removeprefix("act_") if key == "account_id" else raw
+        if raw and (not digits.isascii() or not digits.isdigit() or len(digits) > 32):
+            raise PlannerValidationError(f"{key} phải là ID Meta dạng số.")
+        result[key] = f"act_{digits}" if raw and key == "account_id" else raw
+    for key in ("account_name", "page_name"):
+        result[key] = _clean_note(value.get(key), key, 200)
+    return result if result["account_id"] or result["page_id"] else {}
+
+
 def preview_plan(payload: dict[str, Any], catalog: dict[str, Any] | None = None) -> dict[str, Any]:
     source = catalog or load_planner_bundles()
     catalog_index = _index(source)
@@ -516,6 +534,7 @@ def preview_plan(payload: dict[str, Any], catalog: dict[str, Any] | None = None)
     content_refs = _clean_content_refs(payload.get("content_refs", []))
     content_refs_by_id = {item["id"]: item for item in content_refs}
     plan_note = _clean_note(payload.get("plan_note"), "Ghi chú chung", PLAN_NOTE_MAX_LENGTH)
+    plan_name = _clean_note(payload.get("plan_name"), "Tên kế hoạch", 200)
     flows = payload.get("flows") or []
     if not links and not content_refs:
         raise PlannerValidationError("Cần ít nhất một bài Facebook hoặc một nguồn nội dung Notion.")
@@ -617,6 +636,8 @@ def preview_plan(payload: dict[str, Any], catalog: dict[str, Any] | None = None)
         "links": links,
         "content_refs": content_refs,
         "plan_note": plan_note,
+        "plan_name": plan_name,
+        **({"plan_destination": clean_plan_destination(payload.get("plan_destination"))} if payload.get("plan_destination") else {}),
         "flows": expanded_flows,
         "items": items,
         "summary": {

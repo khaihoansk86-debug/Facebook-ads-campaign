@@ -48,7 +48,7 @@ class WebUiContractTests(unittest.TestCase):
 
     def test_facebook_links_are_committed_from_a_clear_single_entry_field(self):
         self.assertIn('id="addLinkButton"', self.html)
-        self.assertIn("nhấn Enter để thêm", self.html)
+        self.assertIn("Dán link Facebook, nhấn Enter", self.html)
         self.assertIn("commitPlannerLinkInput", self.javascript)
         self.assertIn("state.facebookLinks", self.javascript)
 
@@ -82,7 +82,7 @@ class WebUiContractTests(unittest.TestCase):
         nav_frame_start = self.html.index('<div class="app-nav-frame">')
         nav_end = self.html.index('</nav>', nav_frame_start)
         reset_position = self.html.index('id="resetButton"')
-        subnav_start = self.html.index('<div class="app-subnav-frame"')
+        subnav_start = self.html.index('id="briefSubnavFrame"')
         self.assertLess(nav_end, reset_position)
         self.assertLess(reset_position, subnav_start)
         self.assertIn("app-nav-reset", self.styles)
@@ -109,10 +109,9 @@ class WebUiContractTests(unittest.TestCase):
         self.assertNotIn("showExportView", self.javascript)
 
     def test_chatgpt_web_package_has_safe_export_and_json_import_controls(self):
-        self.assertIn('id="exportChatGptPackageButton"', self.html)
-        self.assertIn('id="importChatGptResultButton"', self.html)
-        self.assertIn('id="chatGptResultFile"', self.html)
-        self.assertIn('accept=".json,application/json"', self.html)
+        self.assertNotIn('id="exportChatGptPackageButton"', self.html)
+        self.assertNotIn('id="importChatGptResultButton"', self.html)
+        self.assertNotIn('id="chatGptResultFile"', self.html)
         self.assertIn("/api/chatgpt/export-package", self.javascript)
         self.assertIn("/api/chatgpt/import-result", self.javascript)
         self.assertIn("file.size>2000000", self.javascript)
@@ -138,7 +137,8 @@ class WebUiContractTests(unittest.TestCase):
         self.assertIn("updatePlannerPresetSummaries", self.javascript)
 
     def test_planner_is_presented_as_a_concise_ads_operator_work_order(self):
-        self.assertIn("Phiếu giao việc Ads", self.html)
+        self.assertIn("AI Điều phối", self.html)
+        self.assertIn("Phiếu giao việc Ads", self.javascript)
         self.assertIn("Nội dung cần chạy", self.html)
         self.assertIn("Ý định chính", self.html)
         self.assertIn("Mẫu brief làm việc", self.html)
@@ -157,7 +157,7 @@ class WebUiContractTests(unittest.TestCase):
         self.assertNotIn('id="notionContentPanel"', self.html)
         self.assertNotIn('id="notionSourceUrl"', self.html)
         self.assertNotIn('id="addNotionSourceButton"', self.html)
-        self.assertIn("Nội dung Notion được GPT/MCP giao thẳng sang Bàn giao Ads thủ", self.html)
+        self.assertNotIn('class="planner-mcp-source-note"', self.html)
         self.assertIn("content_refs", self.javascript)
         self.assertIn("content_ref_ids", self.javascript)
         self.assertIn("Nguồn Notion", self.javascript)
@@ -457,8 +457,9 @@ class WebUiContractTests(unittest.TestCase):
         main_nav = self.html.split('<nav class="app-nav"', 1)[1].split("</nav>", 1)[0]
         subnav = self.html.split('<nav class="app-subnav"', 1)[1].split("</nav>", 1)[0]
 
-        self.assertEqual(main_nav.count('class="app-nav-item'), 3)
+        self.assertEqual(main_nav.count('class="app-nav-item'), 4)
         self.assertIn('data-app-view="planner"', main_nav)
+        self.assertIn('data-app-view="ai-ops"', main_nav)
         self.assertNotIn('data-app-view="funnel"', main_nav)
         self.assertIn('data-app-view="funnel">Toàn cảnh phễu', subnav)
         self.assertIn("Thư viện hỗ trợ", subnav)
@@ -510,9 +511,9 @@ class WebUiContractTests(unittest.TestCase):
         self.assertIn("Tệp đã có trên Meta", self.html)
 
     def test_planner_mode_panel_is_outside_workspace_and_follows_planner_visibility(self):
-        panel_start = self.html.index('<section class="planner-mode-panel panel"')
+        panel_start = self.html.index('<section class="planner-mode-panel')
         panel_end = self.html.index("</section>", panel_start)
-        workspace_start = self.html.index('<section class="workspace" id="plannerWorkspace">')
+        workspace_start = self.html.index('id="plannerWorkspace"')
 
         self.assertLess(panel_start, workspace_start)
         self.assertLess(panel_end, workspace_start)

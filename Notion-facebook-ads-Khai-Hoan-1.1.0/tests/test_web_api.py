@@ -16,6 +16,13 @@ from ads_core.notion_source_inbox_service import receive_notion_sources
 
 
 class WebApiTests(unittest.TestCase):
+    def test_connection_inventory_http(self):
+        expected = {'account_id': 'act_1', 'accounts': [{'id': 'act_1'}], 'pages': [], 'warnings': []}
+        with patch.object(web_app, 'get_meta_connection_assets', return_value=expected):
+            status, data = self.request('/api/meta/connection-assets')
+        self.assertEqual(status, 200)
+        self.assertEqual(data, {'ok': True, **expected})
+
     @classmethod
     def setUpClass(cls):
         cls.temp_dir = tempfile.TemporaryDirectory()
@@ -30,6 +37,12 @@ class WebApiTests(unittest.TestCase):
         cls.previous_campaign_notion_source = os.environ.get("NOTION_CAMPAIGN_DATA_SOURCE_ID")
         cls.previous_campaign_notion_database = os.environ.get("NOTION_CAMPAIGN_DATABASE_ID")
         cls.previous_notion_source_inbox = os.environ.get("NOTION_SOURCE_INBOX_PATH")
+        cls.previous_ai_activity_store = os.environ.get("AI_ACTIVITY_STORE_PATH")
+        cls.previous_messenger_scripts_path = os.environ.get("MESSENGER_SCRIPTS_PATH")
+        cls.previous_knowledge_dir = os.environ.get("PROJECT_KNOWLEDGE_DIR")
+        cls.previous_knowledge_index_path = os.environ.get("PROJECT_KNOWLEDGE_INDEX_PATH")
+        cls.previous_ads_skills_path = os.environ.get("PROJECT_ADS_SKILLS_PATH")
+        cls.previous_learning_schedule_path = os.environ.get("KH_LEARNING_SCHEDULE_PATH")
         os.environ["PLANNER_REVIEW_STORE"] = os.path.join(cls.temp_dir.name, "reviews.json")
         os.environ["PLANNER_LIVE_CONTEXT_STORE"] = os.path.join(cls.temp_dir.name, "planner_live_context.json")
         os.environ["PLANNER_META_DRY_RUN_ON_SUBMIT"] = "0"
@@ -39,6 +52,12 @@ class WebApiTests(unittest.TestCase):
         os.environ["NOTION_CAMPAIGN_DATA_SOURCE_ID"] = ""
         os.environ["NOTION_CAMPAIGN_DATABASE_ID"] = ""
         os.environ["NOTION_SOURCE_INBOX_PATH"] = os.path.join(cls.temp_dir.name, "notion-source-inbox.json")
+        os.environ["AI_ACTIVITY_STORE_PATH"] = os.path.join(cls.temp_dir.name, "ai_activity_log.json")
+        os.environ["MESSENGER_SCRIPTS_PATH"] = os.path.join(cls.temp_dir.name, "messenger_scripts.json")
+        os.environ["PROJECT_KNOWLEDGE_DIR"] = os.path.join(cls.temp_dir.name, "project_knowledge")
+        os.environ["PROJECT_KNOWLEDGE_INDEX_PATH"] = os.path.join(cls.temp_dir.name, "project_reply_knowledge.json")
+        os.environ["PROJECT_ADS_SKILLS_PATH"] = os.path.join(cls.temp_dir.name, "project_ads_skills.json")
+        os.environ["KH_LEARNING_SCHEDULE_PATH"] = os.path.join(cls.temp_dir.name, "learning_schedule.json")
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), web_app.ApiHandler)
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
@@ -86,6 +105,30 @@ class WebApiTests(unittest.TestCase):
             os.environ.pop("NOTION_SOURCE_INBOX_PATH", None)
         else:
             os.environ["NOTION_SOURCE_INBOX_PATH"] = cls.previous_notion_source_inbox
+        if cls.previous_ai_activity_store is None:
+            os.environ.pop("AI_ACTIVITY_STORE_PATH", None)
+        else:
+            os.environ["AI_ACTIVITY_STORE_PATH"] = cls.previous_ai_activity_store
+        if cls.previous_messenger_scripts_path is None:
+            os.environ.pop("MESSENGER_SCRIPTS_PATH", None)
+        else:
+            os.environ["MESSENGER_SCRIPTS_PATH"] = cls.previous_messenger_scripts_path
+        if cls.previous_knowledge_dir is None:
+            os.environ.pop("PROJECT_KNOWLEDGE_DIR", None)
+        else:
+            os.environ["PROJECT_KNOWLEDGE_DIR"] = cls.previous_knowledge_dir
+        if cls.previous_knowledge_index_path is None:
+            os.environ.pop("PROJECT_KNOWLEDGE_INDEX_PATH", None)
+        else:
+            os.environ["PROJECT_KNOWLEDGE_INDEX_PATH"] = cls.previous_knowledge_index_path
+        if cls.previous_ads_skills_path is None:
+            os.environ.pop("PROJECT_ADS_SKILLS_PATH", None)
+        else:
+            os.environ["PROJECT_ADS_SKILLS_PATH"] = cls.previous_ads_skills_path
+        if cls.previous_learning_schedule_path is None:
+            os.environ.pop("KH_LEARNING_SCHEDULE_PATH", None)
+        else:
+            os.environ["KH_LEARNING_SCHEDULE_PATH"] = cls.previous_learning_schedule_path
         cls.temp_dir.cleanup()
 
     def request(self, path, payload=None, method=None, headers=None):
@@ -1021,6 +1064,236 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(result["deleted"]["code"], "AUD_TEST")
         delete_mock.assert_called_once_with("audiences", "AUD_TEST")
+
+    def test_messenger_webhook_and_inbox_api_endpoints(self):
+        # 1. GET webhook verify challenge returns raw text (not JSON)
+        with urllib.request.urlopen(
+            self.base_url + "/api/meta/messenger-webhook?hub.mode=subscribe&hub.verify_token=khaihoan_webhook_verify&hub.challenge=VERIFY_999",
+            timeout=3,
+        ) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("text/plain", resp.headers.get("Content-Type", ""))
+            self.assertEqual(resp.read().decode("utf-8"), "VERIFY_999")
+
+        bad_status, _ = self.request(
+            "/api/meta/messenger-webhook?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=VERIFY_999"
+        )
+        self.assertEqual(bad_status, 403)
+
+        # 2. POST webhook works without browser CSRF cookie (Meta callback)
+        wh_payload = {"object": "page", "entry": [{"id": "492651163923601", "messaging": []}]}
+        with patch.object(web_app, "record_messenger_webhook_payload", return_value={"recorded_count": 1}) as wh_mock:
+            st_wh, res_wh = self.request("/api/meta/messenger-webhook", wh_payload)
+        self.assertEqual(st_wh, 200)
+        self.assertEqual(res_wh["recorded_count"], 1)
+        wh_mock.assert_called_once_with(wh_payload)
+
+        # 3. GET messenger report
+        with patch.object(web_app, "get_messenger_attribution_report", return_value={"summary": {"inbox_total": 3}}) as rep_mock:
+            st_rep, res_rep = self.request("/api/meta/messenger-report?date_preset=last_7d&page_id=492651163923601")
+        self.assertEqual(st_rep, 200)
+        self.assertEqual(res_rep["summary"]["inbox_total"], 3)
+        rep_mock.assert_called_once()
+
+        # 4. POST messenger-sync & messenger-conversation require approver CSRF
+        st_unauth, _ = self.request("/api/meta/messenger-sync", {"page_id": "492651163923601"})
+        self.assertEqual(st_unauth, 403)
+
+        cookie, csrf = self.approver_session()
+        auth_headers = {"Cookie": cookie, "X-CSRF-Token": csrf}
+        with patch.object(web_app, "sync_page_inbox_conversations", return_value={"synced_count": 5}) as sync_mock:
+            st_sync, res_sync = self.request(
+                "/api/meta/messenger-sync",
+                {"page_id": "492651163923601", "limit": 25},
+                headers=auth_headers,
+            )
+        self.assertEqual(st_sync, 200)
+        self.assertEqual(res_sync["synced_count"], 5)
+        sync_mock.assert_called_once()
+
+        with patch.object(web_app, "update_conversation_attribution_and_outcome", return_value={"updated": True}) as upd_mock:
+            st_upd, res_upd = self.request(
+                "/api/meta/messenger-conversation",
+                {"conv_id": "t_1", "ad_id": "ad_1", "manual_outcome": "BOOKED_OR_PHONE", "revenue_vnd": 900000},
+                headers=auth_headers,
+            )
+        self.assertEqual(st_upd, 200)
+        self.assertTrue(res_upd["updated"])
+        upd_mock.assert_called_once()
+
+        # 5. POST messenger-capi requires CSRF & dispatches CAPI helper
+        st_capi_unauth, _ = self.request("/api/meta/messenger-capi", {"conv_id": "t_1", "dataset_id": "974565651362402"})
+        self.assertEqual(st_capi_unauth, 403)
+        with patch.object(
+            web_app,
+            "send_messenger_conversion_event",
+            return_value={"receipt": {"event_name": "Purchase", "dataset_id": "974565651362402", "events_received": 1, "value_vnd": 1500000}},
+        ) as capi_mock:
+            st_capi, res_capi = self.request(
+                "/api/meta/messenger-capi",
+                {"conv_id": "t_1", "dataset_id": "974565651362402", "event_name": "Purchase", "value_vnd": 1500000},
+                headers=auth_headers,
+            )
+        self.assertEqual(st_capi, 200)
+        self.assertEqual(res_capi["receipt"]["events_received"], 1)
+        capi_mock.assert_called_once()
+
+        # 6. Messenger scripts CRUD & direct reply + ice breakers
+        st_sc_get, res_sc_get = self.request("/api/meta/messenger-scripts")
+        self.assertEqual(st_sc_get, 200)
+        self.assertIn("canned_replies", res_sc_get)
+
+        st_sc_save, res_sc_save = self.request(
+            "/api/meta/messenger-scripts",
+            {"kind": "ad_rule", "ad_id": "ad_1", "greeting_text": "Xin chao tu ad_1", "auto_reply_enabled": True},
+            headers=auth_headers,
+        )
+        self.assertEqual(st_sc_save, 200)
+        self.assertIn("ad_1", res_sc_save["ad_rules"])
+
+        with patch.object(web_app, "send_messenger_reply", return_value={"message_id": "m_99", "conversation": {"conv_id": "t_1"}}) as rep_send_mock:
+            st_rep_send, res_rep_send = self.request(
+                "/api/meta/messenger-reply",
+                {"conv_id": "t_1", "message_text": "Da ben em tu van a"},
+                headers=auth_headers,
+            )
+        self.assertEqual(st_rep_send, 200)
+        self.assertEqual(res_rep_send["message_id"], "m_99")
+        rep_send_mock.assert_called_once()
+
+        with patch.object(web_app, "sync_page_ice_breakers", return_value={"page_id": "492651163923601", "ice_breakers": [{"question": "Q1"}]}) as ib_mock:
+            st_ib, res_ib = self.request(
+                "/api/meta/messenger-ice-breakers",
+                {"page_id": "492651163923601", "ice_breakers": [{"question": "Q1"}]},
+                headers=auth_headers,
+            )
+        self.assertEqual(st_ib, 200)
+        self.assertEqual(res_ib["page_id"], "492651163923601")
+        ib_mock.assert_called_once()
+
+        # 7. Project reply knowledge overview & ad auto-script route
+        st_kb, res_kb = self.request("/api/meta/project-reply-knowledge")
+        self.assertEqual(st_kb, 200)
+        self.assertIn("items", res_kb)
+
+        st_sk, res_sk = self.request("/api/meta/ads-skill-knowledge")
+        self.assertEqual(st_sk, 200)
+        self.assertIn("ads_skills", res_sk)
+        self.assertIn("voices", res_sk)
+        self.assertEqual(res_sk["schedule"]["run_time"], "21:00")
+
+        st_sc_set, res_sc_set = self.request(
+            "/api/meta/ads-skill-knowledge/schedule",
+            {"run_time": "22:15", "enabled": True},
+            headers=auth_headers,
+        )
+        self.assertEqual(st_sc_set, 200)
+        self.assertEqual(res_sc_set["schedule"]["run_time"], "22:15")
+
+        st_sc_bad, _ = self.request(
+            "/api/meta/ads-skill-knowledge/schedule",
+            {"run_time": "99:99"},
+            headers=auth_headers,
+        )
+        self.assertEqual(st_sc_bad, 400)
+
+        with patch.object(
+            web_app,
+            "run_scheduled_daily_learning",
+            return_value={"ok": True, "ran": True, "project_voices": [], "project_skills": [], "distilled_playbook_titles": []},
+        ) as learn_mock:
+            st_lrn, res_lrn = self.request(
+                "/api/meta/ads-skill-knowledge/learn",
+                {"project_id": "ALL"},
+                headers=auth_headers,
+            )
+        self.assertEqual(st_lrn, 200)
+        self.assertTrue(res_lrn["ok"])
+        learn_mock.assert_called_once()
+
+        with patch.object(
+            web_app,
+            "generate_ad_welcome_script_from_creative",
+            return_value={"ok": True, "ad_id": "ad_peel", "source_summary": "video + caption + tone khai-hoan-skincare.md"},
+        ) as auto_sc_mock:
+            st_auto, res_auto = self.request(
+                "/api/meta/ad-auto-script",
+                {"ad_id": "ad_peel", "ad_name": "P03 Peel"},
+                headers=auth_headers,
+            )
+        self.assertEqual(st_auto, 200)
+        self.assertEqual(res_auto["ad_id"], "ad_peel")
+        auto_sc_mock.assert_called_once()
+
+        with patch.object(
+            web_app,
+            "auto_reply_pending_inbox",
+            return_value={"ok": True, "sent_count": 1, "escalated_count": 0, "sent": [], "escalated": []},
+        ) as poll_ar_mock:
+            st_ar, res_ar = self.request(
+                "/api/meta/messenger-auto-reply",
+                {"max_age_minutes": 120, "dry_run": True},
+                headers=auth_headers,
+            )
+        self.assertEqual(st_ar, 200)
+        self.assertEqual(res_ar["sent_count"], 1)
+        poll_ar_mock.assert_called_once()
+
+        with patch.object(
+            web_app,
+            "push_capi_candidates_batch",
+            return_value={"ok": True, "sent_count": 2, "skipped_count": 0, "failed_count": 0, "sent": []},
+        ) as capi_batch_mock:
+            st_cb, res_cb = self.request(
+                "/api/meta/messenger-capi-batch",
+                {"project_id": "khai-hoan-skincare", "only_hot": True},
+                headers=auth_headers,
+            )
+        self.assertEqual(st_cb, 200)
+        self.assertEqual(res_cb["sent_count"], 2)
+        capi_batch_mock.assert_called_once()
+
+        with patch.object(
+            web_app,
+            "dispatch_silent_lead_followups",
+            return_value={"ok": True, "sent_count": 1, "skipped_count": 0, "failed_count": 0, "sent": []},
+        ) as silent_mock:
+            st_sl, res_sl = self.request(
+                "/api/meta/messenger-silent-followup",
+                {"project_id": "khai-hoan-skincare", "dry_run": True},
+                headers=auth_headers,
+            )
+        self.assertEqual(st_sl, 200)
+        self.assertEqual(res_sl["sent_count"], 1)
+        silent_mock.assert_called_once()
+
+        st_rt, res_rt = self.request("/api/meta/routing-overview")
+        self.assertEqual(st_rt, 200)
+        self.assertTrue(res_rt["ok"])
+        self.assertIn("projects", res_rt)
+        self.assertIn("inbox_shards", res_rt)
+
+        # Operator Key authenticates headless / remote Antigravity calls on operational routes
+        # without cookies, while Meta credential reveal stays strictly blocked without approver/loopback.
+        from ads_core.operator_key_service import get_or_create_operator_key
+
+        op_key = get_or_create_operator_key()
+        with patch.object(web_app, "run_camp_watchdog_check", return_value={"status": "OK", "summary": {}, "alerts": []}) as wd_mock:
+            st_wd_key, res_wd_key = self.request(
+                "/api/meta/watchdog/run",
+                {},
+                headers={"X-Operator-Key": op_key},
+            )
+        self.assertEqual(st_wd_key, 200)
+        self.assertTrue(res_wd_key["ok"])
+        wd_mock.assert_called_once()
+
+        # Verify Connect Pack embeds operator key + live metadata cleanly
+        with patch.object(web_app, "get_cockpit_analytics", return_value={"account_id": "act_1", "scope_mode": "SINGLE", "currency": "USD", "date_preset": "last_7d", "summary": {}, "purpose_breakdown": [], "region_breakdown": [], "age_gender_breakdown": [], "adset_targets": {}, "ads": [], "alerts": []}):
+            st_cp, res_cp = self.request("/api/meta/ai-connect-pack?format=json")
+        self.assertEqual(st_cp, 200)
+        self.assertIn(op_key, res_cp["markdown"])
+        self.assertIn("CHÌA KHÓA KẾT NỐI NHANH", res_cp["markdown"])
 
 
 if __name__ == "__main__":

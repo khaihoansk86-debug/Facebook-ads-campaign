@@ -33,6 +33,7 @@ _PREVIEW_FIELDS = (
     "attachments.limit(1){media_type,type,url,target,media,"
     "subattachments.limit(10){media_type,type,url,target,media}}"
 )
+_PAGE_POST_FIELDS = f"{_PREVIEW_FIELDS},call_to_action"
 
 
 def _is_facebook_link(value: str) -> bool:
@@ -134,6 +135,8 @@ def _ready_preview(link: str, story_id: str, post: dict[str, Any]) -> dict[str, 
     target = attachment.get("target") if isinstance(attachment.get("target"), dict) else {}
     author = post.get("from") if isinstance(post.get("from"), dict) else {}
     message = str(post.get("message") or "").strip()
+    cta = post.get("call_to_action") if isinstance(post.get("call_to_action"), dict) else {}
+    cta_type = str(cta.get("type") or "").strip()
     return {
         "link": link,
         "status": "ready",
@@ -147,6 +150,8 @@ def _ready_preview(link: str, story_id: str, post: dict[str, Any]) -> dict[str, 
         "media_target_id": str(target.get("id") or ""),
         "permalink_url": _safe_http_url(post.get("permalink_url")) or link,
         "created_time": str(post.get("created_time") or ""),
+        "cta_type": cta_type,
+        "cta_ready": cta_type == "MESSAGE_PAGE",
     }
 
 
@@ -289,7 +294,7 @@ def get_page_posts_by_date(
         while len(posts) < MAX_PAGE_POSTS:
             response = page_api.get(
                 f"{current_pid}/published_posts",
-                fields=_PREVIEW_FIELDS,
+                fields=_PAGE_POST_FIELDS,
                 since=since_timestamp,
                 until=until_timestamp,
                 limit=min(100, MAX_PAGE_POSTS - len(posts)),

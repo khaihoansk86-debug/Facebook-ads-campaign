@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from ads_core.planner_service import public_catalog
+from ads_core.planner_service import public_catalog, clean_plan_destination
 
 
 APP_DIR = Path(__file__).resolve().parent.parent
@@ -263,6 +263,8 @@ def save_live_planner_context(
         "content_refs": content_refs,
         "flows": flows,
         "plan_note": _clean_text(raw_context.get("plan_note"), 2000),
+        "plan_name": _clean_text(raw_context.get("plan_name"), 200),
+        "plan_destination": clean_plan_destination(raw_context.get("plan_destination")),
         "ad_name": _clean_text(raw_context.get("ad_name"), 300),
         "draft_selection": raw_context.get("draft_selection")
         if isinstance(raw_context.get("draft_selection"), dict)

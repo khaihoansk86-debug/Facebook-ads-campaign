@@ -96,9 +96,9 @@ class AIClient:
     def __init__(self):
         self.api_key = os.environ.get('AI_API_KEY')
         configured_model = os.environ.get('GEMINI_MODEL', '').strip()
-        # Google đã ngừng gemini-2.0-flash; tự chuyển cấu hình cũ sang model được API gợi ý.
-        if configured_model in {'', 'gemini-flash-latest', 'gemini-2.0-flash'}:
-            configured_model = 'gemini-3.6-flash'
+        # Google đã ngừng gemini-2.0-flash và gemini-3.6-flash hay nghẽn 503; dùng gemini-3-flash-preview ổn định hơn.
+        if configured_model in {'', 'gemini-flash-latest', 'gemini-2.0-flash', 'gemini-3.6-flash'}:
+            configured_model = 'gemini-3-flash-preview'
         self.model = configured_model
         if not self.api_key or self.api_key == 'your_openai_or_gemini_key_here':
             logger.warning("AI_API_KEY chưa được cấu hình. Hệ thống AI đang chạy ở chế độ giả lập (Mock).")

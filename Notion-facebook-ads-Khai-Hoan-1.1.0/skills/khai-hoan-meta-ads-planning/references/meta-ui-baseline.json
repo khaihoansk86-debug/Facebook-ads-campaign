@@ -1,0 +1,115 @@
+{
+  "schema_version": 1,
+  "verified_at": "2026-12-09",
+  "verified_account": "act_1074944812208397",
+  "locale": "vi_VN",
+  "buying_types": ["Đấu giá", "Đặt trước"],
+  "objectives": [
+    "Mức độ nhận biết",
+    "Lưu lượng truy cập",
+    "Lượt tương tác",
+    "Khách hàng tiềm năng",
+    "Quảng cáo ứng dụng",
+    "Doanh số"
+  ],
+  "engagement_conversion_locations": [
+    "Video trực tiếp trên Instagram",
+    "Đích đến của tin nhắn",
+    "Trên quảng cáo của bạn",
+    "Cuộc gọi",
+    "Trang web",
+    "Ứng dụng",
+    "Instagram hoặc Facebook"
+  ],
+  "video_performance_goals": [
+    "Tối đa hóa số lượt xem ThruPlay",
+    "Tối đa hóa số lượt phát video liên tục trong tối thiểu 2 giây"
+  ],
+  "bid_strategies": [
+    "Mức cao nhất",
+    "Mục tiêu chi phí trên mỗi kết quả",
+    "Giới hạn giá thầu"
+  ],
+  "placements": {
+    "Bảng feed": [
+      "Bảng feed Facebook",
+      "Bảng feed trang cá nhân Facebook",
+      "Bảng feed Instagram",
+      "Bảng feed trang cá nhân trên Instagram",
+      "Facebook Marketplace",
+      "Cột bên phải trên Facebook",
+      "Trang chủ Khám phá Instagram",
+      "Khám phá doanh nghiệp trên Facebook",
+      "Bảng feed Threads",
+      "Thông báo trên Facebook"
+    ],
+    "Tin, Trạng thái, Reels": [
+      "Instagram Stories",
+      "Facebook Stories",
+      "Instagram Reels",
+      "Facebook Reels",
+      "Trạng thái WhatsApp"
+    ],
+    "Trong luồng": [
+      "Facebook reel in-stream",
+      "Facebook reel overlay"
+    ],
+    "Kết quả tìm kiếm": [
+      "Kết quả tìm kiếm trên Facebook",
+      "Kết quả tìm kiếm trên Instagram"
+    ],
+    "Ứng dụng và trang web": [
+      "Quảng cáo tự nhiên, biểu ngữ và chèn giữa trên Audience Network",
+      "Video kèm phần thưởng trên Audience Network"
+    ]
+  },
+  "ad_ctas": [
+    "Đăng ký",
+    "Đăng ký dài hạn",
+    "Xem khuyến mãi",
+    "Đăng ký ngay",
+    "Đặt ngay",
+    "Liên hệ với chúng tôi",
+    "Nhận báo giá",
+    "Hỏi ngay",
+    "Xem chi tiết",
+    "Tìm hiểu thêm",
+    "Gửi tin nhắn",
+    "Đặt hàng ngay",
+    "Nhận thông tin mới",
+    "Mua ngay"
+  ],
+  "custom_audience_sources": {
+    "owned": [
+      "Trang web",
+      "Hoạt động trong ứng dụng",
+      "Danh mục",
+      "Danh sách khách hàng",
+      "Hoạt động offline"
+    ],
+    "meta": [
+      "Video",
+      "Mẫu tìm kiếm khách hàng tiềm năng",
+      "Trải nghiệm tức thì",
+      "Mua sắm",
+      "Trang cá nhân Instagram",
+      "Sự kiện",
+      "Trang Facebook",
+      "Bài niêm yết trên Facebook"
+    ]
+  },
+  "video_audience_tiers": [
+    "Tất cả người xem video",
+    "Người xem video đã tương tác",
+    "Người xem video có mức độ tương tác cao"
+  ],
+  "page_audience_events": [
+    "Những người đang thích hoặc theo dõi Trang của bạn",
+    "Những người tương tác với Trang của bạn",
+    "Những người truy cập vào Trang của bạn",
+    "Những người đã tương tác với bài viết hoặc quảng cáo bất kỳ",
+    "Những người đã nhấp vào nút kêu gọi hành động bất kỳ",
+    "Những người đã gửi tin nhắn cho Trang của bạn",
+    "Những người đã lưu Trang của bạn hoặc bài viết bất kỳ"
+  ]
+}

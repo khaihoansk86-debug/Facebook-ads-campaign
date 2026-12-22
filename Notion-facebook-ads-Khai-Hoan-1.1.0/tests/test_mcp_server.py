@@ -32,6 +32,34 @@ from ads_core.mcp_oauth import (
     load_mcp_auth_mode,
 )
 
+_TEST_STATE_DIR: tempfile.TemporaryDirectory[str] | None = None
+_ORIG_AI_ACT_PATH: str | None = None
+_ORIG_REVIEW_STORE: str | None = None
+
+
+def setUpModule():
+    global _TEST_STATE_DIR, _ORIG_AI_ACT_PATH, _ORIG_REVIEW_STORE
+    _TEST_STATE_DIR = tempfile.TemporaryDirectory()
+    _ORIG_AI_ACT_PATH = os.environ.get("AI_ACTIVITY_STORE_PATH")
+    _ORIG_REVIEW_STORE = os.environ.get("PLANNER_REVIEW_STORE")
+    os.environ["AI_ACTIVITY_STORE_PATH"] = str(Path(_TEST_STATE_DIR.name) / "ai_activity_log.json")
+    os.environ["PLANNER_REVIEW_STORE"] = str(Path(_TEST_STATE_DIR.name) / "reviews.json")
+
+
+def tearDownModule():
+    global _TEST_STATE_DIR
+    if _ORIG_AI_ACT_PATH is None:
+        os.environ.pop("AI_ACTIVITY_STORE_PATH", None)
+    else:
+        os.environ["AI_ACTIVITY_STORE_PATH"] = _ORIG_AI_ACT_PATH
+    if _ORIG_REVIEW_STORE is None:
+        os.environ.pop("PLANNER_REVIEW_STORE", None)
+    else:
+        os.environ["PLANNER_REVIEW_STORE"] = _ORIG_REVIEW_STORE
+    if _TEST_STATE_DIR is not None:
+        _TEST_STATE_DIR.cleanup()
+        _TEST_STATE_DIR = None
+
 
 def _oauth_config() -> McpOAuthConfig:
     return McpOAuthConfig.from_env(
@@ -47,6 +75,12 @@ def _oauth_config() -> McpOAuthConfig:
 
 
 class McpServerTests(unittest.TestCase):
+    def test_plan_name_schema_and_cleaner_preserve_user_title(self):
+        schema = mcp_server._planner_payload_schema(include_submitter=False)
+        self.assertEqual(schema['properties']['plan_name']['maxLength'], 200)
+        args = {'links':['https://facebook.com/a'], 'flows':[{}], 'plan_name':'My plan'}
+        self.assertEqual(mcp_server._clean_planner_payload(args)['plan_name'], 'My plan')
+
     def test_legacy_notion_inbox_warns_that_current_ui_cannot_display_it(self):
         tools = mcp_server.tools_for_transport()
         legacy = next(item for item in tools if item['name'] == 'send_notion_sources_to_planner')
