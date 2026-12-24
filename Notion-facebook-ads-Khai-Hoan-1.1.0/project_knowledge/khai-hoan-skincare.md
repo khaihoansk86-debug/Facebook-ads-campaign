@@ -2,15 +2,15 @@
 
 - **Project ID:** `khai-hoan-skincare`
 - **Mô hình:** `SPA_MESSAGING`
-- **Cập nhật lần cuối:** `2026-12-22T02:35:40+00:00`
-- **Số hội thoại thực tế đã học:** `111` / `113` hội thoại
+- **Cập nhật lần cuối:** `2026-12-23T13:43:29+00:00`
+- **Số hội thoại thực tế đã học:** `124` / `126` hội thoại
 
 ## 1. Văn phong & Xưng hô chuẩn của Dự án
 - **Tự xưng:** `bên mình`
 - **Gọi khách hàng:** `bạn`
 - **Nhịp điệu & thái độ:** Lễ phép, có 'Dạ / ạ' nhẹ nhàng
 - **Độ dài trả lời trung bình:** ~69 ký tự/tin
-- **Mốc giá hay chốt:** 550K, 700K, 600K, 400K, 300K
+- **Mốc giá hay chốt:** 550K, 700K, 400K, 600K, 300K
 - **Câu mở mặc định:** Dạ chào bạn, bên mình gửi thông tin tư vấn chi tiết tình trạng da & ưu đãi cho bạn ạ:
 
 ## 3. Mẫu Hỏi → Đáp Thực tế đã Sinh Tiềm năng / Chốt lịch
@@ -62,8 +62,8 @@
   - *Khách hỏi:* Bắt đầu Cho e xin bảng giá nặn mụn bên mình nha
   - *Page đáp:* Dạ bên mình có các gói nặn mụn: 300k, 350k, 400k, 550k tuỳ theo tình trạng da của bạn sẽ được tư vấn gói phù hợp ạ
 - **Mẫu 3 [DEEP_ENGAGED]**
-  - *Khách hỏi:* Nặn mụn ạ
-  - *Page đáp:* Dạ bên mình có các gói nặn mụn: 300k, 350k, 400k, 550k tuỳ theo tình trạng da của bạn sẽ được tư vấn gói phù hợp ạ
+  - *Khách hỏi:* xin giá nặn mụn ạ
+  - *Page đáp:* Xin chào Bảo! Bạn có thắc mắc nào cần trao đổi thêm với chúng tôi không?
 ### Thời trang / Size / Mẫu đồ LYIA (`fashion_lyia`)
 - **Mẫu 1 [BOOKED_OR_PHONE]**
   - *Khách hỏi:* Bắt đầu https://www.facebook.com/share/1FPedXzjdz/?mibextid=wwXIfr Ủa bên mình 2 fanpage hả shop Em nhắn bên kia hổm giờ ko ai trả lời

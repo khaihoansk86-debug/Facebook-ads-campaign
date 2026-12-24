@@ -2,7 +2,7 @@
 
 - **Project ID:** `lyia-house`
 - **Mô hình:** `PIXEL_ECOM`
-- **Cập nhật lần cuối:** `2026-12-22T02:36:07+00:00`
+- **Cập nhật lần cuối:** `2026-12-23T13:43:56+00:00`
 - **Số hội thoại thực tế đã học:** `35` / `35` hội thoại
 
 ## 1. Văn phong & Xưng hô chuẩn của Dự án

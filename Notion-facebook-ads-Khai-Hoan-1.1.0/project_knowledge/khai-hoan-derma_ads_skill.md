@@ -1,6 +1,6 @@
 # Skill Tự học Phân tích & Chỉnh Camp — Nhà thuốc / Khải Hoàn Derma
 
-- **Project ID:** `khai-hoan-derma` · **Mô hình:** `HYBRID` · **Cập nhật:** `2026-12-22T02:36:07+00:00`
+- **Project ID:** `khai-hoan-derma` · **Mô hình:** `HYBRID` · **Cập nhật:** `2026-12-23T13:43:56+00:00`
 - **Chuẩn 7 ngày Dự án:** Chi `0đ` · `0` tin · `0` đơn/lead · Giá/tin TB `0đ` · CTR `0.0%`
 
 ## 1. Quy tắc Phân tích & Chỉnh Camp rút ra từ Dữ liệu Thật

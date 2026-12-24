@@ -2,7 +2,7 @@
 
 - **Project ID:** `khai-hoan-derma`
 - **Mô hình:** `HYBRID`
-- **Cập nhật lần cuối:** `2026-12-22T02:36:07+00:00`
+- **Cập nhật lần cuối:** `2026-12-23T13:43:56+00:00`
 - **Số hội thoại thực tế đã học:** `35` / `45` hội thoại
 
 ## 1. Văn phong & Xưng hô chuẩn của Dự án
@@ -28,6 +28,16 @@
 - **Mẫu 3 [DEEP_ENGAGED]**
   - *Khách hỏi:* Còn thuốc siloflam 100 không bao nhiêu 1 vĩ
   - *Page đáp:* Dạ siloflam giá 120 1 hộp 4 viên ạ
+### Chăm sóc & Tư vấn chung (`general`)
+- **Mẫu 1 [DEEP_ENGAGED]**
+  - *Khách hỏi:* Hàng của bs hả c
+  - *Page đáp:* Ko phải của bs có cty phân phối nhập hàng từ ba lan về đàng hoàng
+- **Mẫu 2 [DEEP_ENGAGED]**
+  - *Khách hỏi:* Da bà spa nói hàng này của bs bả xs luôn , k có bán tràn lan E đang xài trọn bộ này lun
+  - *Page đáp:* Ko có đâu e
+- **Mẫu 3 [DEEP_ENGAGED]**
+  - *Khách hỏi:* loại này ạ
+  - *Page đáp:* dạ loại này hiện tại shop không có ạ
 ### Phục hồi da / Chăm sóc chuẩn y khoa (`recovery_clinic`)
 - **Mẫu 1 [DEEP_ENGAGED]**
   - *Khách hỏi:* chào nhà thuốc bên mình sản phẩm dầu gội trị gàu ,ngứa đợt trước mình mua chung combo 3 món trị nấm da đầu còn hàng không ạ
@@ -38,13 +48,3 @@
 - **Mẫu 3 [DEEP_ENGAGED]**
   - *Khách hỏi:* loạu này phải b5 đâu
   - *Page đáp:* dạ nó cũng phục hồi da ạ, nhưng dành cho da mỏng yếu á bạn
-### Chăm sóc & Tư vấn chung (`general`)
-- **Mẫu 1 [DEEP_ENGAGED]**
-  - *Khách hỏi:* loại này ạ
-  - *Page đáp:* dạ loại này hiện tại shop không có ạ
-- **Mẫu 2 [DEEP_ENGAGED]**
-  - *Khách hỏi:* loại tuýt có ko ạ
-  - *Page đáp:* dạ hãng này shop không bán ạ
-- **Mẫu 3 [DEEP_ENGAGED]**
-  - *Khách hỏi:* có mỗi loại kia thôi ak shop
-  - *Page đáp:* dạ nếu là dạng kem thì có các loại này ạ
