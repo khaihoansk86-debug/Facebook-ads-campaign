@@ -1,6 +1,8 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ads_core import cockpit_service, messenger_attribution_service, meta_service
 
@@ -1215,17 +1217,18 @@ class MessengerAttributionServiceTests(unittest.TestCase):
                 def post(self, path, **params):
                     raise messenger_attribution_service.MetaApiError("(#10) Development Mode blocked message", code=10)
 
-            res = messenger_attribution_service.auto_reply_pending_inbox(
-                _cfg(),
-                max_age_minutes=120,
-                client=FailingSendClient(),
-                store_path=store,
-                scripts_path=scripts_path,
-                knowledge_dir=kb_dir,
-                knowledge_index_path=kb_idx,
-                projects_path=proj,
-                activity_store=act,
-            )
+            with patch.dict(os.environ, {"KH_DOM_REPLY_FALLBACK": "0"}):
+                res = messenger_attribution_service.auto_reply_pending_inbox(
+                    _cfg(),
+                    max_age_minutes=120,
+                    client=FailingSendClient(),
+                    store_path=store,
+                    scripts_path=scripts_path,
+                    knowledge_dir=kb_dir,
+                    knowledge_index_path=kb_idx,
+                    projects_path=proj,
+                    activity_store=act,
+                )
             self.assertEqual(res["sent_count"], 0)
             self.assertEqual(res["escalated_count"], 1)
             self.assertTrue(res["escalated"][0]["is_send_error"])
