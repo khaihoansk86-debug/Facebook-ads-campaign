@@ -745,17 +745,29 @@ class CockpitServiceTests(unittest.TestCase):
             brief_dir = Path(td) / "briefs"
             client = SpikeClient()
 
-            # Default policy keeps auto_pause_on_spike False
+            # Default policy keeps auto_pause_on_spike False & auto_silent_followup True
             default_pol = cockpit_service.get_watchdog_policy(policy_path=pol_path)
             self.assertFalse(default_pol["auto_pause_on_spike"])
+            self.assertTrue(default_pol["auto_silent_followup"])
+            self.assertEqual(default_pol["silent_min_hours"], 2.0)
 
-            # Enable auto_pause_on_spike via update_watchdog_policy
+            # Enable auto_pause_on_spike & update silent follow-up via update_watchdog_policy
             updated = cockpit_service.update_watchdog_policy(
-                {"auto_pause_on_spike": True, "auto_resume_on_cooldown": False, "spike_ratio": 1.6, "burn_no_result_usd": 3.5, "cooldown_hours": 6},
+                {
+                    "auto_pause_on_spike": True,
+                    "auto_resume_on_cooldown": False,
+                    "auto_silent_followup": False,
+                    "silent_min_hours": 3.5,
+                    "spike_ratio": 1.6,
+                    "burn_no_result_usd": 3.5,
+                    "cooldown_hours": 6,
+                },
                 policy_path=pol_path,
                 activity_store=act_path,
             )
             self.assertTrue(updated["auto_pause_on_spike"])
+            self.assertFalse(updated["auto_silent_followup"])
+            self.assertEqual(updated["silent_min_hours"], 3.5)
 
             doc = cockpit_service.run_camp_watchdog_check(
                 _cfg(),

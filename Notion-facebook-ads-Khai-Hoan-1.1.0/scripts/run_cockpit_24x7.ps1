@@ -22,6 +22,7 @@ $python = $pythonCandidates[0]
 # Ensure 24/24 auto-reply & DOM fallback defaults are active unless explicitly overridden in .env
 if (-not $env:KH_WATCHDOG_INTERVAL_SECONDS) { $env:KH_WATCHDOG_INTERVAL_SECONDS = "$WatchdogSeconds" }
 if (-not $env:KH_AUTO_POLL_REPLY) { $env:KH_AUTO_POLL_REPLY = "1" }
+if (-not $env:KH_AUTO_SILENT_FOLLOWUP) { $env:KH_AUTO_SILENT_FOLLOWUP = "1" }
 if (-not $env:KH_DOM_REPLY_FALLBACK) { $env:KH_DOM_REPLY_FALLBACK = "1" }
 if (-not $env:KH_DOM_HEADLESS) { $env:KH_DOM_HEADLESS = "1" }
 

@@ -50,6 +50,7 @@ from ads_core.cockpit_service import (
     get_cockpit_snapshot,
     get_daily_ops_journal,
     get_latest_daily_deep_brief,
+    get_watchdog_policy,
     list_meta_projects,
     resume_watchdog_cooldown_item,
     run_camp_watchdog_check,
@@ -2247,8 +2248,16 @@ def _start_camp_watchdog_daemon(stop_event: threading.Event, *, interval_seconds
                         sync_page_inbox_conversations(cfg, limit=25, round_robin=True)
                         if str(os.environ.get("KH_AUTO_POLL_REPLY", "1")).strip() != "0":
                             auto_reply_pending_inbox(cfg, max_age_minutes=120)
-                        if str(os.environ.get("KH_AUTO_SILENT_FOLLOWUP", "0")).strip() == "1":
-                            dispatch_silent_lead_followups(cfg, min_silence_hours=2.0, dry_run=False, use_llm=True)
+                        wd_pol = get_watchdog_policy()
+                        if str(os.environ.get("KH_AUTO_SILENT_FOLLOWUP", "1")).strip() != "0" and bool(wd_pol.get("auto_silent_followup", True)):
+                            dispatch_silent_lead_followups(
+                                cfg,
+                                min_silence_hours=float(wd_pol.get("silent_min_hours") or 2.0),
+                                respect_active_hours=True,
+                                max_per_cycle=3,
+                                dry_run=False,
+                                use_llm=True,
+                            )
                     except Exception:
                         pass
                     latest = get_latest_daily_deep_brief()

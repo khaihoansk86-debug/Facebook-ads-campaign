@@ -590,9 +590,10 @@
                 <div class="section-head" style="margin-bottom:8px;gap:8px;flex-wrap:wrap;">
                   <div>
                     <h2>Nhắc khách Im lặng (24h Meta)</h2>
-                    <p class="muted">Page đã trả lời nhưng khách im ≥ 2 giờ.</p>
+                    <p class="muted" id="inboxSilentSubDesc">Page đã trả lời nhưng khách im ≥ 2 giờ · Tự nhắc 08:00–21:30.</p>
                   </div>
-                  <div style="display:flex;gap:6px;align-items:center;">
+                  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                    <span class="badge badge-ok" id="inboxSilentAutoBadge">Tự động 24/24</span>
                     <span class="badge badge-warn" id="inboxSilentPendingPill">0 khách</span>
                     <button class="btn btn-secondary btn-xs" type="button" id="sendAllSilentFollowupBtn">Nhắc toàn bộ</button>
                   </div>
@@ -795,8 +796,10 @@
                     <div class="watchdog-policy-bar" style="margin-top:8px;">
                       <label class="wd-check"><input type="checkbox" id="wdAutoPauseToggle"> Auto-Pause cắn thốc</label>
                       <label class="wd-check"><input type="checkbox" id="wdAutoResumeToggle" checked> Tự hồi nhịp</label>
+                      <label class="wd-check"><input type="checkbox" id="wdAutoSilentToggle" checked> Tự nhắc khách im lặng (08:00–21:30)</label>
                       <label class="wd-num">Thốc ≥ <input type="number" id="wdSpikeRatio" step="0.1" min="1.3" max="5" value="2.0">x</label>
                       <label class="wd-num">Đốt 0 KQ ≥ $<input type="number" id="wdBurnUsd" step="0.5" min="1" max="100" value="4.0"></label>
+                      <label class="wd-num">Im ≥ <input type="number" id="wdSilentMinHours" step="0.5" min="0.5" max="12" value="2.0">h</label>
                       <button class="btn btn-secondary btn-sm" type="button" id="saveWatchdogPolicyBtn">Lưu luật</button>
                     </div>
                   </details>

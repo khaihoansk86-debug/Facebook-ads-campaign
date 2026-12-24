@@ -1016,6 +1016,150 @@ class MessengerAttributionServiceTests(unittest.TestCase):
             self.assertEqual(nudge_res2["sent_count"], 0)
             self.assertEqual(nudge_res2["skipped_count"], 1)
 
+    def test_silent_followup_recency_auto_greeting_and_quiet_hours_guards(self):
+        import json
+        from datetime import datetime, timedelta, timezone
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = root / "inbox.json"
+            scripts_path = root / "scripts.json"
+            proj = root / "projects.json"
+            kb_dir = root / "kb"
+            kb_idx = root / "kb_idx.json"
+            act = root / "act.json"
+            kb_dir.mkdir(parents=True, exist_ok=True)
+            proj.write_text(
+                json.dumps({"projects": [{"project_id": "khai-hoan-skincare", "name": "Skincare", "model": "SPA_MESSAGING", "page_ids": ["pg_1"]}]}),
+                encoding="utf-8",
+            )
+
+            # 14:00 VN = 07:00 UTC (inside 08:00-21:30 VN active window)
+            now_day_utc = datetime(2026, 12, 24, 7, 0, 0, tzinfo=timezone.utc)
+            # 23:00 VN = 16:00 UTC (outside active window)
+            now_night_utc = datetime(2026, 12, 24, 16, 0, 0, tzinfo=timezone.utc)
+
+            convs = [
+                # Same-day 2.5h silence -> should say "vừa rồi", NOT "hôm qua"
+                {
+                    "conv_id": "c_same_day",
+                    "page_id": "pg_1",
+                    "psid": "psid_1",
+                    "customer_name": "Duyên Duyên",
+                    "updated_time": (now_day_utc - timedelta(hours=2, minutes=30)).isoformat(),
+                    "quality_stage": "DEEP_ENGAGED",
+                    "asked_price": True,
+                    "needs_reply": False,
+                    "messages": [
+                        {"id": "m1", "sender_role": "customer", "text": "Peel giá sao shop?", "created_time": (now_day_utc - timedelta(hours=2, minutes=31)).isoformat()},
+                        {"id": "m2", "sender_role": "page", "text": "Xin chào Duyên! Bạn có thắc mắc nào cần trao đổi thêm với chúng tôi không?", "created_time": (now_day_utc - timedelta(hours=2, minutes=31)).isoformat()},
+                        {"id": "m3", "sender_role": "page", "text": "Dạ gói peel 550K không bong ạ", "created_time": (now_day_utc - timedelta(hours=2, minutes=30)).isoformat()},
+                    ],
+                },
+                # Same-day 2.5h silence where ONLY Meta auto-greeting replied -> must NOT be nudged
+                {
+                    "conv_id": "c_only_auto_greeting",
+                    "page_id": "pg_1",
+                    "psid": "psid_2",
+                    "customer_name": "Chờ Tư Vấn",
+                    "updated_time": (now_day_utc - timedelta(hours=2, minutes=30)).isoformat(),
+                    "quality_stage": "DEEP_ENGAGED",
+                    "asked_price": True,
+                    "needs_reply": False,
+                    "messages": [
+                        {"id": "g1", "sender_role": "customer", "text": "Peel giá sao ạ?", "created_time": (now_day_utc - timedelta(hours=2, minutes=31)).isoformat()},
+                        {"id": "g2", "sender_role": "page", "text": "Xin chào! Bạn có thắc mắc nào cần trao đổi thêm với chúng tôi không?", "created_time": (now_day_utc - timedelta(hours=2, minutes=30)).isoformat()},
+                    ],
+                },
+                # Page already sent a reminder -> must NOT double-nudge
+                {
+                    "conv_id": "c_already_reminded_text",
+                    "page_id": "pg_1",
+                    "psid": "psid_3",
+                    "customer_name": "Đã Nhắc Rồi",
+                    "updated_time": (now_day_utc - timedelta(hours=3)).isoformat(),
+                    "quality_stage": "DEEP_ENGAGED",
+                    "asked_price": True,
+                    "needs_reply": False,
+                    "messages": [
+                        {"id": "r1", "sender_role": "customer", "text": "Nặn mụn bao nhiêu?", "created_time": (now_day_utc - timedelta(hours=5)).isoformat()},
+                        {"id": "r2", "sender_role": "page", "text": "Dạ 300K ạ", "created_time": (now_day_utc - timedelta(hours=4, minutes=55)).isoformat()},
+                        {"id": "r3", "sender_role": "page", "text": "Dạ chị ơi mình xem sao rồi ạ?", "created_time": (now_day_utc - timedelta(hours=3)).isoformat()},
+                    ],
+                },
+            ]
+            store.write_text(json.dumps({"conversations": {c["conv_id"]: c for c in convs}}), encoding="utf-8")
+
+            cands = messenger_attribution_service.collect_silent_lead_candidates(
+                convs,
+                min_silence_hours=2.0,
+                now_dt=now_day_utc,
+                projects_path=proj,
+                knowledge_dir=kb_dir,
+                knowledge_index_path=kb_idx,
+                use_llm=False,
+            )
+            pending_cids = [c["conv_id"] for c in cands if not c["already_nudged"]]
+            self.assertEqual(pending_cids, ["c_same_day"])
+            same_day_cand = next(c for c in cands if c["conv_id"] == "c_same_day")
+            self.assertIn("vừa rồi", same_day_cand["suggested_nudge"])
+            self.assertNotIn("hôm qua", same_day_cand["suggested_nudge"])
+            reminded_cand = next((c for c in cands if c["conv_id"] == "c_already_reminded_text"), None)
+            self.assertIsNotNone(reminded_cand)
+            self.assertTrue(reminded_cand["already_nudged"])
+
+            class FakePostClient:
+                def __init__(self) -> None:
+                    self.calls: list[tuple[str, dict]] = []
+
+                def get(self, path: str, **params):
+                    return {"id": "pg_1", "access_token": "tok_pg_1"}
+
+                def post(self, path: str, **params):
+                    self.calls.append((path, params))
+                    return {"message_id": "mid_nudge_1"}
+
+            # Quiet hours at 23:00 VN must skip automatic send
+            night_client = FakePostClient()
+            night_res = messenger_attribution_service.dispatch_silent_lead_followups(
+                _cfg(),
+                respect_active_hours=True,
+                now_dt=now_night_utc,
+                dry_run=False,
+                use_llm=False,
+                client=night_client,
+                store_path=store,
+                scripts_path=scripts_path,
+                projects_path=proj,
+                knowledge_dir=kb_dir,
+                knowledge_index_path=kb_idx,
+                activity_store=act,
+            )
+            self.assertTrue(night_res.get("quiet_hours_skipped"))
+            self.assertEqual(night_res["sent_count"], 0)
+            self.assertEqual(night_client.calls, [])
+
+            # Daytime at 14:00 VN sends exactly c_same_day
+            day_client = FakePostClient()
+            day_res = messenger_attribution_service.dispatch_silent_lead_followups(
+                _cfg(),
+                respect_active_hours=True,
+                max_per_cycle=3,
+                now_dt=now_day_utc,
+                dry_run=False,
+                use_llm=False,
+                client=day_client,
+                store_path=store,
+                scripts_path=scripts_path,
+                projects_path=proj,
+                knowledge_dir=kb_dir,
+                knowledge_index_path=kb_idx,
+                activity_store=act,
+            )
+            self.assertEqual(day_res["sent_count"], 1)
+            self.assertEqual(day_res["sent"][0]["conv_id"], "c_same_day")
+            self.assertEqual(len(day_client.calls), 1)
+
     def test_auto_reply_persists_meta_api_send_error_distinct_from_specialist_escalation(self):
         import json
         from datetime import datetime, timedelta, timezone

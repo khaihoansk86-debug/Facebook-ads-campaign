@@ -2928,12 +2928,17 @@
     const pol = doc?.policy || {};
     const apEl = document.getElementById("wdAutoPauseToggle");
     const arEl = document.getElementById("wdAutoResumeToggle");
+    const asEl = document.getElementById("wdAutoSilentToggle");
     const srEl = document.getElementById("wdSpikeRatio");
     const buEl = document.getElementById("wdBurnUsd");
+    const smEl = document.getElementById("wdSilentMinHours");
     if (apEl) apEl.checked = Boolean(pol.auto_pause_on_spike);
     if (arEl && pol.auto_resume_on_cooldown !== undefined) arEl.checked = Boolean(pol.auto_resume_on_cooldown);
+    if (asEl) asEl.checked = pol.auto_silent_followup !== false;
     if (srEl && pol.spike_ratio) srEl.value = String(pol.spike_ratio);
     if (buEl && pol.burn_no_result_usd) buEl.value = String(pol.burn_no_result_usd);
+    if (smEl && pol.silent_min_hours) smEl.value = String(pol.silent_min_hours);
+    renderSilentAutoBadge(pol);
 
     const curProj = state.activeProjectId || "ALL";
     const allProjAlerts = (doc?.alerts || []).filter((a) => {
@@ -3906,6 +3911,22 @@
     renderInboxDetailPane(selected, report);
   }
 
+  function renderSilentAutoBadge(pol) {
+    const autoBadge = document.getElementById("inboxSilentAutoBadge");
+    const subDesc = document.getElementById("inboxSilentSubDesc");
+    const enabled = pol?.auto_silent_followup !== false;
+    const minH = Number(pol?.silent_min_hours || 2.0);
+    if (autoBadge) {
+      autoBadge.className = `badge ${enabled ? "badge-ok" : "badge-warn"}`;
+      autoBadge.textContent = enabled ? `Tự động ≥${minH}h` : "Tự nhắc: Tắt";
+    }
+    if (subDesc) {
+      subDesc.textContent = enabled
+        ? `Page đã tư vấn nhưng khách im ≥ ${minH} giờ → tự nhắc nhẹ 1 lần (08:00–21:30).`
+        : `Page đã trả lời nhưng khách im ≥ ${minH} giờ (tự nhắc nền đang tắt).`;
+    }
+  }
+
   function renderInboxDistillation(report) {
     const funnelEl = document.getElementById("inboxDistillFunnel");
     const topicsEl = document.getElementById("inboxTopicsList");
@@ -4092,6 +4113,7 @@
     const silentEl = document.getElementById("inboxSilentLeadsList");
     const silentPill = document.getElementById("inboxSilentPendingPill");
     const silentBtnAll = document.getElementById("sendAllSilentFollowupBtn");
+    renderSilentAutoBadge(state.watchdogDoc?.policy || {});
     const silentCands = (dist.silent_leads || []).filter((x) => {
       const pFilter = state.activeProjectId || "ALL";
       return pFilter === "ALL" || x.project_id === pFilter;
@@ -4386,7 +4408,10 @@
       if (!state.learningDigest) loadLearningDigest(false);
       if (!state.dailyBrief) loadDailyBrief(false);
     }
-    if (valid === "inbox" && !state.inboxLoaded) loadInboxReport();
+    if (valid === "inbox") {
+      if (!state.watchdogLoaded) loadWatchdog(false);
+      if (!state.inboxLoaded) loadInboxReport();
+    }
   }
 
   // Tab switching & URL hash routing (#assets, #stats, #library)
@@ -4913,8 +4938,10 @@
       const body = {
         auto_pause_on_spike: document.getElementById("wdAutoPauseToggle").checked,
         auto_resume_on_cooldown: document.getElementById("wdAutoResumeToggle").checked,
+        auto_silent_followup: document.getElementById("wdAutoSilentToggle")?.checked ?? true,
         spike_ratio: Number(document.getElementById("wdSpikeRatio").value || 2.0),
         burn_no_result_usd: Number(document.getElementById("wdBurnUsd").value || 4.0),
+        silent_min_hours: Number(document.getElementById("wdSilentMinHours")?.value || 2.0),
       };
       await apiPost("/api/meta/watchdog/policy", body);
       showToast("Đã lưu luật giám sát & chống cắn thốc 24/24.", "ok");

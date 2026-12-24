@@ -2602,6 +2602,32 @@ def push_capi_candidates_batch(
     }
 
 
+_SILENT_NUDGE_MARKER_RE = re.compile(
+    r"(?:"
+    r"còn\s*băn\s*khoăn\s*chỗ\s*nào"
+    r"|cần\s*(?:bên\s*(?:mình|em|shop)|[a-zà-ỹ]{2,8})\s*(?:check\s*thêm|tư\s*vấn\s*thêm|hỗ\s*trợ\s*thêm)"
+    r"|tiện\s*khung\s*nào"
+    r"|mình\s*(?:xem|cân\s*nhắc|thấy)\s*sao\s*rồi"
+    r"|còn\s*quan\s*tâm.*không\s*ạ"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _is_silent_followup_text(text: str) -> bool:
+    return bool(_SILENT_NUDGE_MARKER_RE.search(str(text or "").strip()))
+
+
+def _is_active_vn_followup_hours(now_dt: datetime | None = None) -> bool:
+    """Only auto-nudge silent customers during polite VN daytime hours (08:00–21:30)."""
+    cur = now_dt or datetime.now(timezone.utc)
+    if cur.tzinfo is None:
+        cur = cur.replace(tzinfo=timezone.utc)
+    vn = cur.astimezone(timezone(timedelta(hours=7)))
+    minutes = vn.hour * 60 + vn.minute
+    return (8 * 60) <= minutes <= (21 * 60 + 30)
+
+
 def collect_silent_lead_candidates(
     conversations: list[dict[str, Any]],
     *,
@@ -2647,11 +2673,24 @@ def collect_silent_lead_candidates(
         if not cust_msgs:
             continue
         last_cust = cust_msgs[-1]
+        last_cust_idx = max(i for i, m in enumerate(msgs) if m is last_cust)
+        trailing_page_msgs = [
+            m for m in msgs[last_cust_idx + 1 :]
+            if str(m.get("sender_role") or "") == "page" and str(m.get("text") or "").strip()
+        ]
+        real_page_replies = [
+            m for m in trailing_page_msgs
+            if not _is_automated_meta_greeting(str(m.get("text") or ""))
+        ]
+        if not real_page_replies:
+            continue
+        has_nudge_reply = any(_is_silent_followup_text(str(m.get("text") or "")) for m in real_page_replies)
+        last_real_page = real_page_replies[-1]
         last_cust_text = str(last_cust.get("text") or "").strip()
         if _is_closing_ack_message(last_cust_text) or detect_specialist_escalation(last_cust_text):
             continue
 
-        page_dt = _parse_iso_dt(str(last_msg.get("created_time") or ""))
+        page_dt = _parse_iso_dt(str(last_real_page.get("created_time") or ""))
         cust_dt = _parse_iso_dt(str(last_cust.get("created_time") or ""))
         if page_dt is None or cust_dt is None:
             continue
@@ -2671,7 +2710,7 @@ def collect_silent_lead_candidates(
         if not page_id or not psid:
             continue
         nudge_key = f"{page_id}:{psid}:{str(last_cust.get('created_time') or '')[:25]}"
-        already_nudged = nudge_key in nudged_ledger
+        already_nudged = (nudge_key in nudged_ledger) or has_nudge_reply
 
         crafted = craft_silent_followup_message(
             c,
@@ -2679,6 +2718,7 @@ def collect_silent_lead_candidates(
             knowledge_dir=knowledge_dir,
             index_path=knowledge_index_path,
             use_llm=use_llm,
+            now_dt=cur_dt,
         )
         candidates.append({
             "conv_id": cid,
@@ -2696,7 +2736,7 @@ def collect_silent_lead_candidates(
             "silence_hours": round(silence_hours, 1),
             "window_remaining_hours": round(max(0.0, 24.0 - cust_age_hours), 1),
             "last_cust_time": str(last_cust.get("created_time") or ""),
-            "last_page_text": str(last_msg.get("text") or "")[:120],
+            "last_page_text": str(last_real_page.get("text") or "")[:120],
             "last_cust_text": last_cust_text[:120],
             "suggested_nudge": crafted.get("nudge_text") or "",
             "nudge_source": crafted.get("source") or "",
@@ -2717,6 +2757,9 @@ def dispatch_silent_lead_followups(
     project_id: str = "",
     min_silence_hours: float = 2.0,
     max_window_hours: float = 23.5,
+    respect_active_hours: bool = False,
+    max_per_cycle: int = 0,
+    now_dt: datetime | None = None,
     dry_run: bool = False,
     use_llm: bool = True,
     client: MetaClient | None = None,
@@ -2729,6 +2772,19 @@ def dispatch_silent_lead_followups(
 ) -> dict[str, Any]:
     """Send 1 gentle contextual follow-up within Meta 24h window to silent non-booked leads."""
     config.validate()
+    cur_dt = now_dt or datetime.now(timezone.utc)
+    if respect_active_hours and not _is_active_vn_followup_hours(cur_dt):
+        return {
+            "ok": True,
+            "sent_count": 0,
+            "skipped_count": 0,
+            "failed_count": 0,
+            "sent": [],
+            "skipped": [],
+            "failed": [],
+            "dry_run": dry_run,
+            "quiet_hours_skipped": True,
+        }
     from ads_core.cockpit_service import list_meta_projects
 
     s_path = _resolve_scripts_path(scripts_path)
@@ -2762,6 +2818,7 @@ def dispatch_silent_lead_followups(
         scripts_doc=scripts_doc,
         min_silence_hours=min_silence_hours,
         max_window_hours=max_window_hours,
+        now_dt=cur_dt,
         projects_path=projects_path,
         knowledge_dir=knowledge_dir,
         knowledge_index_path=knowledge_index_path,
@@ -2769,13 +2826,15 @@ def dispatch_silent_lead_followups(
     )
     wanted = {str(x).strip() for x in (conv_ids or []) if str(x).strip()}
     overrides = custom_messages or {}
-    now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    now_iso = cur_dt.isoformat(timespec="seconds")
 
     sent: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
 
     for cand in candidates:
+        if max_per_cycle > 0 and len(sent) >= int(max_per_cycle):
+            break
         cid = cand["conv_id"]
         if wanted and cid not in wanted:
             continue

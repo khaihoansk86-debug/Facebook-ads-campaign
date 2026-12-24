@@ -15,7 +15,7 @@ import json
 import os
 import re
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.request import Request, urlopen
@@ -1403,6 +1403,34 @@ def answer_customer_message_from_knowledge(
     return None
 
 
+def _silent_recency_phrases(msgs: list[dict[str, Any]], now_dt: datetime | None = None) -> tuple[str, str]:
+    """Return natural Vietnamese time hints ('vừa rồi' vs 'hôm qua') based on real silence duration."""
+    vn_tz = timezone(timedelta(hours=7))
+    cur = (now_dt or datetime.now(timezone.utc))
+    if cur.tzinfo is None:
+        cur = cur.replace(tzinfo=timezone.utc)
+    cur_vn = cur.astimezone(vn_tz)
+
+    cust_ts = ""
+    for m in reversed(msgs or []):
+        if m.get("sender_role") == "customer" and str(m.get("created_time") or "").strip():
+            cust_ts = str(m.get("created_time") or "").strip()
+            break
+    if not cust_ts:
+        return "vừa rồi", "cùng ngày / vừa mới tư vấn (không dùng từ 'hôm qua')"
+    try:
+        dt = datetime.fromisoformat(cust_ts.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        dt_vn = dt.astimezone(vn_tz)
+        age_hours = max(0.0, (cur - dt).total_seconds() / 3600.0)
+        if dt_vn.date() == cur_vn.date() or age_hours < 10.0:
+            return "vừa rồi", "cùng ngày / mới tư vấn cách đây vài giờ (không dùng từ 'hôm qua')"
+    except ValueError:
+        return "vừa rồi", "vừa mới tư vấn"
+    return "hôm qua", "từ hôm qua (cách đây >10 giờ)"
+
+
 def craft_silent_followup_message(
     conv: dict[str, Any],
     *,
@@ -1410,6 +1438,7 @@ def craft_silent_followup_message(
     knowledge_dir: Path | None = None,
     index_path: Path | None = None,
     use_llm: bool = True,
+    now_dt: datetime | None = None,
 ) -> dict[str, Any]:
     """Craft a gentle, context-aware 24h follow-up nudge isolated to the conversation's Project & Model."""
     from ads_core.project_router import resolve_page_route
@@ -1429,6 +1458,7 @@ def craft_silent_followup_message(
     last_cust_txt = str(cust_msgs[-1].get("text") or "").strip() if cust_msgs else ""
     brand_self, cust_addr = _infer_customer_pronouns(msgs, last_cust_txt, tp)
     history_snippet = _format_history_snippet(msgs, limit=6)
+    recency_word, recency_hint = _silent_recency_phrases(msgs, now_dt=now_dt)
     customer_name = str(conv.get("customer_name") or "").strip()
     md_text = str(knowledge.get("markdown") or "")
     if not md_text and pid:
@@ -1441,7 +1471,7 @@ def craft_silent_followup_message(
 
     if use_llm and history_snippet:
         llm_prompt = (
-            f"Bạn là nhân viên CSKH của dự án ({model_kind}) đang nhắn nhắc lại nhẹ nhàng trong khung 24h cho khách im lặng.\n"
+            f"Bạn là nhân viên CSKH của dự án ({model_kind}) đang nhắn nhắc lại nhẹ nhàng trong khung 24h cho khách im lặng ({recency_hint}).\n"
             f"- Xưng hô BẮT BUỘC: tự xưng `{brand_self}`, gọi khách `{cust_addr}`"
             + (f" (tên khách: {customer_name}).\n" if customer_name else ".\n")
             + "Yêu cầu:\n"
@@ -1466,17 +1496,17 @@ def craft_silent_followup_message(
     topic_label = _topic_display_name(primary).split("/")[0].strip().lower()
     if model_kind == "PIXEL_ECOM":
         nudge = (
-            f"Dạ {cust_addr} ơi, không biết mẫu mình hỏi hôm qua {cust_addr} còn cần {brand_self} check thêm size hay màu nào không ạ? "
+            f"Dạ {cust_addr} ơi, không biết mẫu mình hỏi {recency_word} {cust_addr} còn cần {brand_self} check thêm size hay màu nào không ạ? "
             f"Nhắn {brand_self} giữ mẫu trước kẻo hết size nha!"
         )
     elif model_kind == "HYBRID":
         nudge = (
-            f"Dạ {cust_addr} ơi, sản phẩm mình quan tâm hôm qua không biết {cust_addr} còn cần {brand_self} tư vấn thêm cách dùng hay kiểm tra đặt giao tận nơi không ạ?"
+            f"Dạ {cust_addr} ơi, sản phẩm mình quan tâm {recency_word} không biết {cust_addr} còn cần {brand_self} tư vấn thêm cách dùng hay kiểm tra đặt giao tận nơi không ạ?"
         )
     elif conv.get("asked_price") or str(conv.get("quality_stage") or "") == "PRICE_ONLY_OR_DROP":
         focus = f" gói {topic_label}" if primary not in {"general", "pricing"} else ""
         nudge = (
-            f"Dạ {cust_addr} ơi, không biết{focus} {brand_self} báo hôm qua mình còn băn khoăn chỗ nào không ạ? "
+            f"Dạ {cust_addr} ơi, không biết{focus} {brand_self} báo {recency_word} mình còn băn khoăn chỗ nào không ạ? "
             f"Nay hoặc mai {cust_addr} tiện cứ {sales_profile['closing_cta']} trước cho yên tâm nha!"
         )
     else:
