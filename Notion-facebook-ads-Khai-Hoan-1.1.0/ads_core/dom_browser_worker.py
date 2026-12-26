@@ -267,14 +267,80 @@ def open_dom_login_session(
 
 def _build_inbox_url(thread_url: str = "", page_id: str = "", conv_id: str = "") -> str:
     raw = str(thread_url or "").strip()
+    if raw and "business.facebook.com" in raw.lower():
+        return raw
+    if page_id:
+        return f"https://business.facebook.com/latest/inbox/messenger?asset_id={page_id}"
     if raw:
         return raw
-    tid = re.sub(r"^t_", "", str(conv_id or "").strip())
-    if page_id and tid:
-        return f"https://www.facebook.com/{page_id}/inbox/{tid}/?section=messages"
-    if page_id:
-        return f"https://business.facebook.com/latest/inbox/all?asset_id={page_id}"
-    return "https://business.facebook.com/latest/inbox/all"
+    return "https://business.facebook.com/latest/inbox/messenger"
+
+
+def _normalize_dom_name(value: str) -> str:
+    return " ".join(str(value or "").strip().lower().split())
+
+
+def _read_active_pane_headings(page: Any) -> list[str]:
+    """Read visible heading texts ONLY from the active center/right thread panes (x >= 440), never the left sidebar."""
+    raw = page.evaluate(
+        """() => {
+            const splitHeadings = [];
+            const allHeadings = [];
+            document.querySelectorAll('h1, h2, h3, [role="heading"]').forEach(el => {
+                const r = el.getBoundingClientRect();
+                const t = (el.innerText || '').trim().replace(/\\s+/g, ' ');
+                if (!t || r.width <= 0 || r.height <= 0) return;
+                allHeadings.push(t);
+                if (r.x >= 440 && r.y < 260) {
+                    splitHeadings.push(t);
+                }
+            });
+            return splitHeadings.length ? splitHeadings : allHeadings;
+        }"""
+    )
+    return [str(x).strip() for x in (raw or []) if str(x).strip()]
+
+
+def _active_thread_matches(page: Any, expected_customer_name: str) -> bool:
+    exp_name = _normalize_dom_name(expected_customer_name)
+    if not exp_name:
+        return True
+    headings = _read_active_pane_headings(page)
+    return any(_normalize_dom_name(h) == exp_name or exp_name in _normalize_dom_name(h) for h in headings)
+
+
+def _select_thread_in_sidebar(page: Any, expected_customer_name: str, *, max_scrolls: int = 10) -> bool:
+    """Locate and click exact customer name in the Business Suite left thread list (x < 440)."""
+    exp_name = _normalize_dom_name(expected_customer_name)
+    if not exp_name:
+        return True
+    for step in range(max(1, int(max_scrolls))):
+        hit = page.evaluate(
+            """(targetLow) => {
+                const nodes = document.querySelectorAll('span, div, a, strong');
+                for (const el of nodes) {
+                    if (el.children.length > 0) continue;
+                    const t = (el.innerText || '').trim().toLowerCase().replace(/\\s+/g, ' ');
+                    if (!t || t !== targetLow) continue;
+                    const r = el.getBoundingClientRect();
+                    if (r.width > 0 && r.height > 0 && r.x >= 70 && r.x < 440 && r.y >= 220 && r.y < 850) {
+                        return {x: r.x + r.width / 2, y: r.y + r.height / 2};
+                    }
+                }
+                return null;
+            }""",
+            exp_name,
+        )
+        if isinstance(hit, dict) and hit.get("x") and hit.get("y"):
+            page.mouse.click(float(hit["x"]), float(hit["y"]))
+            page.wait_for_timeout(2200)
+            if _active_thread_matches(page, expected_customer_name):
+                return True
+        if step < max_scrolls - 1:
+            page.mouse.move(250, 500)
+            page.mouse.wheel(0, 520)
+            page.wait_for_timeout(850)
+    return False
 
 
 def send_messenger_reply_via_dom(
@@ -321,20 +387,22 @@ def send_messenger_reply_via_dom(
         ).last
         composer.wait_for(state="visible", timeout=15000)
 
-        # Optional customer name verification against visible heading/thread pane
-        exp_name = " ".join(str(expected_customer_name or "").strip().lower().split())
+        # Strict active-pane customer verification (never match the left thread list sidebar!)
+        exp_name = _normalize_dom_name(expected_customer_name)
         if exp_name:
-            try:
-                body_low = " ".join(str(page.locator("body").inner_text(timeout=4000) or "").lower().split())
-                if exp_name not in body_low:
-                    raise DomWorkerError(
-                        f"Không xác nhận được đúng hội thoại của '{expected_customer_name}' trên DOM.",
-                        code="DOM_THREAD_MISMATCH",
-                    )
-            except DomWorkerError:
-                raise
-            except Exception:
-                pass
+            if not _active_thread_matches(page, expected_customer_name):
+                _select_thread_in_sidebar(page, expected_customer_name, max_scrolls=10)
+            if not _active_thread_matches(page, expected_customer_name):
+                active_heads = _read_active_pane_headings(page)
+                raise DomWorkerError(
+                    f"Không mở đúng hội thoại của '{expected_customer_name}' trên DOM (đang mở: {', '.join(active_heads[:3]) or 'không rõ'}). Đã hủy gửi để tránh gửi nhầm khách.",
+                    code="DOM_THREAD_MISMATCH",
+                )
+            # Re-resolve composer inside the newly opened thread pane
+            composer = page.locator(
+                'div[role="textbox"][contenteditable="true"], textarea[placeholder*="Trả lời"], textarea[placeholder*="Reply"], div[contenteditable="true"][aria-label]'
+            ).last
+            composer.wait_for(state="visible", timeout=10000)
 
         composer.click()
         # Normalize single newlines inside reply to avoid premature Enter submit
@@ -344,16 +412,43 @@ def send_messenger_reply_via_dom(
         page.keyboard.press("Enter")
         page.wait_for_timeout(2200)
 
-        # Verify sent snippet appears in the thread DOM
+        # Verify sent snippet appears in the active center chat pane (not left sidebar!)
         snippet = clean_txt[:28].lower()
-        body_after = " ".join(str(page.locator("body").inner_text(timeout=4000) or "").lower().split())
+
+        def _active_chat_text_low() -> str:
+            try:
+                txt_val = page.evaluate(
+                    """() => {
+                        const main = document.querySelector('div[role="main"]');
+                        const box = main ? main.getBoundingClientRect() : null;
+                        if (box && box.width > 500) {
+                            // Collect text from message area x >= 440 to exclude left thread sidebar
+                            const parts = [];
+                            const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                            let n;
+                            while ((n = w.nextNode())) {
+                                const v = (n.nodeValue || '').trim();
+                                if (!v || !n.parentElement) continue;
+                                const r = n.parentElement.getBoundingClientRect();
+                                if (r.width > 0 && r.x >= 440 && r.x < 1050) parts.push(v);
+                            }
+                            if (parts.length) return parts.join(' ');
+                        }
+                        return document.body ? (document.body.innerText || '') : '';
+                    }"""
+                )
+                return " ".join(str(txt_val or "").lower().split())
+            except Exception:
+                return ""
+
+        body_after = _active_chat_text_low()
         if snippet and snippet not in body_after:
             # Retry clicking explicit Send button if Enter inserted newline instead of sending
             send_btn = page.locator('[aria-label*="Gửi"], [aria-label*="Send"], button:has-text("Gửi"), button:has-text("Send")').last
             if send_btn.count() > 0 and send_btn.is_visible():
                 send_btn.click()
                 page.wait_for_timeout(2000)
-                body_after = " ".join(str(page.locator("body").inner_text(timeout=4000) or "").lower().split())
+                body_after = _active_chat_text_low()
 
         if snippet and snippet not in body_after:
             raise DomWorkerError("Đã gõ nội dung nhưng chưa thấy tin nhắn xuất hiện trong luồng chat DOM.", code="DOM_SEND_UNCONFIRMED")

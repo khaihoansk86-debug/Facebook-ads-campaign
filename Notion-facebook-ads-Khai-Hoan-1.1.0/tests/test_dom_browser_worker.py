@@ -134,6 +134,80 @@ class DomBrowserWorkerAndFallbackTests(unittest.TestCase):
             self.assertFalse(st["needs_login"])
             self.assertEqual(st["sent_count"], 4)
 
+    def test_dom_worker_url_routing_and_strict_thread_mismatch_abort(self):
+        self.assertEqual(
+            dbw._build_inbox_url(
+                thread_url="https://www.facebook.com/492651163923601/inbox/1586934594495247/?section=messages",
+                page_id="492651163923601",
+                conv_id="t_1347603236499721",
+            ),
+            "https://business.facebook.com/latest/inbox/messenger?asset_id=492651163923601",
+        )
+
+        class FakeComposer:
+            def __init__(self) -> None:
+                self.clicks = 0
+                self.filled: list[str] = []
+
+            @property
+            def last(self):
+                return self
+
+            def wait_for(self, **kwargs):
+                return None
+
+            def click(self):
+                self.clicks += 1
+
+            def fill(self, val: str):
+                self.filled.append(val)
+
+        class FakeKeyboard:
+            def __init__(self) -> None:
+                self.pressed: list[str] = []
+
+            def press(self, key: str):
+                self.pressed.append(key)
+
+        class FakePage:
+            def __init__(self) -> None:
+                self.url = "https://business.facebook.com/latest/inbox/messenger?asset_id=492651163923601"
+                self.composer = FakeComposer()
+                self.keyboard = FakeKeyboard()
+
+            def goto(self, url: str, **kwargs):
+                return None
+
+            def wait_for_timeout(self, ms: int):
+                return None
+
+            def locator(self, sel: str):
+                return self.composer
+
+        fake_page = FakePage()
+
+        def _run_ctx(fn, **kwargs):
+            return fn(fake_page)
+
+        with (
+            mock.patch.object(dbw, "run_with_persistent_context", side_effect=_run_ctx),
+            mock.patch.object(dbw, "_page_shows_login_form", return_value=False),
+            mock.patch.object(dbw, "_active_thread_matches", return_value=False),
+            mock.patch.object(dbw, "_select_thread_in_sidebar", return_value=False) as sel_mock,
+            mock.patch.object(dbw, "_read_active_pane_headings", return_value=["Lê Cẩm Linh"]),
+        ):
+            with self.assertRaises(dbw.DomWorkerError) as ctx:
+                dbw.send_messenger_reply_via_dom(
+                    "Tin nhắn test",
+                    page_id="492651163923601",
+                    expected_customer_name="Diệu Diệu",
+                )
+            self.assertEqual(ctx.exception.code, "DOM_THREAD_MISMATCH")
+            sel_mock.assert_called_once()
+            self.assertEqual(fake_page.composer.clicks, 0)
+            self.assertEqual(fake_page.composer.filled, [])
+            self.assertEqual(fake_page.keyboard.pressed, [])
+
 
 if __name__ == "__main__":
     unittest.main()
