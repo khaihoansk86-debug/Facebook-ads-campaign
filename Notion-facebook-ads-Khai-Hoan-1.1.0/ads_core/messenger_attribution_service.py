@@ -2067,10 +2067,11 @@ def dispatch_webhook_auto_replies(
 
 
 _CLOSING_ACK_PHRASES = frozenset({
-    "ok", "ok shop", "ok ạ", "ok c", "ok chị", "ok e", "ok em", "ok ad",
-    "đúng rồi", "dung roi", "cảm ơn", "cam on", "mình cảm ơn ạ", "cảm ơn ạ",
-    "cảm ơn shop", "cảm ơn chị", "cảm ơn ad", "dạ đỡ rồi", "dạ đỡ rồi c",
-    "da cam on", "vâng ạ", "dạ", "dạ vâng", "dạ ok",
+    "ok", "ok shop", "ok ạ", "ok a", "ok c", "ok chị", "ok e", "ok em", "ok ad", "ok b", "ok bạn",
+    "đúng rồi", "dung roi", "cảm ơn", "cam on", "cám ơn", "mình cảm ơn ạ", "cảm ơn ạ", "cám ơn ạ",
+    "cảm ơn shop", "cám ơn shop", "cảm ơn chị", "cám ơn chị", "cảm ơn ad", "dạ đỡ rồi", "dạ đỡ rồi c",
+    "da cam on", "vâng ạ", "vâng", "dạ", "dạ vâng", "dạ ok", "dạ rồi", "da roi", "được rồi", "rồi ạ",
+    "e kb r", "e kb r á", "em kết bạn rồi", "em kb rồi", "kb rồi ạ", "e ck r", "đã ck",
 })
 
 _SPECIALIST_ESCALATION_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
@@ -2088,8 +2089,8 @@ def _is_closing_ack_message(text: str) -> bool:
         return False
     if norm in _CLOSING_ACK_PHRASES:
         return True
-    if len(norm) <= 40 and "?" not in norm and not any(k in norm for k in ("giá", "bao nhiêu", "bn", "đặt lịch", "dat lich")):
-        if any(p in norm for p in ("cảm ơn", "cam on", "thank")):
+    if len(norm) <= 55 and "?" not in norm:
+        if any(p in norm for p in ("cảm ơn", "cám ơn", "cam on", "thank", "đặt lịch sau", "dat lich sau", "hẹn sau", "có gì m đặt", "có gì em đặt", "kb r ", "kb rồi", "kết bạn rồi")):
             return True
     return False
 
@@ -2254,12 +2255,13 @@ def auto_reply_pending_inbox(
                 index_path=knowledge_index_path,
                 scripts_path=s_path,
             )
-            reply_txt = str((kb_ans or {}).get("reply_text") or flow_info.get("suggested_staff_reply") or "").strip()
+            reply_txt = str((kb_ans or {}).get("reply_text") or "").strip()
             if not reply_txt:
-                esc_fb = "Câu hỏi ngoài kịch bản & file kiến thức — cần nhân viên tư vấn"
+                esc_fb = "AI nhường nhân viên / ngoài kịch bản chuẩn — xem nháp gợi ý"
+                draft_txt = str(flow_info.get("suggested_staff_reply") or "").strip()
                 if conv.get("escalation_reason") != esc_fb:
                     pg_dirty[cid] = esc_fb
-                pg_escalated.append({
+                esc_item = {
                     "conv_id": cid,
                     "customer_name": conv.get("customer_name") or psid,
                     "page_id": page_id,
@@ -2268,9 +2270,12 @@ def auto_reply_pending_inbox(
                     "flow_label": flow_info["flow_label"],
                     "reason": esc_fb,
                     "text": last_text[:160],
-                    "suggested_reply": "",
+                    "suggested_reply": draft_txt,
                     "wait_minutes": wait_mins,
-                })
+                }
+                pg_escalated.append(esc_item)
+                if draft_txt:
+                    pg_drafts.append(esc_item)
                 continue
 
             msg_fp = str(last_msg.get("mid") or last_msg.get("created_time") or len(msgs))

@@ -153,7 +153,12 @@ def _call_gemini_text(prompt: str, *, json_mode: bool = False) -> str:
     api_key = str(os.environ.get("AI_API_KEY") or os.environ.get("GEMINI_API_KEY") or "").strip()
     if not api_key or api_key == "your_openai_or_gemini_key_here":
         return ""
-    candidates = list(dict.fromkeys([_resolve_gemini_model(), "gemini-3-flash-preview", "gemini-3.5-flash-lite"]))
+    candidates = list(dict.fromkeys([
+        _resolve_gemini_model(),
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-flash-lite-latest",
+    ]))
     gen_cfg: dict[str, Any] = {"temperature": 0.25}
     if json_mode:
         gen_cfg["responseMimeType"] = "application/json"
@@ -165,7 +170,7 @@ def _call_gemini_text(prompt: str, *, json_mode: bool = False) -> str:
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
         try:
             req = Request(endpoint, data=body, headers={"Content-Type": "application/json"}, method="POST")
-            with urlopen(req, timeout=18) as resp:
+            with urlopen(req, timeout=14) as resp:
                 raw = json.loads(resp.read().decode("utf-8", errors="replace"))
             parts = (raw.get("candidates", [{}])[0].get("content", {}) or {}).get("parts") or []
             txt = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
@@ -1242,6 +1247,32 @@ def _sanitize_brand_voice_reply(text: str, *, brand_self: str, cust_addr: str) -
     return out.strip()[:600]
 
 
+def _analyze_thread_context(history_messages: list[dict[str, Any]] | None, current_text: str) -> dict[str, bool]:
+    """Detect already-sent clinic CTAs, quoted prices, and retail-product intent so replies never sound robotic."""
+    page_blob = " ".join(
+        str(m.get("text") or "").lower()
+        for m in (history_messages or [])
+        if isinstance(m, dict) and str(m.get("sender_role") or "") == "page" and not _is_automated_page_noise(str(m.get("text") or ""))
+    )
+    cust_blob = " ".join(
+        [str(current_text or "").lower()]
+        + [
+            str(m.get("text") or "").lower()
+            for m in (history_messages or [])
+            if isinstance(m, dict) and str(m.get("sender_role") or "") == "customer"
+        ]
+    )
+    is_product = bool(
+        re.search(r"\b(?:tuýp|tuyp|lọ|lo|chai|hộp|hop|thuốc|thuoc|kem|serum|srm|sữa rửa mặt|kcn|chống nắng|bôi|viên|ship|ck)\b", f"{cust_blob} {page_blob}")
+    ) and not any(k in cust_blob for k in ("nặn mụn", "lấy nhân mụn", "peel", "soi da", "detox", "triệt", "ghé tiệm", "spa"))
+    return {
+        "already_invited_skin_check": any(k in page_blob for k in ("soi da miễn phí", "soi da", "ghé tiệm", "ghé bên")),
+        "already_quoted_price": bool(_PRICE_AMOUNT_RE.search(page_blob)),
+        "already_gave_address": any(k in page_blob for k in ("vạn thủy tú", "lạc đạo", "phan thiết", "địa chỉ")),
+        "is_product_inquiry": is_product,
+    }
+
+
 def answer_customer_message_from_knowledge(
     customer_text: str,
     *,
@@ -1316,21 +1347,31 @@ def answer_customer_message_from_knowledge(
     topic_faq = knowledge.get("topic_faq") or {}
     brand_self, cust_addr = _infer_customer_pronouns(history_messages, text, knowledge.get("tone_profile"))
     closing_stage, stage_goal = _detect_closing_stage(history_messages, text, payload_str, sales_profile=sales_profile)
+    ctx_flags = _analyze_thread_context(history_messages, text)
 
     if md_text and text:
         resolved_ad_name = str(ad_name or (ad_rule or {}).get("ad_name") or "").strip()
+        extra_guardrails: list[str] = []
+        if ctx_flags["already_invited_skin_check"]:
+            extra_guardrails.append("Page ở trên ĐÃ mời khách ghé soi da miễn phí rồi -> KHÔNG lặp lại câu 'soi da miễn phí' lần nữa.")
+        if ctx_flags["is_product_inquiry"]:
+            extra_guardrails.append("Khách đang hỏi mua SẢN PHẨM/TUÝP THUỐC LẺ -> trả lời đúng về sản phẩm/giá/giao hàng, KHÔNG mời ghé spa soi da miễn phí.")
+        if any(k in text.lower() for k in ("giá", "gia", "bao nhiêu", "bao nhieu", "bn", "sao ạ", "sao a")):
+            extra_guardrails.append("Khách đang hỏi GIÁ -> PHẢI báo thẳng khoảng giá thật trong FILE KIẾN THỨC ngay ở câu đầu, KHÔNG né câu hỏi giá.")
+        guardrail_block = ("\n" + "\n".join(f"- Lưu ý bối cảnh: {g}" for g in extra_guardrails)) if extra_guardrails else ""
+
         llm_prompt = (
             "Bạn là nhân viên tư vấn kỳ cựu đang nhắn trực tiếp với khách trên Fanpage Messenger.\n"
-            f"- Xưng hô BẮT BUỘC cho lượt này: tự xưng `{brand_self}`, gọi khách `{cust_addr}`"
-            + (f" (tên khách: {customer_name}).\n" if customer_name else ".\n")
+            f"- Xưng hô BẮT BUỘC cho lượt này: tự xưng `{brand_self}`, gọi khách `{cust_addr}`.\n"
             + (f"- Khách đến từ bài Ads: {resolved_ad_name}\n" if resolved_ad_name else "")
             + f"- Giai đoạn chốt hiện tại: `{closing_stage}` -> Mục tiêu lượt này: {stage_goal}\n"
             "Quy tắc viết như NGƯỜI THẬT:\n"
-            "1) Chỉ viết 1–2 câu ngắn gọn tự nhiên (~60–170 ký tự), có 'dạ / ạ / nha' đúng chất nói chuyện miền Nam, KHÔNG viết văn AI hoa mỹ, KHÔNG dùng 'quý khách / chúng tôi / gửi thông tin liệu trình... để bạn xem nhanh'.\n"
-            f"2) Nhất quán tuyệt đối đúng 1 cặp xưng hô: tự xưng `{brand_self}`, gọi khách `{cust_addr}` trong toàn bộ câu (nếu xin SĐT thì viết đúng chiều kiểu 'Cho {brand_self} xin SĐT nha', tuyệt đối không viết ngược như 'Em gửi chị xin SĐT').\n"
-            "3) Đọc kỹ LỊCH SỬ CHAT để trả lời nối mạch và KHÔNG lặp lại giá/thông tin Page đã nhắn ở trên.\n"
-            "4) Chỉ dùng đúng giá & dịch vụ có trong FILE KIẾN THỨC DỰ ÁN; nếu khách hỏi thuốc uống/sản phẩm lẻ/hạn sử dụng (date)/tồn kho/ảnh gửi kèm chưa rõ thì trả confident=false để đẩy nhân viên.\n"
-            'Trả về đúng JSON: {"reply": "...", "confident": true/false, "stage": "'
+            "1) Chỉ viết 1–2 câu ngắn gọn tự nhiên (~50–150 ký tự), có 'dạ / ạ / nha' đúng chất nói chuyện miền Nam, KHÔNG viết văn AI hoa mỹ, KHÔNG dùng 'quý khách / chúng tôi / gửi thông tin liệu trình... để bạn xem nhanh'.\n"
+            f"2) TUYỆT ĐỐI KHÔNG gắn tên Facebook đầy đủ của khách vào câu (cấm viết kiểu 'nha Phạm Thi ơi', 'nghen Thanh Thúy'); chỉ xưng `{brand_self}` và gọi `{cust_addr}` nhất quán đúng 1 cặp.\n"
+            "3) Đọc kỹ LỊCH SỬ HỘI THOẠI để nối đúng mạch đang nói; những gì Page ĐÃ nhắn trước đó (giá đã báo, lời mời soi da, địa chỉ) KHÔNG lặp lại máy móc.\n"
+            "4) Chỉ dùng đúng giá & dịch vụ có trong FILE KIẾN THỨC DỰ ÁN. Nếu tin mới chỉ là khách xác nhận xong/kết bạn Zalo/hẹn để sau/cảm ơn (ví dụ 'e kb r á', 'ok shop', 'có gì đặt sau') thì trả về skip_reply=true, confident=false. Nếu khách hỏi thuốc uống/date/tồn kho/ảnh chưa rõ thì trả confident=false để đẩy nhân viên."
+            + guardrail_block
+            + '\nTrả về đúng JSON: {"reply": "...", "confident": true/false, "skip_reply": false, "stage": "'
             + closing_stage
             + '"}.\n\n'
             f"=== FILE KIẾN THỨC DỰ ÁN ===\n{md_text[:3600]}\n\n"
@@ -1341,6 +1382,8 @@ def answer_customer_message_from_knowledge(
         if llm_reply:
             try:
                 parsed = json.loads(llm_reply)
+                if parsed.get("skip_reply") or parsed.get("confident") is False:
+                    return None
                 if parsed.get("confident") and str(parsed.get("reply") or "").strip():
                     return {
                         "reply_text": _sanitize_brand_voice_reply(parsed["reply"], brand_self=brand_self, cust_addr=cust_addr),
@@ -1349,8 +1392,6 @@ def answer_customer_message_from_knowledge(
                         "project_id": pid,
                         "source": "gemini_project_knowledge",
                     }
-                if parsed.get("confident") is False:
-                    return None
             except (json.JSONDecodeError, TypeError):
                 pass
 
@@ -1459,7 +1500,7 @@ def craft_silent_followup_message(
     brand_self, cust_addr = _infer_customer_pronouns(msgs, last_cust_txt, tp)
     history_snippet = _format_history_snippet(msgs, limit=6)
     recency_word, recency_hint = _silent_recency_phrases(msgs, now_dt=now_dt)
-    customer_name = str(conv.get("customer_name") or "").strip()
+    ctx_flags = _analyze_thread_context(msgs, last_cust_txt)
     md_text = str(knowledge.get("markdown") or "")
     if not md_text and pid:
         md_file = _resolve_knowledge_dir(knowledge_dir) / f"{pid}.md"
@@ -1470,14 +1511,23 @@ def craft_silent_followup_message(
                 md_text = ""
 
     if use_llm and history_snippet:
+        product_rule = (
+            "Khách đang hỏi MUA SẢN PHẨM/TUÝP THUỐC -> hỏi nhẹ xem có cần đặt giao hoặc tư vấn thêm cách dùng không, TUYỆT ĐỐI KHÔNG mời ghé spa soi da."
+            if ctx_flags["is_product_inquiry"]
+            else (
+                "Page đã mời soi da trước đó rồi -> KHÔNG lặp lại cụm 'soi da miễn phí', chỉ hỏi nhẹ khách còn lăn tăn gì về gói vừa báo hoặc cần giữ khung giờ không."
+                if ctx_flags["already_invited_skin_check"]
+                else f"Dẫn nhẹ tự nhiên về: {sales_profile['closing_cta']}."
+            )
+        )
         llm_prompt = (
             f"Bạn là nhân viên CSKH của dự án ({model_kind}) đang nhắn nhắc lại nhẹ nhàng trong khung 24h cho khách im lặng ({recency_hint}).\n"
-            f"- Xưng hô BẮT BUỘC: tự xưng `{brand_self}`, gọi khách `{cust_addr}`"
-            + (f" (tên khách: {customer_name}).\n" if customer_name else ".\n")
-            + "Yêu cầu:\n"
-            "1) Chỉ 1–2 câu ngắn tự nhiên (~60–150 ký tự), không hối thúc thô, không bịa khuyến mãi ngoài FILE KIẾN THỨC.\n"
-            f"2) Bám sát đúng dịch vụ/sản phẩm khách hỏi ở lịch sử chat và dẫn nhẹ về hướng: {sales_profile['closing_cta']}.\n"
-            'Trả về đúng JSON: {"nudge": "..."}.\n\n'
+            f"- Xưng hô BẮT BUỘC: tự xưng `{brand_self}`, gọi khách `{cust_addr}`.\n"
+            "Yêu cầu:\n"
+            "1) Chỉ 1–2 câu ngắn tự nhiên (~50–140 ký tự), không hối thúc thô, không bịa khuyến mãi ngoài FILE KIẾN THỨC, KHÔNG gọi tên Facebook đầy đủ của khách cuối câu.\n"
+            f"2) {product_rule}\n"
+            "3) Nếu khách đã chốt xong / đã kết bạn Zalo / bảo để đặt sau / cảm ơn kết thúc -> đặt should_send=false để không làm phiền.\n"
+            'Trả về đúng JSON: {"nudge": "...", "should_send": true/false}.\n\n'
             f"=== FILE KIẾN THỨC ===\n{md_text[:2200]}\n\n"
             f"=== LỊCH SỬ CHAT ===\n{history_snippet}"
         )
@@ -1485,9 +1535,11 @@ def craft_silent_followup_message(
         if raw:
             try:
                 parsed = json.loads(raw)
+                if parsed.get("should_send") is False:
+                    return {"nudge_text": "", "source": "gemini_silent_skip", "project_id": pid}
                 nudge = str(parsed.get("nudge") or "").strip()
                 if nudge:
-                    return {"nudge_text": nudge[:320], "source": "gemini_silent_followup", "project_id": pid}
+                    return {"nudge_text": _sanitize_brand_voice_reply(nudge, brand_self=brand_self, cust_addr=cust_addr)[:320], "source": "gemini_silent_followup", "project_id": pid}
             except (json.JSONDecodeError, TypeError):
                 pass
 
@@ -1499,19 +1551,23 @@ def craft_silent_followup_message(
             f"Dạ {cust_addr} ơi, không biết mẫu mình hỏi {recency_word} {cust_addr} còn cần {brand_self} check thêm size hay màu nào không ạ? "
             f"Nhắn {brand_self} giữ mẫu trước kẻo hết size nha!"
         )
-    elif model_kind == "HYBRID":
+    elif model_kind == "HYBRID" or ctx_flags["is_product_inquiry"]:
         nudge = (
-            f"Dạ {cust_addr} ơi, sản phẩm mình quan tâm {recency_word} không biết {cust_addr} còn cần {brand_self} tư vấn thêm cách dùng hay kiểm tra đặt giao tận nơi không ạ?"
+            f"Dạ {cust_addr} ơi, sản phẩm mình quan tâm {recency_word} không biết {cust_addr} còn cần {brand_self} hỗ trợ thêm cách dùng hay đặt giao tận nơi không ạ?"
         )
     elif conv.get("asked_price") or str(conv.get("quality_stage") or "") == "PRICE_ONLY_OR_DROP":
         focus = f" gói {topic_label}" if primary not in {"general", "pricing"} else ""
-        nudge = (
-            f"Dạ {cust_addr} ơi, không biết{focus} {brand_self} báo {recency_word} mình còn băn khoăn chỗ nào không ạ? "
-            f"Nay hoặc mai {cust_addr} tiện cứ {sales_profile['closing_cta']} trước cho yên tâm nha!"
-        )
+        if ctx_flags["already_invited_skin_check"]:
+            nudge = f"Dạ {cust_addr} ơi, không biết{focus} {brand_self} báo {recency_word} mình còn lăn tăn chỗ nào cần tư vấn thêm không ạ?"
+        else:
+            nudge = (
+                f"Dạ {cust_addr} ơi, không biết{focus} {brand_self} báo {recency_word} mình còn băn khoăn chỗ nào không ạ? "
+                f"Nay hoặc mai {cust_addr} tiện cứ {sales_profile['closing_cta']} trước cho yên tâm nha!"
+            )
     else:
         nudge = (
-            f"Dạ {cust_addr} ơi, {brand_self} vẫn hỗ trợ {sales_profile['closing_cta']} ({sales_profile['trust_anchor']}) đó ạ. "
-            f"Không biết tuần này {cust_addr} tiện khung nào để {brand_self} {sales_profile['booking_noun']} nha?"
+            f"Dạ {cust_addr} ơi, không biết tuần này {cust_addr} tiện khung nào để {brand_self} {sales_profile['booking_noun']} cho mình nha?"
+            if ctx_flags["already_invited_skin_check"]
+            else f"Dạ {cust_addr} ơi, {brand_self} vẫn hỗ trợ {sales_profile['closing_cta']} ({sales_profile['trust_anchor']}) đó ạ. Không biết tuần này {cust_addr} tiện khung nào để {brand_self} {sales_profile['booking_noun']} nha?"
         )
     return {"nudge_text": nudge[:320], "source": "rule_silent_followup", "project_id": pid}

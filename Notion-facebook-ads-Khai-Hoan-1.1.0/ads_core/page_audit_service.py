@@ -167,8 +167,8 @@ def ingest_page_scan(
 
 def _resolve_gemini_model() -> str:
     configured = str(os.environ.get("GEMINI_MODEL") or os.environ.get("AI_MODEL") or "").strip()
-    if configured in {"", "gemini-flash-latest", "gemini-2.0-flash", "gemini-3.6-flash"}:
-        return "gemini-3-flash-preview"
+    if configured in {"", "gemini-flash-latest", "gemini-2.0-flash", "gemini-3-flash-preview", "gemini-3.6-flash"}:
+        return "gemini-3.1-flash-lite"
     return configured
 
 

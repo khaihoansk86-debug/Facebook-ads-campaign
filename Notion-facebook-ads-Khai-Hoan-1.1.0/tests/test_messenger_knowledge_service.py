@@ -406,6 +406,61 @@ class MessengerKnowledgeServiceTests(unittest.TestCase):
             self.assertIn("123 Lê Lợi, Quận 1", dental_stage4["reply_text"])
             self.assertNotIn("Vạn Thủy Tú", dental_stage4["reply_text"])
 
+    def test_anti_cringe_context_closing_ack_and_model_default(self):
+        from ads_core import page_audit_service
+
+        self.assertEqual(page_audit_service._resolve_gemini_model(), "gemini-3.1-flash-lite")
+        self.assertTrue(messenger_attribution_service._is_closing_ack_message("Cám ơn shop có gì m đặt lịch sau"))
+        self.assertTrue(messenger_attribution_service._is_closing_ack_message("E kb r á"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proj_path = root / "projects.json"
+            kb_dir = root / "kb"
+            kb_idx = root / "kb_idx.json"
+            kb_dir.mkdir(parents=True, exist_ok=True)
+            proj_path.write_text(
+                json.dumps({"projects": [{"project_id": "khai-hoan-skincare", "name": "Skincare", "model": "SPA_MESSAGING", "page_ids": ["pg_1"]}]}),
+                encoding="utf-8",
+            )
+            kb_idx.write_text(json.dumps({"projects": {"khai-hoan-skincare": {"project_id": "khai-hoan-skincare"}}}), encoding="utf-8")
+
+            # Retail tube question must not suggest "soi da miễn phí"
+            nudge_tube = messenger_knowledge_service.craft_silent_followup_message(
+                {
+                    "page_id": "pg_1",
+                    "project_id": "khai-hoan-skincare",
+                    "asked_price": True,
+                    "messages": [
+                        {"sender_role": "customer", "text": "Cho e hỏi bnhiu 1 tuýp ạ", "created_time": "2026-12-26T08:09:51+00:00"},
+                        {"sender_role": "page", "text": "dạ 130k ạ", "created_time": "2026-12-26T08:10:38+00:00"},
+                    ],
+                },
+                projects_path=proj_path,
+                knowledge_dir=kb_dir,
+                index_path=kb_idx,
+                use_llm=False,
+            )
+            self.assertNotIn("soi da", nudge_tube["nudge_text"].lower())
+
+            # Already-invited skin check must not repeat "soi da miễn phí"
+            nudge_repeat = messenger_knowledge_service.craft_silent_followup_message(
+                {
+                    "page_id": "pg_1",
+                    "project_id": "khai-hoan-skincare",
+                    "asked_price": True,
+                    "messages": [
+                        {"sender_role": "customer", "text": "Giá lấy nhân mụn bao nhiêu ạ?", "created_time": "2026-12-26T09:23:43+00:00"},
+                        {"sender_role": "page", "text": "Dạ 300k đến 550k, bạn ghé tiệm soi da miễn phí nha", "created_time": "2026-12-26T09:26:57+00:00"},
+                    ],
+                },
+                projects_path=proj_path,
+                knowledge_dir=kb_dir,
+                index_path=kb_idx,
+                use_llm=False,
+            )
+            self.assertNotIn("soi da", nudge_repeat["nudge_text"].lower())
+
 
 if __name__ == "__main__":
     unittest.main()
