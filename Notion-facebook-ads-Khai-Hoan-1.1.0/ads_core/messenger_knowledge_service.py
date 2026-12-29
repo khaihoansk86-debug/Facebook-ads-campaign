@@ -53,6 +53,15 @@ _ONE_OFF_SCHEDULE_RE = re.compile(
     r"^(?:uh\s+)?(?:ok\s+)?(?:c|chị|e|em|mình|bên mình)\s+hẹn\s+(?:e|em|bạn|chị)\s+ghé",
     re.IGNORECASE,
 )
+_ONE_OFF_ORDER_OR_RECEIPT_RE = re.compile(
+    r"(?:^|\b)(?:đơn\s+của\s+(?:e|em|b|bạn|c|chị|a|anh)|cảm\s+ơn\s+(?:e|em|bạn|chị|anh)\s+đã\s+mua|"
+    r"freeship|free\s*ship|mã\s+vận\s+đơn|để\s+(?:m|mình|c|chị|e|em)\s+dặn\s+ship|"
+    r"stk\s*[:\d]|số\s+tài\s+khoản|đã\s+nhận\s+ck|bên\s+(?:c|chị|e|em)\s+đã\s+gửi\s+hàng|còn\s+hàng\s+(?:chị|anh|e|em|bạn)\s+nha)(?:\b|$)",
+    re.IGNORECASE,
+)
+_PERSONAL_VOCATIVE_RE = re.compile(
+    r"(?:^|\s)(?:nha\s+)?([A-ZÀ-Ỹ][a-zà-ỹ]{1,12}\s+[A-ZÀ-Ỹ][a-zà-ỹ]{1,12})\s+ơi\b",
+)
 
 
 def _is_automated_page_noise(text: str) -> bool:
@@ -66,9 +75,19 @@ def _is_automated_page_noise(text: str) -> bool:
     return False
 
 
-def _is_thread_specific_schedule(text: str) -> bool:
-    norm = " ".join(str(text or "").strip().lower().split())
-    return bool(_ONE_OFF_SCHEDULE_RE.search(norm))
+def _is_thread_specific_schedule(text: str, *, customer_name: str = "") -> bool:
+    raw = " ".join(str(text or "").strip().split())
+    norm = raw.lower()
+    if _ONE_OFF_SCHEDULE_RE.search(norm) or _ONE_OFF_ORDER_OR_RECEIPT_RE.search(norm):
+        return True
+    if _PERSONAL_VOCATIVE_RE.search(raw):
+        return True
+    if customer_name:
+        for part in str(customer_name).strip().split():
+            tok = part.strip().lower()
+            if len(tok) >= 3 and re.search(rf"\b{re.escape(tok)}\s+ơi\b", norm):
+                return True
+    return False
 
 
 def _resolve_knowledge_dir(knowledge_dir: Path | None = None) -> Path:
@@ -149,37 +168,66 @@ def _topic_display_name(topic: str) -> str:
     }.get(topic, topic)
 
 
+def _call_deepseek_text(prompt: str, *, json_mode: bool = False) -> str:
+    ds_key = str(os.environ.get("DEEPSEEK_API_KEY") or "").strip()
+    if not ds_key:
+        return ""
+    base = str(os.environ.get("DEEPSEEK_BASE_URL") or "https://api.deepseek.com").strip().rstrip("/")
+    model = str(os.environ.get("DEEPSEEK_MODEL") or "deepseek-chat").strip() or "deepseek-chat"
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.25,
+    }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
+    try:
+        req = Request(
+            f"{base}/v1/chat/completions",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {ds_key}"},
+            method="POST",
+        )
+        with urlopen(req, timeout=14) as resp:
+            raw = json.loads(resp.read().decode("utf-8", errors="replace"))
+        txt = str((((raw.get("choices") or [{}])[0]).get("message") or {}).get("content") or "").strip()
+        return re.sub(r"^```(?:json|markdown|md)?\s*|\s*```$", "", txt, flags=re.IGNORECASE).strip()
+    except Exception:
+        return ""
+
+
 def _call_gemini_text(prompt: str, *, json_mode: bool = False) -> str:
     api_key = str(os.environ.get("AI_API_KEY") or os.environ.get("GEMINI_API_KEY") or "").strip()
-    if not api_key or api_key == "your_openai_or_gemini_key_here":
-        return ""
-    candidates = list(dict.fromkeys([
-        _resolve_gemini_model(),
-        "gemini-3.1-flash-lite",
-        "gemini-3.5-flash-lite",
-        "gemini-flash-lite-latest",
-    ]))
-    gen_cfg: dict[str, Any] = {"temperature": 0.25}
-    if json_mode:
-        gen_cfg["responseMimeType"] = "application/json"
-    body = json.dumps(
-        {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_cfg},
-        ensure_ascii=False,
-    ).encode("utf-8")
-    for model in candidates:
-        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-        try:
-            req = Request(endpoint, data=body, headers={"Content-Type": "application/json"}, method="POST")
-            with urlopen(req, timeout=14) as resp:
-                raw = json.loads(resp.read().decode("utf-8", errors="replace"))
-            parts = (raw.get("candidates", [{}])[0].get("content", {}) or {}).get("parts") or []
-            txt = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
-            cleaned = re.sub(r"^```(?:json|markdown|md)?\s*|\s*```$", "", txt, flags=re.IGNORECASE).strip()
-            if cleaned:
-                return cleaned
-        except Exception:
-            continue
-    return ""
+    if api_key and api_key != "your_openai_or_gemini_key_here":
+        candidates = list(dict.fromkeys([
+            _resolve_gemini_model(),
+            "gemini-3-flash-preview",
+            "gemini-3.5-flash",
+            "gemini-3.1-flash-lite",
+            "gemini-3.5-flash-lite",
+            "gemini-flash-lite-latest",
+        ]))
+        gen_cfg: dict[str, Any] = {"temperature": 0.25}
+        if json_mode:
+            gen_cfg["responseMimeType"] = "application/json"
+        body = json.dumps(
+            {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_cfg},
+            ensure_ascii=False,
+        ).encode("utf-8")
+        for model in candidates:
+            endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+            try:
+                req = Request(endpoint, data=body, headers={"Content-Type": "application/json"}, method="POST")
+                with urlopen(req, timeout=14) as resp:
+                    raw = json.loads(resp.read().decode("utf-8", errors="replace"))
+                parts = (raw.get("candidates", [{}])[0].get("content", {}) or {}).get("parts") or []
+                txt = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
+                cleaned = re.sub(r"^```(?:json|markdown|md)?\s*|\s*```$", "", txt, flags=re.IGNORECASE).strip()
+                if cleaned:
+                    return cleaned
+            except Exception:
+                continue
+    return _call_deepseek_text(prompt, json_mode=json_mode)
 
 
 def extract_project_tone_and_qa(
@@ -229,7 +277,7 @@ def extract_project_tone_and_qa(
                     clean_turns.append(f"Khách: {txt[:180]}")
                 last_cust = f"{last_cust} {txt}".strip() if last_cust else txt
             elif role == "page":
-                if _is_automated_page_noise(txt):
+                if _is_automated_page_noise(txt) or _ONE_OFF_ORDER_OR_RECEIPT_RE.search(txt) or _PERSONAL_VOCATIVE_RE.search(txt):
                     continue
                 clean_turns.append(f"Page: {txt[:240]}")
                 page_texts.append(txt)
@@ -237,15 +285,16 @@ def extract_project_tone_and_qa(
                     token = f"{pm}K" if int(pm) >= 50 else pm
                     price_mentions[token] = price_mentions.get(token, 0) + 1
                 clean_cust = last_cust.strip()
+                cust_full_name = str(conv.get("customer_name") or "").strip()
                 if (
                     len(clean_cust) >= 6
                     and clean_cust.lower() not in {"dạ ạ", "dạ vâng", "ok ạ", "ok shop", "cảm ơn", "cam on"}
                     and len(txt) >= 12
-                    and not _is_thread_specific_schedule(txt)
+                    and not _is_thread_specific_schedule(txt, customer_name=cust_full_name)
                 ):
                     topics = _detect_topic_labels(f"{last_cust} {txt}", model_kind=model_kind)
                     primary_topic = topics[0]
-                    if not (primary_topic == "general" and len(clean_cust) < 10):
+                    if primary_topic != "general":
                         bucket = qa_by_topic.setdefault(primary_topic, [])
                         if len(bucket) < 3:
                             bucket.append(
@@ -311,6 +360,8 @@ def extract_project_tone_and_qa(
     # Build canonical auto-reply snippets per topic from real Page replies (fallback cleanly if none)
     topic_faq: dict[str, dict[str, str]] = {}
     for tkey, pairs in qa_by_topic.items():
+        if tkey == "general" or not pairs:
+            continue
         best = pairs[0]
         topic_faq[tkey] = {
             "label": _topic_display_name(tkey),
@@ -1444,16 +1495,26 @@ def answer_customer_message_from_knowledge(
             "project_id": pid,
             "source": "peel_prep_knowledge",
         }
-    faq_hit = topic_faq.get(primary_topic)
-    if primary_topic == "general" and "pricing" in topics and topic_faq.get("pricing"):
-        faq_hit = topic_faq.get("pricing")
-    if not faq_hit and "pricing" in topics:
-        faq_hit = topic_faq.get("pricing")
-    if faq_hit and primary_topic == "general" and "pricing" not in topics and len(str(faq_hit.get("sample_question") or "").strip()) < 6:
-        faq_hit = None
+    prior_page_turns = sum(
+        1
+        for m in (history_messages or [])[:-1]
+        if isinstance(m, dict)
+        and str(m.get("sender_role") or "") == "page"
+        and not _is_automated_page_noise(str(m.get("text") or ""))
+    )
+    allow_static_faq = (
+        not ctx_flags["is_product_inquiry"]
+        and prior_page_turns < 2
+        and (primary_topic != "general" or "pricing" in topics)
+    )
+    faq_hit = None
+    if allow_static_faq:
+        faq_hit = topic_faq.get(primary_topic) if primary_topic != "general" else None
+        if not faq_hit and "pricing" in topics:
+            faq_hit = topic_faq.get("pricing")
     if faq_hit and faq_hit.get("winning_reply"):
         cand = _sanitize_brand_voice_reply(str(faq_hit["winning_reply"]), brand_self=brand_self, cust_addr=cust_addr)
-        if cand and not _is_automated_page_noise(cand) and not _is_thread_specific_schedule(cand):
+        if cand and not _is_automated_page_noise(cand) and not _is_thread_specific_schedule(cand, customer_name=customer_name):
             return {
                 "reply_text": cand[:600],
                 "topic_key": primary_topic,

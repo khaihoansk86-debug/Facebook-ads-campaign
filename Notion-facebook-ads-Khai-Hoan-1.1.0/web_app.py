@@ -1904,6 +1904,7 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 return
             if path == "/api/meta/messenger-test-reply":
                 _require_staff_or_admin_access(self)
+                tool.load_env(ENV_PATH, override=True)
                 payload = _read_json(self)
                 q_text = str(payload.get("question") or payload.get("text") or "").strip()
                 if not q_text:
@@ -2685,6 +2686,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
+    tool.load_env(ENV_PATH, override=True)
     try:
         server = ExclusiveThreadingHTTPServer((args.host, args.port), ApiHandler)
     except OSError as exc:

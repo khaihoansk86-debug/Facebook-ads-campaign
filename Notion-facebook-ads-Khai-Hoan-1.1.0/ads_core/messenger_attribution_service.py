@@ -2266,8 +2266,23 @@ def auto_reply_pending_inbox(
                     break
                 if m_txt:
                     burst_texts.append(m_txt)
+            prev_page_ctx = ""
+            for m in reversed(msgs[:-1]):
+                if isinstance(m, dict) and str(m.get("sender_role") or "") == "page":
+                    ptxt = str(m.get("text") or "").strip()
+                    if ptxt and not _is_automated_meta_greeting(ptxt):
+                        prev_page_ctx = ptxt
+                        break
             esc_probe = " ".join(reversed(burst_texts)) or last_text
+            if prev_page_ctx and any(k in prev_page_ctx.lower() for k in ("thuốc", "uống", "viên", "toàn mặt", "bôi", "ship", "đơn")):
+                esc_probe = f"{esc_probe} {prev_page_ctx}"
             esc_reason = detect_specialist_escalation(esc_probe, has_attachment=has_att)
+            if not esc_reason and (
+                str(conv.get("manual_outcome") or "").upper() in {"BOOKED", "BOOKED_OR_PHONE"}
+                or str(conv.get("quality_stage") or "").upper() == "BOOKED_OR_PHONE"
+            ):
+                if any(k in esc_probe.lower() for k in ("hộp", "ship", "về đến", "phường", "quận", "tphcm", "lọ", "tuýp", "serum", "uống")):
+                    esc_reason = "Khách đang trao đổi giao hàng / đơn đã chốt với nhân viên"
             if esc_reason:
                 if conv.get("escalation_reason") != esc_reason:
                     pg_dirty[cid] = esc_reason

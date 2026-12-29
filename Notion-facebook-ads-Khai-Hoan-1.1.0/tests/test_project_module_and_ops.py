@@ -945,5 +945,123 @@ class ProjectModuleAndOpsTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+
+    def test_niacinamide_poison_faq_and_active_drug_thread_guards(self):
+        from ads_core import messenger_attribution_service as mas
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            pdir = base / "projects"
+            mp = base / "meta_projects.json"
+            kdir = base / "kb"
+            idx = base / "kb_idx.json"
+            sp = base / "scripts.json"
+            act = base / "act.json"
+            store = base / "inbox.json"
+
+            pms.create_or_update_project_module(
+                {
+                    "project_id": "khai-hoan-skincare",
+                    "name": "Khải Hoàn Skincare",
+                    "model": "SPA_MESSAGING",
+                    "page_ids": ["pg_sk"],
+                    "knowledge_manual_md": "# Dịch vụ\n- Peel không bong 550k-700k\n- Lấy nhân mụn 300k",
+                },
+                projects_dir=pdir,
+                knowledge_dir=kdir,
+                meta_projects_path=mp,
+                activity_store=act,
+            )
+
+            # Inbox has one-off order confirmation & customer-name vocative that must NEVER enter topic_faq
+            store.write_text(
+                json.dumps({
+                    "conversations": {
+                        "c_order": {
+                            "conv_id": "c_order",
+                            "page_id": "pg_sk",
+                            "customer_name": "Linh",
+                            "quality_stage": "BOOKED_OR_PHONE",
+                            "page_turns": 2,
+                            "updated_time": "2026-12-20T01:00:00+00:00",
+                            "messages": [
+                                {"sender_role": "customer", "text": "Dạ gửi E serum thôi nha c", "created_time": "2026-12-20T01:00:00+00:00"},
+                                {"sender_role": "page", "text": "Đơn của e 1 serum delia niacinamide  425k freeship, cảm ơn e đã mua hàng nha", "created_time": "2026-12-20T01:05:00+00:00"},
+                            ],
+                        },
+                        "c_named": {
+                            "conv_id": "c_named",
+                            "page_id": "pg_sk",
+                            "customer_name": "Tiên Trần",
+                            "quality_stage": "BOOKED_OR_PHONE",
+                            "page_turns": 2,
+                            "updated_time": "2026-12-20T02:00:00+00:00",
+                            "messages": [
+                                {"sender_role": "customer", "text": "Dạ bên mk có trống giường phục hồi ko ạ", "created_time": "2026-12-20T02:00:00+00:00"},
+                                {"sender_role": "page", "text": "Dạ bên chị đang còn giường nha Tiên Trần ơi, em ghé làm phục hồi nha", "created_time": "2026-12-20T02:05:00+00:00"},
+                            ],
+                        },
+                    }
+                }, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            syn = mks.synthesize_project_reply_knowledge(
+                "khai-hoan-skincare",
+                store_path=store,
+                projects_path=mp,
+                knowledge_dir=kdir,
+                index_path=idx,
+                activity_store=act,
+                use_llm=False,
+            )
+            tfaq = syn.get("topic_faq") or {}
+            self.assertNotIn("general", tfaq)
+            faq_blob = json.dumps(tfaq, ensure_ascii=False).lower()
+            self.assertNotIn("niacinamide", faq_blob)
+            self.assertNotIn("tiên trần", faq_blob)
+
+            # Even if LLM fails AND topic_faq has a clinic entry, ongoing multi-turn or product inquiry must return None (escalate), never leak FAQ
+            idx.write_text(
+                json.dumps({
+                    "projects": {
+                        "khai-hoan-skincare": {
+                            "project_id": "khai-hoan-skincare",
+                            "auto_knowledge_reply_enabled": True,
+                            "topic_faq": {"pricing": {"winning_reply": "E chăm sóc da hay lấy mụn e ha"}},
+                        }
+                    }
+                }, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            with (
+                mock.patch.object(pms, "DEFAULT_PROJECTS_DIR", pdir),
+                mock.patch.object(mks, "_call_gemini_text", return_value=""),
+            ):
+                ans_ongoing = mks.answer_customer_message_from_knowledge(
+                    "dạ tháng này tháng thứ4 rồi á",
+                    page_id="pg_sk",
+                    history_messages=[
+                        {"sender_role": "page", "text": "Thuốc e uống được mấy tháng rồi e ha"},
+                        {"sender_role": "customer", "text": "dạ tháng này tháng thứ4 rồi á"},
+                    ],
+                    projects_path=mp,
+                    knowledge_dir=kdir,
+                    index_path=idx,
+                    scripts_path=sp,
+                )
+                ans_box = mks.answer_customer_message_from_knowledge(
+                    "lấy mình hộp đó nha b 2 hộp",
+                    page_id="pg_sk",
+                    history_messages=[
+                        {"sender_role": "customer", "text": "lấy mình hộp đó nha b 2 hộp"},
+                    ],
+                    projects_path=mp,
+                    knowledge_dir=kdir,
+                    index_path=idx,
+                    scripts_path=sp,
+                )
+            self.assertIsNone(ans_ongoing)
+            self.assertIsNone(ans_box)
+
 if __name__ == "__main__":
     unittest.main()
