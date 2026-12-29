@@ -623,6 +623,32 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 response_headers,
             )
             return
+        if path == "/api/system/staff-link-installer":
+            lan_ip = detect_lan_ipv4() or "192.168.1.140"
+            hostname = "adsfacebook.kh"
+            ps_one = (
+                "$hp = Join-Path $env:SystemRoot 'System32\\drivers\\etc\\hosts'; "
+                "$lines = @(Get-Content -LiteralPath $hp -Encoding UTF8 -ErrorAction SilentlyContinue | "
+                "Where-Object { $_ -notmatch '(^|\\s)(adsfacebook\\.kh|ads\\.khaihoan\\.local)(\\s|$)' }); "
+                f"$lines += '{lan_ip} {hostname}'; $lines += '{lan_ip} ads.khaihoan.local'; "
+                "Set-Content -LiteralPath $hp -Value $lines -Encoding ASCII; ipconfig /flushdns | Out-Null; "
+                "foreach ($rb in @('HKLM:\\SOFTWARE\\Policies\\Google\\Chrome\\HttpAllowlist', 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge\\HttpAllowlist')) { "
+                f"New-Item -Path $rb -Force | Out-Null; New-ItemProperty -Path $rb -Name '1' -Value '{hostname}' -PropertyType String -Force | Out-Null; "
+                "New-ItemProperty -Path $rb -Name '2' -Value 'ads.khaihoan.local' -PropertyType String -Force | Out-Null; "
+                "New-ItemProperty -Path $rb -Name '3' -Value 'n8npc.local' -PropertyType String -Force | Out-Null }; "
+                "$sc = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Khai Hoan Ads Cockpit.url'; "
+                f"$body = '[InternetShortcut]' + [Environment]::NewLine + 'URL=http://{hostname}/' + [Environment]::NewLine; "
+                "Set-Content -LiteralPath $sc -Value $body -Encoding ASCII; "
+                f"Write-Host '[OK] Da co dinh http://{hostname}/ ({lan_ip}) & tao shortcut ngoai Desktop!' -ForegroundColor Green"
+            )
+            cmd_body = (
+                "@echo off\r\n"
+                "net session >nul 2>&1 || (powershell -NoProfile -Command \"Start-Process '%~f0' -Verb RunAs\" & exit /b)\r\n"
+                f"powershell -NoProfile -ExecutionPolicy Bypass -Command \"{ps_one}\"\r\n"
+                "pause\r\n"
+            )
+            self._binary_download(cmd_body.encode("ascii", errors="ignore"), "Cai_Link_KhaiHoanAds.cmd", "application/octet-stream")
+            return
         if path == "/api/system/architecture":
             tool.load_env(ENV_PATH, override=True)
             tier = _resolve_access_tier(self)

@@ -26,6 +26,33 @@ if (-not $env:KH_AUTO_SILENT_FOLLOWUP) { $env:KH_AUTO_SILENT_FOLLOWUP = "1" }
 if (-not $env:KH_DOM_REPLY_FALLBACK) { $env:KH_DOM_REPLY_FALLBACK = "1" }
 if (-not $env:KH_DOM_HEADLESS) { $env:KH_DOM_HEADLESS = "1" }
 
+# Self-heal LAN port 80 -> 8897 forwarding & Firewall (Profile Any) if running elevated
+try {
+    $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($isAdmin) {
+        $iphlp = Get-Service -Name "iphlpsvc" -ErrorAction SilentlyContinue
+        if ($iphlp -and $iphlp.StartType -ne "Automatic") {
+            Set-Service -Name "iphlpsvc" -StartupType Automatic -ErrorAction SilentlyContinue
+        }
+        if ($iphlp -and $iphlp.Status -ne "Running") {
+            Start-Service -Name "iphlpsvc" -ErrorAction SilentlyContinue
+        }
+        $pp = (& netsh interface portproxy show v4tov4 2>$null | Out-String)
+        if ($pp -notmatch "0\.0\.0\.0\s+80\s+127\.0\.0\.1\s+$Port") {
+            & netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=80 connectaddress=127.0.0.1 connectport=$Port | Out-Null
+            Write-Host "[OK] Da tu khoi phuc portproxy 0.0.0.0:80 -> 127.0.0.1:$Port" -ForegroundColor Green
+        }
+        if (-not (Get-NetFirewallRule -DisplayName "KhaiHoanAdsCockpit_LAN_80" -ErrorAction SilentlyContinue)) {
+            New-NetFirewallRule -DisplayName "KhaiHoanAdsCockpit_LAN_80" -Direction Inbound -Protocol TCP -LocalPort 80 -Profile Any -Action Allow | Out-Null
+        }
+        if (-not (Get-NetFirewallRule -DisplayName "KhaiHoanAdsCockpit_LAN_$Port" -ErrorAction SilentlyContinue)) {
+            New-NetFirewallRule -DisplayName "KhaiHoanAdsCockpit_LAN_$Port" -Direction Inbound -Protocol TCP -LocalPort $Port -Profile Any -Action Allow | Out-Null
+        }
+    }
+} catch {
+    Write-Host "[WARN] Bo qua tu sua portproxy/firewall: $($_.Exception.Message)" -ForegroundColor Yellow
+}
+
 # Cleanly replace an existing Khai Hoan Ads listener on the target port
 $listeners = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
 if ($listeners.Count -gt 0) {

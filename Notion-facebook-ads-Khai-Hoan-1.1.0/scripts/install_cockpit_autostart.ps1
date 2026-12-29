@@ -29,14 +29,18 @@ $settings = New-ScheduledTaskSettingsSet `
     -ExecutionTimeLimit ([TimeSpan]::Zero) `
     -MultipleInstances IgnoreNew
 
+$userAccount = if ($env:USERDOMAIN) { "$env:USERDOMAIN\$env:USERNAME" } else { $env:USERNAME }
+$principal = New-ScheduledTaskPrincipal -UserId $userAccount -LogonType S4U -RunLevel Highest
+
 Register-ScheduledTask `
     -TaskName $TaskName `
     -Action $action `
     -Trigger @($triggerLogon, $triggerStartup) `
+    -Principal $principal `
     -Settings $settings `
     -Description "Khai Hoan Ads Cockpit 24/24 (Watchdog + Webhook + API/DOM Auto-Reply)" `
     -Force | Out-Null
 
-Write-Host "[OK] Da dang ky Scheduled Task '$TaskName' tu khoi dong 24/24 tren Windows/Xeon." -ForegroundColor Green
+Write-Host "[OK] Da dang ky Scheduled Task '$TaskName' (S4U Highest) tu khoi dong 24/24 tren Windows/Xeon." -ForegroundColor Green
 Write-Host "Log server: $stdoutLog"
 Write-Host "De chay ngay khong can reboot: Start-ScheduledTask -TaskName '$TaskName'"

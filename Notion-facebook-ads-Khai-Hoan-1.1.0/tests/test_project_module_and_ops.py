@@ -640,6 +640,13 @@ class ProjectModuleAndOpsTests(unittest.TestCase):
                     staff_hdrs = {"Cookie": staff_cookie, "X-CSRF-Token": staff_csrf}
 
                     # Mock non-loopback IP to verify LAN Staff works cleanly on Staff routes and is blocked on Admin routes
+                    r_inst = urllib.request.Request(base_url + "/api/system/staff-link-installer", method="GET")
+                    with urllib.request.urlopen(r_inst, timeout=4) as resp_inst:
+                        self.assertEqual(resp_inst.status, 200)
+                        body_inst = resp_inst.read().decode("ascii")
+                        self.assertIn("adsfacebook.kh", body_inst)
+                        self.assertIn("HttpAllowlist", body_inst)
+
                     with patch.object(web_app, "_is_loopback_request", return_value=False):
                         st_arch, res_arch, _ = req("/api/system/architecture", headers={"Cookie": staff_cookie})
                         self.assertEqual(st_arch, 200)
