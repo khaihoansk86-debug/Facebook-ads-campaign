@@ -197,15 +197,14 @@ def _call_deepseek_text(prompt: str, *, json_mode: bool = False) -> str:
 
 
 def _call_gemini_text(prompt: str, *, json_mode: bool = False) -> str:
+    from urllib.error import HTTPError
+
     api_key = str(os.environ.get("AI_API_KEY") or os.environ.get("GEMINI_API_KEY") or "").strip()
     if api_key and api_key != "your_openai_or_gemini_key_here":
         candidates = list(dict.fromkeys([
             _resolve_gemini_model(),
             "gemini-3-flash-preview",
-            "gemini-3.5-flash",
             "gemini-3.1-flash-lite",
-            "gemini-3.5-flash-lite",
-            "gemini-flash-lite-latest",
         ]))
         gen_cfg: dict[str, Any] = {"temperature": 0.25}
         if json_mode:
@@ -218,13 +217,18 @@ def _call_gemini_text(prompt: str, *, json_mode: bool = False) -> str:
             endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
             try:
                 req = Request(endpoint, data=body, headers={"Content-Type": "application/json"}, method="POST")
-                with urlopen(req, timeout=14) as resp:
+                with urlopen(req, timeout=8) as resp:
                     raw = json.loads(resp.read().decode("utf-8", errors="replace"))
                 parts = (raw.get("candidates", [{}])[0].get("content", {}) or {}).get("parts") or []
                 txt = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
                 cleaned = re.sub(r"^```(?:json|markdown|md)?\s*|\s*```$", "", txt, flags=re.IGNORECASE).strip()
                 if cleaned:
                     return cleaned
+            except HTTPError as he:
+                # If quota exceeded (429), immediately fail over to DeepSeek instead of stalling on sibling models
+                if getattr(he, "code", None) == 429 and str(os.environ.get("DEEPSEEK_API_KEY") or "").strip():
+                    break
+                continue
             except Exception:
                 continue
     return _call_deepseek_text(prompt, json_mode=json_mode)
@@ -1229,6 +1233,16 @@ def _infer_customer_pronouns(
         return "bên em", "chị"
     if re.search(r"\banh\b", blob):
         return "bên em", "anh"
+    # Keep ongoing thread pronoun if Page already addressed customer as em/chị/anh in recent non-noise replies
+    page_recent = " ".join(
+        str(m.get("text") or "").lower()
+        for m in (history_messages or [])[-8:]
+        if isinstance(m, dict)
+        and str(m.get("sender_role") or "") == "page"
+        and not _is_automated_page_noise(str(m.get("text") or ""))
+    )
+    if re.search(r"\b(?:e|em)\b", f" {page_recent} ") and not re.search(r"\b(?:bên e|bên em)\b", page_recent.replace("bên em", " ").replace("bên e", " ")) or re.search(r"(?:gọi|cho|uống|bôi|ghé|của|nha)\s+(?:e|em)\b", page_recent):
+        return ("chị" if "nhà thuốc" not in default_self else default_self), "em"
     return default_self, default_cust
 
 
@@ -1294,20 +1308,28 @@ def _detect_closing_stage(
     )
 
 
-def _format_history_snippet(history_messages: list[dict[str, Any]] | None, *, limit: int = 8) -> str:
+def _format_history_snippet(history_messages: list[dict[str, Any]] | None, *, limit: int = 20, max_chars: int = 2800) -> str:
     lines: list[str] = []
     for m in (history_messages or [])[-limit:]:
         if not isinstance(m, dict):
             continue
         role = str(m.get("sender_role") or "")
-        txt = _mask_pii(str(m.get("text") or ""))
-        if not txt or txt.lower() == "bắt đầu":
+        raw_txt = str(m.get("text") or "")
+        txt = _mask_pii(raw_txt)
+        if not txt:
+            label = "Page" if role == "page" else "Khách"
+            lines.append(f"- {label}: [Gửi ảnh / tệp đính kèm]")
+            continue
+        if txt.lower() == "bắt đầu":
             continue
         if role == "page" and _is_automated_page_noise(txt):
             continue
         label = "Page" if role == "page" else "Khách"
-        lines.append(f"- {label}: {txt[:220]}")
-    return "\n".join(lines)
+        lines.append(f"- {label}: {txt[:260]}")
+    joined = "\n".join(lines)
+    if len(joined) > max_chars:
+        joined = "...\n" + joined[-max_chars:]
+    return joined
 
 
 def _sanitize_brand_voice_reply(text: str, *, brand_self: str, cust_addr: str) -> str:
@@ -1319,6 +1341,104 @@ def _sanitize_brand_voice_reply(text: str, *, brand_self: str, cust_addr: str) -
     out = re.sub(r"\bquý khách\b", cust_addr, out, flags=re.IGNORECASE)
     out = re.sub(r"\bbên\s+bên\b", "bên", out, flags=re.IGNORECASE)
     return out.strip()[:600]
+
+
+def _lookup_hub_products_context(
+    query_blob: str,
+    *,
+    sqlite_path: str | Path = "",
+    channels: list[str] | None = None,
+    limit: int = 4,
+) -> str:
+    """Safely look up matching real catalog products from a linked Content Hub SQLite DB (`ops_products`)."""
+    import sqlite3
+
+    raw_path = str(sqlite_path or "").strip()
+    if not raw_path:
+        return ""
+    db_file = Path(raw_path)
+    if not db_file.is_file():
+        return ""
+    stop = {"dạ", "cho", "hỏi", "bên", "mình", "shop", "chị", "nhà", "thuốc", "giá", "bao", "nhiêu", "nào", "còn", "không", "nha", "ạ", "với", "mua", "lấy", "ship", "gửi", "hàng", "loại", "này", "sản", "phẩm", "dùng", "được"}
+    tokens = [
+        t
+        for t in dict.fromkeys(re.findall(r"[0-9a-zA-ZÀ-ỹ]{3,}", str(query_blob or "").lower()))
+        if t not in stop
+    ]
+    if not tokens:
+        return ""
+    try:
+        conn = sqlite3.connect(db_file.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)
+        try:
+            cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(ops_products)").fetchall()}
+            if "name" not in cols:
+                return ""
+            where_clauses = " OR ".join("LOWER(name) LIKE ? OR LOWER(COALESCE(category,'')) LIKE ?" for _ in tokens[:6])
+            params: list[Any] = []
+            for tok in tokens[:6]:
+                like = f"%{tok}%"
+                params.extend([like, like])
+            ch_filter = ""
+            clean_ch = [str(c).strip() for c in (channels or []) if str(c).strip()]
+            if clean_ch and "channel" in cols:
+                placeholders = ",".join("?" for _ in clean_ch)
+                ch_filter = f" AND channel IN ({placeholders})"
+                params.extend(clean_ch)
+            sql = (
+                "SELECT COALESCE(ref_code,''), name, COALESCE(category,''), COALESCE(price_vnd,0), COALESCE(in_stock,1), COALESCE(short_desc,'') "
+                f"FROM ops_products WHERE ({where_clauses}){ch_filter} LIMIT 40"
+            )
+            rows = conn.execute(sql, params).fetchall()
+        finally:
+            conn.close()
+    except Exception:
+        return ""
+    if not rows:
+        return ""
+    generic_forms = {"kem", "serum", "gel", "thuốc", "viên", "sữa", "nước", "bôi", "dưỡng", "chống", "nắng", "làm", "sạch", "trị", "mụn", "tẩy", "trang", "tế", "bào"}
+    scored_rows: list[tuple[int, int, tuple[Any, ...]]] = []
+    for ref_code, pname, pcat, price_vnd, in_stock, sdesc in rows:
+        hay_name = f"{pname} {pcat}".lower()
+        score = 0
+        for tok in tokens[:8]:
+            if tok in hay_name:
+                score += 2 if tok in generic_forms else 12
+        if int(in_stock or 0) > 0:
+            score += 3
+        if score > 0:
+            scored_rows.append((-score, -int(price_vnd or 0), (ref_code, pname, price_vnd, in_stock, sdesc)))
+    scored_rows.sort(key=lambda x: (x[0], x[1]))
+    rows = [item[2] for item in scored_rows[:max(1, min(6, int(limit)))]]
+    out_lines: list[str] = []
+    for ref_code, pname, price_vnd, in_stock, sdesc in rows:
+        p_num = int(price_vnd or 0)
+        p_str = f"{p_num:,}đ" if p_num > 0 else "liên hệ báo giá"
+        stock_str = "còn hàng" if int(in_stock or 0) > 0 else "tạm hết"
+        code_tag = f"[{ref_code}] " if ref_code else ""
+        desc_bit = f" — {str(sdesc).strip()[:100]}" if str(sdesc or "").strip() else ""
+        out_lines.append(f"- {code_tag}{pname}: {p_str} ({stock_str}){desc_bit}")
+    return "\n".join(out_lines)
+
+
+def _compact_voice_examples_block(md_text: str, knowledge: dict[str, Any], *, max_chars: int = 2000) -> str:
+    """Summarize tone profile + top winning dialogues cleanly instead of slicing arbitrary prefix bytes."""
+    tp = knowledge.get("tone_profile") or {}
+    dlgs = knowledge.get("winning_dialogues") or []
+    parts: list[str] = []
+    if tp:
+        parts.append(
+            f"- Tự xưng: {tp.get('brand_self_ref', 'bên em')} | Gọi khách: {tp.get('customer_address', 'chị')} | "
+            f"Xưng hô: {tp.get('xung_ho_rules', '')}"
+        )
+    if dlgs:
+        for idx, d in enumerate(dlgs[:2], 1):
+            turns = " / ".join(str(t)[:120] for t in (d.get("turns") or [])[-5:])
+            if turns:
+                parts.append(f"- Ca mẫu {idx} ({d.get('stage', '')}): {turns}")
+    summary_txt = "\n".join(parts).strip()
+    if not summary_txt and md_text:
+        return str(md_text).strip()[:max_chars]
+    return summary_txt[:max_chars]
 
 
 def _analyze_thread_context(
@@ -1367,6 +1487,7 @@ def answer_customer_message_from_knowledge(
     history_messages: list[dict[str, Any]] | None = None,
     customer_name: str = "",
     ad_name: str = "",
+    conv_context: dict[str, Any] | None = None,
     projects_path: Path = DEFAULT_PROJECTS_PATH,
     knowledge_dir: Path | None = None,
     index_path: Path | None = None,
@@ -1402,11 +1523,16 @@ def answer_customer_message_from_knowledge(
     if page_id and not route.get("auto_reply_enabled", True):
         return None
 
-    from ads_core.project_module_service import get_project_manual_knowledge
+    from ads_core.project_module_service import get_project_manual_knowledge, get_project_module
 
     idx_doc = _read_json_safe(_resolve_knowledge_index_path(index_path))
     knowledge = dict((idx_doc.get("projects") or {}).get(pid) or {}) if pid else {}
-    manual_md = get_project_manual_knowledge(pid) if (pid and knowledge_dir is None) else ""
+    mod_data = get_project_module(pid, meta_projects_path=projects_path) if (pid and knowledge_dir is None) else {}
+    manual_md = str(mod_data.get("knowledge_manual_md") or "").strip() if mod_data else ""
+    if not manual_md and pid and knowledge_dir is None:
+        manual_md = get_project_manual_knowledge(pid)
+    ads_skill_md = str(mod_data.get("ads_playbook_md") or "").strip() if mod_data else ""
+    proj_manifest = mod_data.get("manifest") if isinstance(mod_data.get("manifest"), dict) else (proj_obj or {})
     md_text = str(knowledge.get("markdown") or "")
     if not md_text and pid:
         md_file = _resolve_knowledge_dir(knowledge_dir) / f"{pid}.md"
@@ -1423,7 +1549,7 @@ def answer_customer_message_from_knowledge(
 
     model_kind = str((proj_obj or {}).get("model") or knowledge.get("model") or "").upper()
     sales_profile = resolve_project_sales_profile(proj_obj, project_id=pid, page_id=page_id, knowledge=knowledge)
-    history_snippet = _format_history_snippet(history_messages, limit=8)
+    history_snippet = _format_history_snippet(history_messages, limit=20, max_chars=2800)
     topics = _detect_topic_labels(f"{text} {payload_str}", model_kind=model_kind)
     if primary_topic := topics[0]:
         pass
@@ -1437,7 +1563,7 @@ def answer_customer_message_from_knowledge(
     closing_stage, stage_goal = _detect_closing_stage(history_messages, text, payload_str, sales_profile=sales_profile)
     ctx_flags = _analyze_thread_context(history_messages, text, sales_profile=sales_profile)
 
-    if (manual_md or md_text) and text:
+    if (manual_md or md_text or ads_skill_md) and text:
         resolved_ad_name = str(ad_name or (ad_rule or {}).get("ad_name") or "").strip()
         extra_guardrails: list[str] = []
         if ctx_flags["already_invited_skin_check"]:
@@ -1448,25 +1574,77 @@ def answer_customer_message_from_knowledge(
             extra_guardrails.append("Khách đang hỏi GIÁ -> PHẢI báo thẳng khoảng giá thật trong FILE KIẾN THỨC ngay ở câu đầu, KHÔNG né câu hỏi giá.")
         guardrail_block = ("\n" + "\n".join(f"- Lưu ý bối cảnh: {g}" for g in extra_guardrails)) if extra_guardrails else ""
 
+        # Build compact Skill Data context: Ad creative promise, matching FAQ + Closing Script, Ads Skill summary, & Hub Products (if applicable)
+        skill_sections: list[str] = []
+        if ad_rule:
+            ar_offer = " | ".join(
+                bit for bit in (
+                    f"Chào Ads: {ad_rule.get('greeting_text', '')[:140]}" if ad_rule.get("greeting_text") else "",
+                    f"Nhịp 2 Ads: {ad_rule.get('follow_up_canned', '')[:160]}" if ad_rule.get("follow_up_canned") else "",
+                ) if bit
+            )
+            if ar_offer:
+                skill_sections.append(f"- Ưu đãi bài Ads khách bấm: {ar_offer}")
+        matched_faq = topic_faq.get(primary_topic) or {}
+        if matched_faq.get("winning_reply"):
+            skill_sections.append(f"- Mẫu FAQ chuẩn chủ đề `{primary_topic}`: {str(matched_faq['winning_reply'])[:220]}")
+        closing_scripts = build_sales_closing_playbook(model_kind or "SPA_MESSAGING", knowledge.get("tone_profile"), project_id=pid, project_obj=proj_obj)
+        stage_script_map = {
+            "STAGE_1_DISCOVER": closing_scripts[0] if len(closing_scripts) > 0 else None,
+            "STAGE_2_PRICE_TRUST": closing_scripts[1] if len(closing_scripts) > 1 else None,
+            "STAGE_3_BOOKING_PUSH": closing_scripts[2] if len(closing_scripts) > 2 else None,
+            "STAGE_4_CONFIRM_BOOKING": closing_scripts[-1] if closing_scripts else None,
+        }
+        st_sc = stage_script_map.get(closing_stage)
+        if st_sc and st_sc.get("script"):
+            skill_sections.append(f"- Kịch bản chốt `{st_sc.get('title', closing_stage)}`: {st_sc['script'][:220]}")
+        if ads_skill_md:
+            clean_ads_skill = ads_skill_md.replace("<!-- AUTO-LEARNED:START -->", "").replace("<!-- AUTO-LEARNED:END -->", "").strip()
+            skill_sections.append(f"- Skill Ads Dự án: {clean_ads_skill[:850]}")
+        if isinstance(conv_context, dict):
+            ctx_notes = [
+                f"Chiến dịch: {conv_context.get('campaign_name')}" if conv_context.get("campaign_name") else "",
+                f"Trạng thái hiện tại: {conv_context.get('quality_label')}" if conv_context.get("quality_label") else "",
+                f"Ghi chú nhân viên: {conv_context.get('notes')}" if conv_context.get('notes') else "",
+                f"Tóm tắt khách: {conv_context.get('customer_summary')}" if conv_context.get('customer_summary') else "",
+            ]
+            ctx_line = " · ".join(x for x in ctx_notes if x)
+            if ctx_line:
+                skill_sections.append(f"- Ngữ cảnh hội thoại đã lưu: {ctx_line[:350]}")
+
+        hub_db_cfg = (proj_manifest.get("hub_database") or {}) if isinstance(proj_manifest, dict) else {}
+        hub_prods = ""
+        if hub_db_cfg.get("sqlite_path") and (ctx_flags["is_product_inquiry"] or model_kind == "HYBRID"):
+            hub_prods = _lookup_hub_products_context(
+                f"{text} {history_snippet}",
+                sqlite_path=hub_db_cfg.get("sqlite_path", ""),
+                channels=hub_db_cfg.get("channels") or [],
+            )
+
+        voice_examples = _compact_voice_examples_block(md_text, knowledge, max_chars=2000)
+        skill_block = "\n".join(skill_sections)
+
         llm_prompt = (
             "Bạn là nhân viên tư vấn kỳ cựu đang nhắn trực tiếp với khách trên Fanpage Messenger.\n"
             f"- Xưng hô BẮT BUỘC cho lượt này: tự xưng `{brand_self}`, gọi khách `{cust_addr}`.\n"
             + (f"- Khách đến từ bài Ads: {resolved_ad_name}\n" if resolved_ad_name else "")
             + f"- Giai đoạn chốt hiện tại: `{closing_stage}` -> Mục tiêu lượt này: {stage_goal}\n"
             "Quy tắc viết như NGƯỜI THẬT:\n"
-            "1) Chỉ viết 1–2 câu ngắn gọn tự nhiên (~50–150 ký tự), có 'dạ / ạ / nha' đúng chất nói chuyện miền Nam, KHÔNG viết văn AI hoa mỹ, KHÔNG dùng 'quý khách / chúng tôi / gửi thông tin liệu trình... để bạn xem nhanh'.\n"
-            f"2) TUYỆT ĐỐI KHÔNG gắn tên Facebook đầy đủ của khách vào câu (cấm viết kiểu 'nha Phạm Thi ơi', 'nghen Thanh Thúy'); chỉ xưng `{brand_self}` và gọi `{cust_addr}` nhất quán đúng 1 cặp.\n"
-            "3) Đọc kỹ LỊCH SỬ HỘI THOẠI để nối đúng mạch đang nói; những gì Page ĐÃ nhắn trước đó (giá đã báo, lời mời soi da, địa chỉ) KHÔNG lặp lại máy móc.\n"
-            "4) Chỉ dùng đúng giá & dịch vụ có trong FILE KIẾN THỨC DỰ ÁN. Nếu tin mới chỉ là khách xác nhận xong/kết bạn Zalo/hẹn để sau/cảm ơn (ví dụ 'e kb r á', 'ok shop', 'có gì đặt sau') thì trả về skip_reply=true, confident=false. Nếu khách hỏi thuốc uống/date/tồn kho/ảnh chưa rõ thì trả confident=false để đẩy nhân viên.\n"
+            "1) ĐỌC TOÀN BỘ LỊCH SỬ HỘI THOẠI từ trên xuống dưới trước khi trả lời; nối đúng mạch vấn đề khách đang hỏi, KHÔNG lặp lại thông tin/giá/lời mời soi da mà Page ĐÃ nhắn trước đó.\n"
+            "2) Chỉ viết 1–2 câu ngắn gọn tự nhiên (~50–180 ký tự), có 'dạ / ạ / nha' đúng chất nói chuyện miền Nam, KHÔNG viết văn AI hoa mỹ, KHÔNG dùng 'quý khách / chúng tôi / gửi thông tin liệu trình... để bạn xem nhanh'.\n"
+            f"3) TUYỆT ĐỐI KHÔNG gắn tên Facebook đầy đủ của khách vào câu (cấm viết kiểu 'nha Phạm Thi ơi', 'nghen Thanh Thúy'); chỉ xưng `{brand_self}` và gọi `{cust_addr}` nhất quán đúng 1 cặp.\n"
+            "4) Chỉ dùng đúng giá, dịch vụ & sản phẩm có trong KIẾN THỨC CỨNG + SKILL DATA + KHO SẢN PHẨM bên dưới. Nếu tin mới chỉ là khách xác nhận xong/kết bạn Zalo/hẹn để sau/cảm ơn (ví dụ 'e kb r á', 'ok shop', 'có gì đặt sau') thì trả về skip_reply=true, confident=false. Nếu khách hỏi thuốc uống kê toa/hạn sử dụng/ảnh tình trạng da chưa rõ/đơn hàng đang xử lý thì trả confident=false để nhường nhân viên.\n"
             "5) Tuyệt đối KHÔNG dừng ở câu trả lời cụt hoặc thụ động ('tuỳ tình trạng sẽ được tư vấn', 'dạ 1 lần ạ'). Sau khi trả lời thẳng trọng tâm, BẮT BUỘC kết bằng 1 câu hỏi mở nhẹ, tự nhiên (dấu ?) để dẫn bước tiếp theo (hỏi tình trạng da, 2 khung giờ tiện ghé, hoặc mẫu/size/địa chỉ)."
             + guardrail_block
             + '\nTrả về đúng JSON: {"reply": "...", "confident": true/false, "skip_reply": false, "stage": "'
             + closing_stage
             + '"}.\n\n'
-            + (f"=== KIẾN THỨC CỨNG DỰ ÁN (ƯU TIÊN SỐ 1 — KHÔNG SAI LỆCH) ===\n{manual_md[:2600]}\n\n" if manual_md else "")
-            + (f"=== GIỌNG VĂN & CA MẪU TỰ HỌC ===\n{md_text[:2600]}\n\n" if md_text else "")
-            + (f"=== LỊCH SỬ HỘI THOẠI GẦN NHẤT ===\n{history_snippet}\n\n" if history_snippet else "")
-            + f"=== TIN NHẮN MỚI NHẤT CỦA KHÁCH ===\n{text[:450]}"
+            + (f"=== KIẾN THỨC CỨNG DỰ ÁN (ƯU TIÊN SỐ 1 — KHÔNG SAI LỆCH) ===\n{manual_md[:3200]}\n\n" if manual_md else "")
+            + (f"=== SKILL DATA & KỊCH BẢN CHỐT CỦA DỰ ÁN ===\n{skill_block}\n\n" if skill_block else "")
+            + (f"=== SẢN PHẨM LIÊN QUAN TRONG KHO HUB ===\n{hub_prods}\n\n" if hub_prods else "")
+            + (f"=== VĂN PHONG & CA MẪU TỰ HỌC ===\n{voice_examples}\n\n" if voice_examples else "")
+            + (f"=== TOÀN BỘ MẠCH HỘI THOẠI GẦN NHẤT ===\n{history_snippet}\n\n" if history_snippet else "")
+            + f"=== TIN NHẮN MỚI NHẤT CỦA KHÁCH ===\n{text[:700]}"
         )
         llm_reply = _call_gemini_text(llm_prompt, json_mode=True)
         if llm_reply:

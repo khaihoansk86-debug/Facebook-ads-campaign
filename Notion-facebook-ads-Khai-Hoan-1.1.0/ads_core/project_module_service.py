@@ -412,12 +412,15 @@ def rollback_project_module(
 def get_project_module(
     project_id: str,
     *,
-    projects_dir: Path = DEFAULT_PROJECTS_DIR,
-    knowledge_dir: Path = DEFAULT_PROJECT_KNOWLEDGE_DIR,
-    meta_projects_path: Path = DEFAULT_META_PROJECTS_PATH,
+    projects_dir: Path | None = None,
+    knowledge_dir: Path | None = None,
+    meta_projects_path: Path | None = None,
 ) -> dict[str, Any]:
+    projects_dir = Path(projects_dir) if projects_dir is not None else DEFAULT_PROJECTS_DIR
+    knowledge_dir = Path(knowledge_dir) if knowledge_dir is not None else DEFAULT_PROJECT_KNOWLEDGE_DIR
+    meta_projects_path = Path(meta_projects_path) if meta_projects_path is not None else DEFAULT_META_PROJECTS_PATH
     pid = _slugify_project_id(project_id)
-    pdir = Path(projects_dir) / pid
+    pdir = projects_dir / pid
     manifest = _read_json_safe(pdir / "manifest.json")
     if not manifest:
         mp_doc = _read_json_safe(Path(meta_projects_path))
@@ -743,6 +746,7 @@ def create_or_update_project_module(
             "sales_profile": canonical_entry.get("sales_profile") or existing_man.get("sales_profile") or bp["sales_profile"],
             "canned_replies": payload.get("canned_replies") if isinstance(payload.get("canned_replies"), list) else (existing_man.get("canned_replies") or bp["default_canned_replies"]),
             "quick_replies": payload.get("quick_replies") if isinstance(payload.get("quick_replies"), list) else (existing_man.get("quick_replies") or bp["default_quick_replies"]),
+            **( {"hub_database": payload.get("hub_database") if isinstance(payload.get("hub_database"), dict) else existing_man.get("hub_database")} if (isinstance(payload.get("hub_database"), dict) or isinstance(existing_man.get("hub_database"), dict)) else {} ),
             "updated_at": _utc_now_iso(),
         }
         _write_json_atomic(pdir / "manifest.json", manifest)

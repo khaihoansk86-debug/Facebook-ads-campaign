@@ -804,7 +804,7 @@ def sync_page_inbox_conversations(
             raw_convs = p_api.get(
                 f"{pid}/conversations",
                 platform="messenger",
-                fields="id,link,updated_time,message_count,unread_count,snippet,participants,messages.limit(15){id,message,from,created_time}",
+                fields="id,link,updated_time,message_count,unread_count,snippet,participants,messages.limit(25){id,message,from,created_time}",
                 limit=req_limit,
             ).get("data", [])
             return pid, pname, raw_convs, ""
@@ -2304,13 +2304,22 @@ def auto_reply_pending_inbox(
                 continue
 
             ad_id = str(conv.get("referral_ad_id") or "").strip()
+            cust_query = " | ".join(reversed(burst_texts)) if len(burst_texts) > 1 else last_text
+            conv_ctx = {
+                "notes": str(conv.get("notes") or "").strip(),
+                "quality_label": str(conv.get("quality_label") or "").strip(),
+                "manual_outcome": str(conv.get("manual_outcome") or "").strip(),
+                "campaign_name": str((conv.get("attribution") or {}).get("campaign_name") or "").strip(),
+                "customer_summary": str(conv.get("customer_summary_text") or "").strip(),
+            }
             kb_ans = answer_customer_message_from_knowledge(
-                last_text,
+                cust_query,
                 page_id=page_id,
                 ad_id=ad_id,
-                history_messages=msgs[-10:],
+                history_messages=msgs[-24:],
                 customer_name=str(conv.get("customer_name") or ""),
                 ad_name=str(conv.get("referral_ad_name") or ""),
+                conv_context=conv_ctx,
                 projects_path=projects_path,
                 knowledge_dir=knowledge_dir,
                 index_path=knowledge_index_path,

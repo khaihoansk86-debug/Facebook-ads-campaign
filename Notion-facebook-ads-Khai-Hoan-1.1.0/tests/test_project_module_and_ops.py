@@ -1063,5 +1063,120 @@ class ProjectModuleAndOpsTests(unittest.TestCase):
             self.assertIsNone(ans_ongoing)
             self.assertIsNone(ans_box)
 
+
+    def test_full_conversation_history_skill_data_and_hub_products_injected(self):
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            pdir = base / "projects"
+            mp = base / "meta_projects.json"
+            kdir = base / "kb"
+            idx = base / "kb_idx.json"
+            sp = base / "scripts.json"
+            act = base / "act.json"
+            hub_db = base / "content_hub.sqlite"
+
+            conn = sqlite3.connect(hub_db)
+            conn.execute(
+                "CREATE TABLE ops_products (ref_code TEXT, name TEXT, channel TEXT, category TEXT, price_vnd INTEGER, in_stock INTEGER, short_desc TEXT)"
+            )
+            conn.execute(
+                "INSERT INTO ops_products VALUES ('WD-100', 'Kem Chống Nắng Canova SPF 50+ 50ml', 'web_derma', 'Chống Nắng', 545000, 1, 'Chống nắng phổ rộng không nhờn rít')"
+            )
+            conn.commit()
+            conn.close()
+
+            pms.create_or_update_project_module(
+                {
+                    "project_id": "khai-hoan-derma",
+                    "name": "Khải Hoàn Derma",
+                    "model": "HYBRID",
+                    "page_ids": ["pg_derma"],
+                    "knowledge_manual_md": "# Bảng giá Derma\n- Giao COD toàn quốc.",
+                    "ads_playbook_md": "# Skill Ads Derma\n- [CLOSING_GAP] Nhớ hỏi địa chỉ ship hoặc ghé quầy.",
+                    "hub_database": {"sqlite_path": str(hub_db), "channels": ["web_derma"]},
+                },
+                projects_dir=pdir,
+                knowledge_dir=kdir,
+                meta_projects_path=mp,
+                activity_store=act,
+            )
+            sp.write_text(
+                json.dumps({
+                    "ad_rules": {
+                        "ad_kcn": {
+                            "ad_id": "ad_kcn",
+                            "ad_name": "KCN Canova chuẩn Ý",
+                            "project_id": "khai-hoan-derma",
+                            "greeting_text": "Chào mình nha, Canova bên em sẵn kho.",
+                            "follow_up_canned": "Canova giá 545K freeship ạ.",
+                        }
+                    }
+                }, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            idx.write_text(
+                json.dumps({
+                    "projects": {
+                        "khai-hoan-derma": {
+                            "project_id": "khai-hoan-derma",
+                            "auto_knowledge_reply_enabled": True,
+                            "topic_faq": {"pricing": {"winning_reply": "Dạ bên em báo giá chuẩn nha."}},
+                            "tone_profile": {"brand_self_ref": "bên em", "customer_address": "chị"},
+                        }
+                    }
+                }, ensure_ascii=False),
+                encoding="utf-8",
+            )
+
+            # 16 history turns including early mention (beyond old 8-msg limit!) + attachment + staff pronoun 'em'
+            hist = [
+                {"sender_role": "customer", "text": "Mình da dầu dễ bí lắm"},
+                {"sender_role": "page", "text": "Da dầu dùng kem chống nắng mỏng nhẹ hợp lắm nha em"},
+            ] + [
+                {"sender_role": "customer" if i % 2 == 0 else "page", "text": f"Trao đổi nhịp {i}"}
+                for i in range(12)
+            ] + [
+                {"sender_role": "customer", "text": ""},  # image/attachment turn must remain visible
+                {"sender_role": "customer", "text": "Kem chống nắng Canova này giá sao?"},
+            ]
+
+            captured_prompts = []
+
+            def _cap(prompt: str, **kwargs):
+                captured_prompts.append(prompt)
+                return json.dumps({"reply": "Dạ Canova 545k còn sẵn nha em, em muốn giao tận nơi hay ghé quầy lấy ạ?", "confident": True, "skip_reply": False})
+
+            with (
+                mock.patch.object(pms, "DEFAULT_PROJECTS_DIR", pdir),
+                mock.patch.object(mks, "_call_gemini_text", side_effect=_cap),
+            ):
+                ans = mks.answer_customer_message_from_knowledge(
+                    "Kem chống nắng Canova này giá sao?",
+                    page_id="pg_derma",
+                    ad_id="ad_kcn",
+                    history_messages=hist,
+                    conv_context={"notes": "Khách ưu tiên giao sáng", "campaign_name": "Camp Derma KCN"},
+                    projects_path=mp,
+                    knowledge_dir=None,
+                    index_path=idx,
+                    scripts_path=sp,
+                )
+
+            self.assertIsNotNone(ans)
+            self.assertEqual(len(captured_prompts), 1)
+            p_txt = captured_prompts[0]
+            # Early turn (>10 messages ago) + attachment turn + Skill/Ads Playbook + Ad Rule + Conv Context + Hub Product ALL present!
+            self.assertIn("Mình da dầu dễ bí lắm", p_txt)
+            self.assertIn("[Gửi ảnh / tệp đính kèm]", p_txt)
+            self.assertIn("Skill Ads Derma", p_txt)
+            self.assertIn("Canova giá 545K freeship", p_txt)
+            self.assertIn("Khách ưu tiên giao sáng", p_txt)
+            self.assertIn("WD-100", p_txt)
+            self.assertIn("545,000đ", p_txt)
+            # Pronoun continuity preserved from Page's 'nha em'
+            self.assertEqual(mks._infer_customer_pronouns([{"sender_role": "page", "text": "Thuốc e uống mấy tháng rồi e ha"}], "Dạ tháng thứ 4"), ("chị", "em"))
+
 if __name__ == "__main__":
     unittest.main()
