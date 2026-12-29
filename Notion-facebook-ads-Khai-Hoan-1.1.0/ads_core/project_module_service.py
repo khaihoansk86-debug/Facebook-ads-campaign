@@ -607,13 +607,46 @@ def resolve_project_ad_targets(
     }
 
 
+AUTO_LEARNED_START = "<!-- AUTO-LEARNED:START -->"
+AUTO_LEARNED_END = "<!-- AUTO-LEARNED:END -->"
+
+
+def _merge_auto_learned_section(
+    existing_text: str,
+    auto_body: str,
+    *,
+    auto_prefixes: tuple[str, ...] = (),
+    scaffold_markers: tuple[str, ...] = (),
+) -> str:
+    """Update only the AUTO-LEARNED block while keeping any human-written notes above/below untouched."""
+    clean_auto = str(auto_body or "").strip()
+    marked_block = f"{AUTO_LEARNED_START}\n{clean_auto}\n{AUTO_LEARNED_END}"
+    existing = str(existing_text or "")
+    s_idx = existing.find(AUTO_LEARNED_START)
+    e_idx = existing.find(AUTO_LEARNED_END)
+    if s_idx != -1 and e_idx != -1 and e_idx > s_idx:
+        before = existing[:s_idx].rstrip()
+        after = existing[e_idx + len(AUTO_LEARNED_END):].strip()
+        parts = [p for p in (before, marked_block, after) if p]
+        return "\n\n".join(parts) + "\n"
+
+    stripped = existing.strip()
+    if not stripped:
+        return marked_block + "\n"
+    is_auto_scaffold = any(m in stripped for m in scaffold_markers) or any(
+        stripped.startswith(pref) for pref in auto_prefixes
+    )
+    if is_auto_scaffold:
+        return marked_block + "\n"
+    return f"{stripped}\n\n---\n\n{marked_block}\n"
+
 def sync_learned_files_to_module(
     project_id: str,
     *,
     projects_dir: Path = DEFAULT_PROJECTS_DIR,
     knowledge_dir: Path = DEFAULT_PROJECT_KNOWLEDGE_DIR,
 ) -> None:
-    """Mirror AI-learned `<pid>.md` & `<pid>_ads_skill.md` into `projects/<pid>/voice_learned.md` & `ads_playbook.md`."""
+    """Mirror AI-learned `<pid>.md` & `<pid>_ads_skill.md` into `projects/<pid>/voice_learned.md` & `ads_playbook.md` without wiping human notes."""
     pid = str(project_id or "").strip().lower()
     if not pid:
         return
@@ -623,9 +656,25 @@ def sync_learned_files_to_module(
     voice_src = kdir / f"{pid}.md"
     skill_src = kdir / f"{pid}_ads_skill.md"
     if voice_src.is_file():
-        (pdir / "voice_learned.md").write_text(voice_src.read_text(encoding="utf-8", errors="ignore"), encoding="utf-8")
+        voice_dst = pdir / "voice_learned.md"
+        existing_v = voice_dst.read_text(encoding="utf-8", errors="ignore") if voice_dst.is_file() else ""
+        merged_v = _merge_auto_learned_section(
+            existing_v,
+            voice_src.read_text(encoding="utf-8", errors="ignore"),
+            auto_prefixes=("# Văn phong & Tri thức", "# Giọng văn & Ca chốt Tự học"),
+            scaffold_markers=("Chưa có dữ liệu tự học",),
+        )
+        voice_dst.write_text(merged_v, encoding="utf-8")
     if skill_src.is_file():
-        (pdir / "ads_playbook.md").write_text(skill_src.read_text(encoding="utf-8", errors="ignore"), encoding="utf-8")
+        pb_dst = pdir / "ads_playbook.md"
+        existing_p = pb_dst.read_text(encoding="utf-8", errors="ignore") if pb_dst.is_file() else ""
+        merged_p = _merge_auto_learned_section(
+            existing_p,
+            skill_src.read_text(encoding="utf-8", errors="ignore"),
+            auto_prefixes=("# Skill Tự học Phân tích & Chỉnh Camp", "# Playbook Chạy Ads"),
+            scaffold_markers=("Rule mặc định:",),
+        )
+        pb_dst.write_text(merged_p, encoding="utf-8")
 
 
 def create_or_update_project_module(

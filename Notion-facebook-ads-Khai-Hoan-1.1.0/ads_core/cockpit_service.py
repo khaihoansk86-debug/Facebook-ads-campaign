@@ -659,6 +659,18 @@ def get_cockpit_snapshot(
         "account_status": active_account.get("account_status"),
     }]
     seen_acc_ids.add(config.ad_account_id)
+    raw_by_id = {str(a.get("id") or ""): a for a in raw_accounts if isinstance(a, dict) and a.get("id")}
+    for p in projects:
+        if not isinstance(p, dict):
+            continue
+        for aid in (p.get("ad_account_ids") or []):
+            aid_s = str(aid or "").strip()
+            if not aid_s or aid_s in seen_acc_ids:
+                continue
+            acc_item = raw_by_id.get(aid_s) or {"id": aid_s, "name": aid_s, "currency": cur, "account_status": 1}
+            if acc_item.get("account_status") == 1:
+                seen_acc_ids.add(aid_s)
+                scan_accounts.append(acc_item)
     for acc_item in raw_accounts:
         aid = str(acc_item.get("id") or "")
         if not aid or aid in seen_acc_ids:
@@ -666,7 +678,7 @@ def get_cockpit_snapshot(
         if acc_item.get("account_status") == 1:
             seen_acc_ids.add(aid)
             scan_accounts.append(acc_item)
-        if len(scan_accounts) >= 6:
+        if len(scan_accounts) >= 8:
             break
 
     for acc_item in scan_accounts:
@@ -3595,17 +3607,31 @@ def run_camp_watchdog_check(
             "auto_pause_eligible": auto_pause_eligible,
         })
 
-    if acc.get("account_status") not in (None, 1):
-        _add_alert(
-            "HIGH",
-            "ACCOUNT_ISSUE",
-            f"TKQC gặp vấn đề trạng thái: {acc.get('status_label', acc.get('account_status'))}",
-            f"Kiểm tra thanh toán / thẻ ({acc.get('funding_source') or '—'}) trên {acc_name}.",
-            obj_id=config.ad_account_id,
-            obj_type="account",
-            account_id=config.ad_account_id,
-            account_name=acc_name,
-        )
+    accounts_to_check: list[dict[str, Any]] = [acc] if acc else []
+    seen_wd_acc = {str(acc.get("id") or config.ad_account_id)}
+    for extra_a in (snap.get("ad_accounts") or []):
+        if not isinstance(extra_a, dict):
+            continue
+        eaid = str(extra_a.get("id") or "")
+        if eaid and eaid not in seen_wd_acc:
+            seen_wd_acc.add(eaid)
+            accounts_to_check.append(extra_a)
+    tz_by_acc: dict[str, str] = {}
+    for chk_acc in accounts_to_check:
+        caid = str(chk_acc.get("id") or config.ad_account_id)
+        caname = str(chk_acc.get("name") or caid)
+        tz_by_acc[caid] = str(chk_acc.get("timezone_name") or tz_name or "UTC")
+        if chk_acc.get("account_status") not in (None, 1):
+            _add_alert(
+                "HIGH",
+                "ACCOUNT_ISSUE",
+                f"TKQC gặp vấn đề trạng thái: {chk_acc.get('status_label', chk_acc.get('account_status'))}",
+                f"Kiểm tra thanh toán / thẻ ({chk_acc.get('funding_source') or '—'}) trên {caname}.",
+                obj_id=caid,
+                obj_type="account",
+                account_id=caid,
+                account_name=caname,
+            )
 
     today_ads = analytics_today.get("ads") or []
     today_spend_by_adset: dict[str, dict[str, Any]] = {}
@@ -3738,17 +3764,19 @@ def run_camp_watchdog_check(
                 minor_val = float(s.get("budget_minor") or 0)
                 daily_major = minor_val if c_cur == "VND" else minor_val / 100.0
                 if daily_major > 0:
-                    expected_so_far = daily_major * elapsed_frac
+                    c_tz = tz_by_acc.get(c_acc_id) or tz_name
+                    c_elapsed, _ = _elapsed_account_day_fraction(c_tz, now_utc)
+                    expected_so_far = daily_major * c_elapsed
                     pace = today_sp / expected_so_far if expected_so_far > 0 else 0.0
                     min_abs = 35000.0 if c_cur == "VND" else 1.4
-                    if elapsed_frac < 0.72 and pace >= spike_ratio and today_sp >= min_abs and today_res == 0:
+                    if c_elapsed < 0.72 and pace >= spike_ratio and today_sp >= min_abs and today_res == 0:
                         sp_txt = f"{int(round(today_sp)):,}đ" if c_cur == "VND" else f"${today_sp:.2f}"
                         cap_txt = f"{int(round(daily_major)):,}đ" if c_cur == "VND" else f"${daily_major:.2f}"
                         _add_alert(
                             "HIGH",
                             "PACING_SPIKE",
                             f"Cắn thốc ngân sách ({pace:.1f}x): {sname}",
-                            f"Mới qua {int(round(elapsed_frac * 100))}% ngày TKQC nhưng đã tiêu {sp_txt}/{cap_txt} và 0 {res_lbl}; nên Pause hạ nhịp.",
+                            f"Mới qua {int(round(c_elapsed * 100))}% ngày TKQC nhưng đã tiêu {sp_txt}/{cap_txt} và 0 {res_lbl}; nên Pause hạ nhịp.",
                             camp=cname,
                             adset=sname,
                             obj_id=sid,

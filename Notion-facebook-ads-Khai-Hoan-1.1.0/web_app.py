@@ -543,7 +543,10 @@ class ApiHandler(SimpleHTTPRequestHandler):
         request_path = urlparse(self.path).path
         if request_path == "/" or Path(request_path).suffix.lower() in {".html", ".css", ".js"}:
             self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Frame-Options", "DENY")
+        self.send_header(
+            "Content-Security-Policy",
+            "frame-ancestors 'self' https://hub.khaihoanderma.com http://127.0.0.1:* http://localhost:* http://192.168.1.* http://192.168.1.*:* http://adsfacebook.kh",
+        )
         self.send_header("Referrer-Policy", "no-referrer")
         super().end_headers()
 
@@ -599,7 +602,7 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 token, session = _create_session(_internal_reviewer_name(), tier=default_tier)
                 secure = self.headers.get("X-Forwarded-Proto", "").lower() == "https"
                 cookie = (
-                    f"{APPROVER_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; "
+                    f"{APPROVER_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; "
                     f"Max-Age={APPROVER_SESSION_SECONDS}"
                 )
                 if secure:
@@ -2627,24 +2630,37 @@ def _start_camp_watchdog_daemon(stop_event: threading.Event, *, interval_seconds
                 tool.load_env(ENV_PATH, override=True)
                 cfg = MetaConfig.from_env()
                 if cfg.access_token and cfg.ad_account_id:
-                    wd_doc = run_camp_watchdog_check(cfg, inbox_store=DEFAULT_INBOX_STORE_PATH)
-                    dispatch_watchdog_and_ops_alerts(wd_doc, dom_status=get_dom_worker_status())
-                    latest = get_latest_daily_deep_brief()
-                    today_vn = time.strftime("%Y-%m-%d")
-                    slot = due_digest_slot()
-                    if not latest or latest.get("date") != today_vn or slot:
-                        generate_daily_deep_brief(cfg)
+                    try:
+                        wd_doc = run_camp_watchdog_check(cfg, inbox_store=DEFAULT_INBOX_STORE_PATH)
+                        dispatch_watchdog_and_ops_alerts(wd_doc, dom_status=get_dom_worker_status())
+                    except Exception as exc:
+                        print(f"[Watchdog SlowLoop 24/24] Lỗi watchdog check: {exc}", flush=True)
+                    slot = ""
+                    try:
+                        latest = get_latest_daily_deep_brief()
+                        today_vn = time.strftime("%Y-%m-%d")
+                        slot = due_digest_slot()
+                        if not latest or latest.get("date") != today_vn or slot:
+                            generate_daily_deep_brief(cfg)
+                    except Exception as exc:
+                        print(f"[Watchdog SlowLoop 24/24] Lỗi deep brief: {exc}", flush=True)
                     if slot:
-                        run_inbox_and_content_digest(
-                            cfg,
-                            slot_label=slot,
-                            sync_inbox=True,
-                            sync_content_hub=True,
-                            auto_distill_playbook=True,
-                            auto_fix_disapproved=True,
-                        )
-                    if is_daily_learning_due():
-                        run_scheduled_daily_learning(cfg, sync_inbox=False, use_llm=True)
+                        try:
+                            run_inbox_and_content_digest(
+                                cfg,
+                                slot_label=slot,
+                                sync_inbox=True,
+                                sync_content_hub=True,
+                                auto_distill_playbook=True,
+                                auto_fix_disapproved=True,
+                            )
+                        except Exception as exc:
+                            print(f"[Watchdog SlowLoop 24/24] Lỗi inbox/content digest ({slot}): {exc}", flush=True)
+                    try:
+                        if is_daily_learning_due():
+                            run_scheduled_daily_learning(cfg, sync_inbox=False, use_llm=True)
+                    except Exception as exc:
+                        print(f"[Watchdog SlowLoop 24/24] Lỗi daily learning 21h: {exc}", flush=True)
                 now_m = time.monotonic()
                 if now_m - last_cache_prune >= 86400:
                     prune_dom_browser_cache(min_age_days=7)

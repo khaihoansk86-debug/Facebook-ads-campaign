@@ -905,8 +905,18 @@ def read_ad_creative_context(
     }
 
 
-def _fallback_script_from_context(ctx: dict[str, Any], knowledge: dict[str, Any]) -> dict[str, Any]:
+def _fallback_script_from_context(
+    ctx: dict[str, Any],
+    knowledge: dict[str, Any],
+    *,
+    sales_profile: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     tp = knowledge.get("tone_profile") or {}
+    sp = sales_profile or resolve_project_sales_profile(
+        project_id=str(knowledge.get("project_id") or ""),
+        model_kind=str(knowledge.get("model") or ""),
+        page_id=str(ctx.get("page_id") or ""),
+    )
     brand_self = tp.get("brand_self_ref") or "bên em"
     cust_addr = tp.get("customer_address") or "chị"
     topics = ctx.get("detected_topics") or ["general"]
@@ -941,7 +951,8 @@ def _fallback_script_from_context(ctx: dict[str, Any], knowledge: dict[str, Any]
         short_focus = f" về bài '{ad_title[:36]}'" if ad_title else ""
         greeting = f"Dạ chào {cust_addr}, {brand_self} nhận được tin nhắn của {cust_addr}{short_focus} rồi ạ — mình đang muốn tư vấn gói nào để {brand_self} báo kỹ nha?"
         qrs = ["Xem bảng giá ưu đãi", "Tư vấn tình trạng", "Đặt lịch hẹn"]
-        follow_up = f"{cust_addr.capitalize()} nhắn giúp {brand_self} tình trạng hiện tại hoặc khung giờ rảnh để {brand_self} giữ lịch soi da miễn phí cho mình nha!"
+        closing_cta = str(sp.get("closing_cta") or "tư vấn kỹ & chọn gói phù hợp").strip()
+        follow_up = f"{cust_addr.capitalize()} nhắn giúp {brand_self} nhu cầu/tình trạng cụ thể để {brand_self} {closing_cta} cho mình nha!"
 
     faq = (knowledge.get("topic_faq") or {}).get(primary)
     if faq and faq.get("winning_reply"):
@@ -1035,15 +1046,21 @@ def generate_ad_welcome_script_from_creative(
             f"Chữ/hình ảnh trên creative (OCR): {ctx.get('ocr_text') or '(Chưa có OCR)'}",
         ]
     )
+    proj_obj = next((p for p in projects if p.get("project_id") == resolved_pid), None)
+    sp = resolve_project_sales_profile(
+        proj_obj,
+        project_id=resolved_pid,
+        page_id=str(ctx.get("page_id") or page_id or ""),
+    )
     if ctx.get("caption") or ctx.get("video_transcript") or ctx.get("ocr_text"):
         llm_prompt = (
             "Bạn là trưởng nhóm tư vấn Messenger đang viết tin nhắn chào tự động cho bài quảng cáo Meta Ads.\n"
             "Hãy đọc NỘI DUNG QUẢNG CÁO / CLIP dưới đây VÀ bám sát VĂN PHONG THẬT + QUY TRÌNH CHỐT KHÁCH 4 BƯỚC trong File Kiến thức Dự án.\n"
             "Yêu cầu bắt buộc:\n"
-            "- Viết như người thật đang nhắn tin Messenger (tự nhiên, gần gũi, dùng 'dạ / ạ / nha', KHÔNG sáo rỗng kiểu 'liệu trình chuẩn y khoa để bạn xem nhanh ạ').\n"
+            "- Viết như người thật đang nhắn tin Messenger (tự nhiên, gần gũi, dùng 'dạ / ạ / nha', KHÔNG sáo rỗng, KHÔNG lẫn dịch vụ dự án khác).\n"
             "- Nhất quán đúng 1 cặp xưng hô từ đầu tới cuối câu (tuyệt đối KHÔNG nửa đầu gọi 'bạn' nửa cuối gọi 'em/e').\n"
             "- Greeting ngắn <= 200 ký tự, đi thẳng vào vấn đề của bài Ads và hỏi 1 câu phân loại nhu cầu (Bước 1).\n"
-            "- Follow-up canned ngắn <= 200 ký tự để trả lời nhịp 2: báo giá đúng data + mời soi da miễn phí / hỏi khung giờ ghé (Bước 2-3).\n"
+            f"- Follow-up canned ngắn <= 200 ký tự để trả lời nhịp 2: báo giá đúng data + {sp['closing_cta']} ({sp['booking_noun']}).\n"
             'Trả về đúng JSON: {"greeting_text": "...", '
             '"quick_replies": ["Nút 1 <=20 ký tự", "Nút 2 <=20 ký tự", "Nút 3 <=20 ký tự"], '
             '"follow_up_canned": "..."}.\n\n'
@@ -1073,7 +1090,7 @@ def generate_ad_welcome_script_from_creative(
                 script_data = None
 
     if script_data is None:
-        fb = _fallback_script_from_context(ctx, knowledge)
+        fb = _fallback_script_from_context(ctx, knowledge, sales_profile=sp)
         script_data = {**fb, "generator": "creative_knowledge_rules"}
 
     welcome_json = {

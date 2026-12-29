@@ -530,18 +530,34 @@ def discover_local_database_candidates(
                     sqlite_files = []
 
                 for sf in sqlite_files[:3]:
+                    fname_low = sf.name.lower()
+                    if any(skip in fname_low for skip in ("chrome_hist", "cookies_dump", "cookies")):
+                        continue
+                    try:
+                        if sf.stat().st_size <= 0:
+                            continue
+                    except OSError:
+                        continue
                     real = str(sf.resolve()).lower()
                     if real in known or real in seen_real:
                         continue
                     seen_real.add(real)
+                    if "content-hub" in proj_dir.name.lower() and fname_low == "content_hub.sqlite":
+                        cand_name = "Khải Hoàn Content Hub (khaihoanderma)"
+                        cand_proj = "Content Hub · khaihoanderma.com"
+                        cand_notes = f"Database trung tâm Content Hub (https://hub.khaihoanderma.com) tại {sub}"
+                    else:
+                        cand_name = f"{proj_dir.name} ({sf.name})"
+                        cand_proj = proj_dir.name
+                        cand_notes = f"Phát hiện tự động trong {sub}"
                     found.append(
                         {
-                            "name": f"{proj_dir.name} ({sf.name})",
-                            "project": proj_dir.name,
+                            "name": cand_name,
+                            "project": cand_proj,
                             "kind": "sqlite",
                             "engine_label": "SQLite",
                             "path": str(sf.resolve()),
-                            "notes": f"Phát hiện tự động trong {sub}",
+                            "notes": cand_notes,
                         }
                     )
 

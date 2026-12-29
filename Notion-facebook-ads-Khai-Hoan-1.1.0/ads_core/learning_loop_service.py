@@ -645,13 +645,18 @@ def run_inbox_and_content_digest(
         eff_kb_dir = knowledge_dir or (Path(digest_dir) / "project_knowledge" if is_custom_dig_dir else None)
         eff_kb_idx = knowledge_index_path or (Path(digest_dir) / "project_reply_knowledge.json" if is_custom_dig_dir else None)
         eff_skills_idx = ads_skills_path or (Path(digest_dir) / "project_ads_skills.json" if is_custom_dig_dir else None)
+        eff_store_path = (
+            Path(digest_dir) / "messenger_inbox.json"
+            if (is_custom_dig_dir and Path(store_path).resolve() == Path(DEFAULT_INBOX_STORE_PATH).resolve())
+            else store_path
+        )
 
         dual_learn = run_dual_self_learning_cycle(
             config=config,
             project_id=project_id or "ALL",
             client=api,
             messenger_report=report,
-            store_path=store_path,
+            store_path=eff_store_path,
             projects_path=projects_path,
             activity_store=activity_store,
             knowledge_dir=eff_kb_dir,
@@ -826,6 +831,7 @@ def _extract_ads_skill_rules(
     analytics_data: dict[str, Any] | None = None,
     messenger_report: dict[str, Any] | None = None,
     recent_activities: list[dict[str, Any]] | None = None,
+    conversations: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, str]], list[str]]:
     """Derive concrete campaign-analysis & tuning rules from breakdowns, verdicts & recent adjustments."""
     pid = str(project_obj.get("project_id") or "")
@@ -947,17 +953,61 @@ def _extract_ads_skill_rules(
             "detail": f"{sc.get('inbox_junk', 0)}/{sc.get('inbox_matched', 0)} inbox là rác -> Lọc chặn user rác, loại trừ tệp tương tác dạo và thu hẹp target/bài viết.",
         })
 
-    # Creative winners & drop bottlenecks
+    # Creative winners, BOOKED_OR_PHONE conversion rate & closing-gap diagnostics
+    total_booked = sum(int(a.get("inbox_booked_or_phone") or 0) for a in ad_rows)
+    total_matched = sum(int(a.get("inbox_matched") or 0) for a in ad_rows)
+    if total_booked == 0:
+        total_booked = sum(int(c.get("inbox_booked_or_phone") or 0) for c in camp_rows)
+        total_matched = max(total_matched, sum(int(c.get("inbox_matched") or 0) for c in camp_rows))
+    booking_conv_pct = round((total_booked * 100.0) / max(1, total_matched), 1) if total_matched > 0 else 0.0
+
     scored_ads = sorted(
         ad_rows,
-        key=lambda a: (-(int(a.get("inbox_booked_or_phone") or 0) + int(a.get("depth_2") or 0)), int(a.get("spend_vnd") or 0)),
+        key=lambda a: (-(int(a.get("inbox_booked_or_phone") or 0) * 3 + int(a.get("depth_2") or 0)), int(a.get("spend_vnd") or 0)),
     )
     if scored_ads and (int(scored_ads[0].get("inbox_booked_or_phone") or 0) > 0 or int(scored_ads[0].get("depth_2") or 0) > 0):
         wa = scored_ads[0]
+        wa_booked = int(wa.get("inbox_booked_or_phone") or 0)
+        wa_match = max(1, int(wa.get("inbox_matched") or 0)) if wa.get("inbox_matched") else max(1, int(wa.get("started") or 0))
+        wa_conv = round((wa_booked * 100.0) / wa_match, 1) if wa_booked > 0 else 0.0
+        code_w = "CREATIVE_BOOKING_WIN" if wa_booked > 0 else "CREATIVE_WIN"
         rules.append({
-            "code": "CREATIVE_WIN",
+            "code": code_w,
             "title": f"Creative chủ lực: {wa.get('ad_name')}",
-            "detail": f"{wa.get('started', 0)} mở chat · {wa.get('depth_2', 0)} chat sâu · {wa.get('inbox_booked_or_phone', 0)} chốt SĐT/lịch.",
+            "detail": (
+                f"{wa.get('started', 0)} mở chat · {wa.get('depth_2', 0)} chat sâu · "
+                f"{wa_booked} chốt SĐT/lịch ({wa_conv}% chuyển đổi chốt)."
+            ),
+        })
+
+    # Analyze missing_close across recent conversations for this project
+    missing_close_count = 0
+    passive_close_count = 0
+    if conversations:
+        try:
+            from ads_core.messenger_knowledge_service import analyze_conversation_closing_gap
+            for conv in conversations[:80]:
+                if not isinstance(conv, dict):
+                    continue
+                st_q = str(conv.get("quality_stage") or "").upper()
+                mo_q = str(conv.get("manual_outcome") or "").upper()
+                if st_q == "JUNK" or mo_q in {"JUNK", "BOOKED_OR_PHONE"}:
+                    continue
+                gap = analyze_conversation_closing_gap(conv)
+                if gap.get("needs_closing"):
+                    missing_close_count += 1
+                    if gap.get("gap_code") == "PASSIVE_WEAK_CTA":
+                        passive_close_count += 1
+        except Exception:
+            pass
+    if missing_close_count >= 2:
+        rules.append({
+            "code": "CLOSING_GAP",
+            "title": f"Lỗ hổng chốt đơn/lịch: {missing_close_count} ca thiếu CTA dứt điểm",
+            "detail": (
+                f"Phát hiện {missing_close_count} hội thoại (trong đó {passive_close_count} ca kết bằng 'Dạ vâng/Chị tham khảo') "
+                "đã tư vấn nhưng chưa chốt SĐT/giờ hẹn hoặc chưa gửi phương án chốt rõ. Bắt buộc chốt lại bằng 1 câu CTA xin SĐT + lịch/địa chỉ."
+            ),
         })
 
     # 5. Recent operator / Watchdog tuning history
@@ -976,6 +1026,9 @@ def _extract_ads_skill_rules(
         "spend_vnd": spend_vnd,
         "messages": msg_cnt,
         "leads_or_orders": lead_cnt,
+        "booked_or_phone": total_booked,
+        "closing_conversion_pct": booking_conv_pct,
+        "missing_close_count": missing_close_count,
         "avg_cpr_vnd": avg_cpr_vnd,
         "avg_cpm_vnd": avg_cpm_vnd,
         "avg_ctr": avg_ctr,
@@ -992,6 +1045,7 @@ def distill_project_ads_skill(
     client: MetaClient | None = None,
     analytics_data: dict[str, Any] | None = None,
     messenger_report: dict[str, Any] | None = None,
+    store_path: Path = DEFAULT_INBOX_STORE_PATH,
     projects_path: Path = DEFAULT_PROJECTS_PATH,
     activity_store: Path = DEFAULT_AI_ACTIVITY_PATH,
     knowledge_dir: Path | None = None,
@@ -1036,12 +1090,32 @@ def distill_project_ads_skill(
         except Exception:
             rep = {}
 
+    proj_convs: list[dict[str, Any]] = []
+    try:
+        from ads_core.inbox_shard_store import is_sharded_store, read_inbox_view
+        st_p = Path(store_path)
+        if is_sharded_store(st_p) or st_p.is_file():
+            ib_doc = read_inbox_view(st_p)
+            page_set = {str(x) for x in (proj_obj.get("page_ids") or [])}
+            all_c = list((ib_doc.get("conversations") or {}).values()) if isinstance(ib_doc, dict) else []
+            all_c.sort(key=lambda c: str(c.get("updated_time") or ""), reverse=True)
+            for c in all_c:
+                if not isinstance(c, dict):
+                    continue
+                cpid = str(c.get("project_id") or "")
+                cpg = str(c.get("page_id") or "")
+                if cpid == pid or (not cpid and cpg in page_set):
+                    proj_convs.append(c)
+    except Exception:
+        proj_convs = []
+
     acts = list_ai_activities(limit=30, store_path=activity_store).get("activities") or []
     benchmarks, rules, tuning_notes = _extract_ads_skill_rules(
         proj_obj,
         analytics_data=an,
         messenger_report=rep,
         recent_activities=acts,
+        conversations=proj_convs,
     )
 
     now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -1052,7 +1126,7 @@ def distill_project_ads_skill(
         f"# Skill Tự học Phân tích & Chỉnh Camp — {proj_obj.get('name') or pid}",
         "",
         f"- **Project ID:** `{pid}` · **Mô hình:** `{proj_obj.get('model') or 'SPA_MESSAGING'}` · **Cập nhật:** `{now_iso}`",
-        f"- **Chuẩn 7 ngày Dự án:** Chi `{benchmarks['spend_vnd']:,}đ` · `{benchmarks['messages']}` tin · `{benchmarks['leads_or_orders']}` đơn/lead · Giá/tin TB `{benchmarks['avg_cpr_vnd']:,}đ` · CTR `{benchmarks['avg_ctr']}%`",
+        f"- **Chuẩn 7 ngày Dự án:** Chi `{benchmarks['spend_vnd']:,}đ` · `{benchmarks['messages']}` tin · `{benchmarks['booked_or_phone']}` chốt SĐT/lịch (`{benchmarks['closing_conversion_pct']}%`) · `{benchmarks['missing_close_count']}` ca thiếu chốt · Giá/tin TB `{benchmarks['avg_cpr_vnd']:,}đ` · CTR `{benchmarks['avg_ctr']}%`",
         "",
         "## 1. Quy tắc Phân tích & Chỉnh Camp rút ra từ Dữ liệu Thật",
     ]
@@ -1242,6 +1316,7 @@ def run_dual_self_learning_cycle(
                 client=client,
                 analytics_data=an_for_pid,
                 messenger_report=shared_rep,
+                store_path=store_path,
                 projects_path=projects_path,
                 activity_store=activity_store,
                 knowledge_dir=knowledge_dir,
@@ -1250,7 +1325,7 @@ def run_dual_self_learning_cycle(
             skills.append(s_res)
             if auto_distill_playbook and s_res.get("rules"):
                 top_r = next(
-                    (r for r in s_res["rules"] if r["code"] in {"CAMP_SPAM", "GEO_LEAK", "PLACEMENT_WASTE", "DEMO_WASTE", "PLACEMENT_WIN", "DEMO_WIN"}),
+                    (r for r in s_res["rules"] if r["code"] in {"CAMP_SPAM", "CLOSING_GAP", "GEO_LEAK", "PLACEMENT_WASTE", "DEMO_WASTE", "CREATIVE_BOOKING_WIN", "PLACEMENT_WIN", "DEMO_WIN"}),
                     None,
                 )
                 if top_r is not None:

@@ -741,5 +741,209 @@ class ProjectModuleAndOpsTests(unittest.TestCase):
                 server.server_close()
 
 
+
+    def test_sync_learned_files_preserves_manual_notes_and_blocks(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            pdir = base / "projects"
+            kdir = base / "knowledge"
+            kdir.mkdir(parents=True, exist_ok=True)
+            mod_dir = pdir / "demo-spa"
+            mod_dir.mkdir(parents=True, exist_ok=True)
+
+            # Staff wrote custom notes at the top of both files without markers
+            (mod_dir / "voice_learned.md").write_text(
+                "# Ghi chú nhân viên tự viết\n- Luôn chào thân thiện bằng tên khách.\n",
+                encoding="utf-8",
+            )
+            (mod_dir / "ads_playbook.md").write_text(
+                "# Luật tay Admin\n- Không chạy sau 23h đêm.\n",
+                encoding="utf-8",
+            )
+            (kdir / "demo-spa.md").write_text(
+                "# Văn phong & Tri thức Dự án — Demo Spa\n- Tổng hợp 12 hội thoại tốt.\n",
+                encoding="utf-8",
+            )
+            (kdir / "demo-spa_ads_skill.md").write_text(
+                "# Skill Tự học Phân tích & Chỉnh Camp — Demo Spa\n- [CREATIVE_BOOKING_WIN] Reel 1 thắng\n",
+                encoding="utf-8",
+            )
+
+            pms.sync_learned_files_to_module("demo-spa", projects_dir=pdir, knowledge_dir=kdir)
+
+            v_after_1 = (mod_dir / "voice_learned.md").read_text(encoding="utf-8")
+            p_after_1 = (mod_dir / "ads_playbook.md").read_text(encoding="utf-8")
+            self.assertIn("Ghi chú nhân viên tự viết", v_after_1)
+            self.assertIn("Tổng hợp 12 hội thoại tốt.", v_after_1)
+            self.assertIn(pms.AUTO_LEARNED_START, v_after_1)
+            self.assertIn("Luật tay Admin", p_after_1)
+            self.assertIn("CREATIVE_BOOKING_WIN", p_after_1)
+
+            # Second sync updates ONLY inside AUTO-LEARNED markers and keeps manual notes intact
+            (kdir / "demo-spa_ads_skill.md").write_text(
+                "# Skill Tự học Phân tích & Chỉnh Camp — Demo Spa\n- [CLOSING_GAP] 4 ca thiếu chốt\n",
+                encoding="utf-8",
+            )
+            pms.sync_learned_files_to_module("demo-spa", projects_dir=pdir, knowledge_dir=kdir)
+            p_after_2 = (mod_dir / "ads_playbook.md").read_text(encoding="utf-8")
+            self.assertIn("Luật tay Admin", p_after_2)
+            self.assertIn("CLOSING_GAP", p_after_2)
+            self.assertNotIn("CREATIVE_BOOKING_WIN", p_after_2)
+
+    def test_closing_gap_and_booked_rate_distilled_into_ads_skill_rules(self):
+        from ads_core import learning_loop_service as lls
+
+        proj = {"project_id": "proj-x", "name": "Dự án X", "model": "SPA_MESSAGING", "page_ids": ["pg_x"]}
+        rep = {
+            "campaign_rows": [
+                {"project_id": "proj-x", "campaign_name": "Camp A", "verdict_code": "EFFECTIVE", "inbox_potential": 5, "inbox_booked_or_phone": 2, "inbox_junk": 0, "inbox_matched": 6},
+            ],
+            "ad_funnel_rows": [
+                {"project_id": "proj-x", "ad_name": "Ad Reel Win", "started": 8, "depth_2": 5, "inbox_booked_or_phone": 3, "inbox_matched": 6, "spend_vnd": 150000},
+            ],
+        }
+        convs = [
+            {"conv_id": "c1", "project_id": "proj-x", "messages": [{"sender_role": "customer", "text": "Giá nhiêu?"}, {"sender_role": "page", "text": "Dạ 500k ạ, chị cứ tham khảo thêm tùy tình trạng nha."}]},
+            {"conv_id": "c2", "project_id": "proj-x", "messages": [{"sender_role": "customer", "text": "Mấy giờ đóng cửa?"}, {"sender_role": "page", "text": "Dạ bên em làm tới 20h ạ"}]},
+        ]
+        benchmarks, rules, _ = lls._extract_ads_skill_rules(
+            proj, analytics_data={"summary": {"spend_vnd": 200000, "messages": 8}}, messenger_report=rep, conversations=convs
+        )
+        codes = {r["code"] for r in rules}
+        self.assertEqual(benchmarks["booked_or_phone"], 3)
+        self.assertEqual(benchmarks["closing_conversion_pct"], 50.0)
+        self.assertEqual(benchmarks["missing_close_count"], 2)
+        self.assertIn("CREATIVE_BOOKING_WIN", codes)
+        self.assertIn("CLOSING_GAP", codes)
+
+    def test_welcome_fallback_and_canned_replies_respect_non_spa_project(self):
+        from ads_core import messenger_attribution_service as mas
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            pdir = base / "projects"
+            mp = base / "meta_projects.json"
+            kdir = base / "knowledge"
+            idx = base / "idx.json"
+            sp = base / "scripts.json"
+            act = base / "act.json"
+
+            with mock.patch.object(pms, "DEFAULT_PROJECTS_DIR", pdir):
+                pms.create_or_update_project_module(
+                    {
+                        "project_id": "dental-pro",
+                        "name": "Nha Khoa Pro",
+                        "model": "LOCAL_SERVICE",
+                        "page_ids": ["pg_dental"],
+                        "knowledge_manual_md": "# Dịch vụ\n- Cạo vôi 200k",
+                    },
+                    projects_dir=pdir,
+                    knowledge_dir=kdir,
+                    meta_projects_path=mp,
+                    activity_store=act,
+                )
+                with mock.patch.object(
+                    mks,
+                    "read_ad_creative_context",
+                    return_value={
+                        "ad_id": "ad_999",
+                        "ad_name": "Bọc răng sứ",
+                        "page_id": "pg_dental",
+                        "caption": "",
+                        "video_transcript": "",
+                        "ocr_text": "",
+                        "detected_topics": ["general"],
+                        "price_mentions": [],
+                    },
+                ):
+                    res = mks.generate_ad_welcome_script_from_creative(
+                        ad_id="ad_999",
+                        page_id="pg_dental",
+                        project_id="dental-pro",
+                        save_to_scripts=False,
+                        projects_path=mp,
+                        knowledge_dir=kdir,
+                        index_path=idx,
+                        scripts_path=sp,
+                        activity_store=act,
+                    )
+            fu_low = res["script"]["follow_up_canned"].lower()
+            self.assertNotIn("soi da", fu_low)
+            self.assertNotIn("300k", fu_low)
+
+            default_canned = mas._default_canned_replies(project_id="dental-pro", model_kind="LOCAL_SERVICE")
+            canned_blob = " ".join(c["text"].lower() for c in default_canned)
+            self.assertNotIn("soi da", canned_blob)
+            self.assertNotIn("phan thiết", canned_blob)
+
+    def test_watchdog_flags_secondary_account_issue_and_database_candidate_filtering(self):
+        from ads_core import cockpit_service as cs, database_registry_service as drs
+
+        cfg = MetaConfig(
+            access_token="tok",
+            api_version="v25.0",
+            ad_account_id="act_1",
+            page_id="pg_1",
+            adset_template_map={},
+            default_adset_template_id="",
+            allow_default_template=False,
+            test_mode=False,
+        )
+        snap = {
+            "active_account": {"id": "act_1", "name": "TKQC 1", "account_status": 1, "currency": "USD", "timezone_name": "Asia/Ho_Chi_Minh"},
+            "ad_accounts": [
+                {"id": "act_1", "name": "TKQC 1", "account_status": 1, "currency": "USD", "timezone_name": "Asia/Ho_Chi_Minh"},
+                {"id": "act_2", "name": "TKQC 2", "account_status": 3, "status_label": "UNSETTLED", "funding_source": "Visa **1234", "currency": "VND", "timezone_name": "Asia/Ho_Chi_Minh"},
+            ],
+            "projects": [],
+            "campaigns": [],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            wd_path = Path(td) / "wd.json"
+            pol_path = Path(td) / "pol.json"
+            act_path = Path(td) / "act.json"
+            with (
+                mock.patch.object(cs, "get_cockpit_snapshot", return_value=snap),
+                mock.patch.object(cs, "get_cockpit_analytics", return_value={"ads": [], "summary": {}}),
+            ):
+                wd = cs.run_camp_watchdog_check(cfg, watchdog_path=wd_path, policy_path=pol_path, activity_store=act_path)
+            codes_by_acc = {(a["code"], a["account_id"]) for a in wd["alerts"]}
+            self.assertIn(("ACCOUNT_ISSUE", "act_2"), codes_by_acc)
+
+            # Verify DB candidate filtering skips 0-byte stubs & browser history/cookie dbs
+            hub_dir = Path(td) / "khaihoan-content-hub" / "data"
+            hub_dir.mkdir(parents=True)
+            (hub_dir / "content_hub.db").write_bytes(b"")  # 0-byte stub -> skip
+            (hub_dir / "content_hub.sqlite").write_bytes(b"SQLite format 3\x00")
+            (Path(td) / "chrome_hist.db").write_bytes(b"SQLite format 3\x00")
+            cands = drs.discover_local_database_candidates(search_roots=[Path(td)])
+            cand_names = [c["name"] for c in cands]
+            self.assertIn("Khải Hoàn Content Hub (khaihoanderma)", cand_names)
+            self.assertFalse(any("chrome_hist" in n or "content_hub.db" in n for n in cand_names))
+
+
+    def test_web_app_allows_khaihoanderma_hub_iframe(self):
+        import http.client
+        import threading
+        import web_app
+
+        server = web_app.ExclusiveThreadingHTTPServer(("127.0.0.1", 0), web_app.ApiHandler)
+        port = server.server_address[1]
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", "/api/health")
+            resp = conn.getresponse()
+            hdrs = {k.lower(): v for k, v in resp.getheaders()}
+            resp.read()
+            conn.close()
+            self.assertEqual(resp.status, 200)
+            self.assertNotIn("x-frame-options", hdrs)
+            self.assertIn("https://hub.khaihoanderma.com", hdrs.get("content-security-policy", ""))
+        finally:
+            server.shutdown()
+            server.server_close()
+
 if __name__ == "__main__":
     unittest.main()

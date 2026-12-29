@@ -5629,7 +5629,7 @@
               ${dbStatusBadgeHtml(db.status, db.status_label)}
             </div>
             <div style="display:flex;gap:6px;align-items:center;">
-              ${db.backup_supported ? `<a class="btn btn-secondary btn-xs" href="/api/system/databases/backup">Sao lưu (.zip)</a>` : ""}
+              ${db.backup_supported ? `<a class="btn btn-secondary btn-xs" href="api/system/databases/backup">Sao lưu (.zip)</a>` : ""}
               ${removeBtn}
             </div>
           </div>
@@ -5698,7 +5698,7 @@
   document.getElementById("closeDbWidgetBtn")?.addEventListener("click", () => document.getElementById("dbWidgetDialog")?.close());
   document.getElementById("refreshDbWidgetBtn")?.addEventListener("click", () => loadDbWidgetSummary(false));
   document.getElementById("popoutDbWidgetBtn")?.addEventListener("click", () => {
-    window.open("/db-widget", "KhaiHoanDbWidget", "width=560,height=740,noopener");
+    window.open("db-widget", "KhaiHoanDbWidget", "width=560,height=740,noopener");
   });
 
   document.getElementById("dbWidgetAddForm")?.addEventListener("submit", async (e) => {

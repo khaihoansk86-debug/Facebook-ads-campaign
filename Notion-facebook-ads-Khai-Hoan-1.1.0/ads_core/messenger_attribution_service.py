@@ -1556,45 +1556,25 @@ def _resolve_scripts_path(scripts_path: Path | None = None) -> Path:
     return Path(override) if override else (scripts_path or DEFAULT_MESSENGER_SCRIPTS_PATH)
 
 
-def _default_canned_replies() -> list[dict[str, str]]:
-    return [
-        {
-            "id": "canned_peel_0_bong",
-            "title": "Giải đáp Peel không bong (đi làm bình thường)",
-            "category": "Giải đáp Peel",
-            "text": "Dạ bên em dùng Peel sinh học dịu nhẹ chuẩn y khoa nên KHÔNG bong tróc mảng lớn, không đỏ rát, chị đi làm/trang điểm bình thường ngay hôm sau ạ. Da chị đang gặp mụn ẩn hay thâm để em báo đúng liệu trình ạ?",
-        },
-        {
-            "id": "canned_combo_550k",
-            "title": "Báo giá Combo 550K & Lấy nhân mụn 300K",
-            "category": "Báo giá",
-            "text": "Dạ hiện bên em có Lấy nhân mụn chuẩn y khoa 300K (bảo hành nặn lại 3 ngày) và Combo Mụn + Peel sáng không bong 550K ạ. Mình nhắn giúp em tình trạng da hoặc giờ rảnh hôm nay để em giữ suất soi da miễn phí cho mình nhé!",
-        },
-        {
-            "id": "canned_meso_0_kim",
-            "title": "Tư vấn Meso 0 kim & Cam kết tinh chất",
-            "category": "Meso 0 kim",
-            "text": "Dạ liệu trình Meso 0 kim bên em dùng máy điện di áp lực đẩy tinh chất nguyên seal trước mặt khách (không sưng bầm, không nghỉ dưỡng). Chị muốn làm căng bóng phục hồi hay trị thâm mụn để em gửi chi phí ưu đãi theo buổi ạ?",
-        },
-        {
-            "id": "canned_book_slot",
-            "title": "Chốt SĐT & Giữ lịch Phan Thiết",
-            "category": "Chốt lịch",
-            "text": "Dạ em giữ suất ưu đãi hôm nay giúp chị tại Nhà thuốc & Spa Khải Hoàn Phan Thiết nhé. Chị cho em xin SĐT + khung giờ mình ghé tiện nhất để kỹ thuật viên chuẩn bị phòng riêng đón mình ạ!",
-        },
-        {
-            "id": "canned_peel_prep",
-            "title": "Hướng dẫn chuẩn bị trước khi Peel da",
-            "category": "Giải đáp Peel",
-            "text": "Dạ trước khi peel mình chỉ cần ngưng sản phẩm treatment mạnh (retinol, AHA/BHA, tẩy tế bào chết) tầm 3–5 ngày cho da dịu, hôm đi làm để mặt sạch bình thường là được nha. Mình định ngày nào ghé để bên mình soi da miễn phí rồi chọn gói peel êm cho mình ạ?",
-        },
-        {
-            "id": "canned_photo_handoff",
-            "title": "Phản hồi khách gửi ảnh da & Mời soi da",
-            "category": "Tư vấn ảnh da",
-            "text": "Dạ chị xem ảnh thấy nền da mình vẫn chăm sóc/peel dịu nhẹ được nha, nhưng để chính xác nhất mình ghé bên chị soi da miễn phí rồi kỹ thuật viên chọn đúng gói từ 300k–550k–700k cho yên tâm ạ. Mình tiện ghé khung mấy giờ nè?",
-        },
-    ]
+def _default_canned_replies(project_id: str = "", model_kind: str = "") -> list[dict[str, str]]:
+    try:
+        from ads_core.project_module_service import resolve_project_canned_replies
+        return resolve_project_canned_replies(project_id=project_id, model_kind=model_kind or "HYBRID")
+    except Exception:
+        return [
+            {
+                "id": "canned_price_need",
+                "title": "Hỏi nhu cầu & Báo giá đúng phân loại",
+                "category": "Tư vấn",
+                "text": "Dạ chào anh/chị, mình đang quan tâm sản phẩm/dịch vụ nào để bên em báo đúng giá & ưu đãi hôm nay cho mình ạ?",
+            },
+            {
+                "id": "canned_close_order",
+                "title": "Xin SĐT & Xác nhận lịch / đơn",
+                "category": "Chốt đơn / Lịch",
+                "text": "Dạ để bên em giữ ưu đãi và xác nhận sớm cho mình, anh/chị cho em xin SĐT (và khung giờ hoặc địa chỉ nếu cần giao) nha!",
+            },
+        ]
 
 
 def _normalize_quick_replies(raw: Any) -> list[dict[str, str]]:
