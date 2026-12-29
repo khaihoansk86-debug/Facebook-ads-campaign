@@ -90,11 +90,12 @@
     const byId = new Map((modules || []).map((m) => [m.project_id, m]));
     const cards = document.querySelectorAll("#resourceProjectsList .resource-proj-card");
     cards.forEach((card) => {
-      const btn = card.querySelector(".js-edit-proj-res");
+      const btn = card.querySelector(".js-open-folder-from-assets, .js-edit-proj-res, [data-project]");
       const pid = btn?.dataset?.project || "";
       const mod = byId.get(pid);
       if (!mod) return;
 
+      const footEl = card.querySelector(".resource-proj-foot, .resource-proj-actions");
       if (!card.querySelector(".pm-badges-row")) {
         const f = mod.files || {};
         const badges = document.createElement("div");
@@ -106,18 +107,25 @@
           `<span class="chip ${f.ads_playbook ? "ok" : ""}">Dữ liệu Ads ${f.ads_playbook ? "✓" : "—"}</span>`,
           `<span class="chip">${mod.geo_mode === "nationwide" ? "Toàn quốc" : "Khóa vùng"}</span>`,
         ].join("");
-        const metaWrap = card.querySelector(".resource-proj-actions") || card;
-        card.insertBefore(badges, metaWrap);
+        if (footEl && footEl.parentElement === card) {
+          card.insertBefore(badges, footEl);
+        } else {
+          card.appendChild(badges);
+        }
       }
 
-      const actionsEl = card.querySelector(".resource-proj-actions");
-      if (actionsEl && !actionsEl.querySelector(".js-open-proj-module")) {
+      if (footEl && !footEl.querySelector(".js-open-proj-module")) {
         const modBtn = document.createElement("button");
         modBtn.type = "button";
         modBtn.className = "btn btn-primary btn-xs js-open-proj-module";
         modBtn.dataset.project = pid;
-        modBtn.textContent = "Mở Cổng Cấu hình (Nhân viên)";
-        actionsEl.insertBefore(modBtn, actionsEl.firstChild);
+        modBtn.textContent = "Cấu hình & Kỹ năng AI";
+        const folderBtn = footEl.querySelector(".js-open-folder-from-assets");
+        if (folderBtn) {
+          footEl.insertBefore(modBtn, folderBtn);
+        } else {
+          footEl.appendChild(modBtn);
+        }
       }
     });
   }
