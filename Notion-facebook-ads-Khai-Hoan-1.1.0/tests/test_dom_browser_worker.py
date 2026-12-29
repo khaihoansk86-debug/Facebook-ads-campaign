@@ -209,5 +209,212 @@ class DomBrowserWorkerAndFallbackTests(unittest.TestCase):
             self.assertEqual(fake_page.keyboard.pressed, [])
 
 
+
+
+class DomAttachCtaTests(unittest.TestCase):
+    def test_extract_short_post_id_variants(self):
+        self.assertEqual(dbw._extract_short_post_id("492651163923601_122202614312616632"), "122202614312616632")
+        self.assertEqual(dbw._extract_short_post_id("https://www.facebook.com/reel/1868125354519613/"), "1868125354519613")
+        self.assertEqual(dbw._extract_short_post_id("122202614312616632"), "122202614312616632")
+        with self.assertRaises(dbw.DomWorkerError):
+            dbw._extract_short_post_id("")
+
+    def test_attach_post_cta_via_dom_updates_cta_and_cleans_draft(self):
+        with tempfile.TemporaryDirectory() as td:
+            state_path = Path(td) / "dom_state.json"
+
+            class _FakeLoc:
+                def __init__(self, text="", *, visible=True, checked=False, count_val=1):
+                    self._text = text
+                    self._visible = visible
+                    self._checked = checked
+                    self._count = count_val
+                    self.clicked = 0
+                    self.filled = []
+                    self.pressed = []
+
+                @property
+                def first(self):
+                    return self
+
+                @property
+                def last(self):
+                    return self
+
+                def filter(self, **kwargs):
+                    return self
+
+                def count(self):
+                    return self._count
+
+                def is_visible(self):
+                    return self._visible
+
+                def is_checked(self):
+                    return self._checked
+
+                def wait_for(self, **kwargs):
+                    return None
+
+                def scroll_into_view_if_needed(self):
+                    return None
+
+                def click(self, **kwargs):
+                    self.clicked += 1
+
+                def check(self):
+                    self._checked = True
+
+                def fill(self, val: str):
+                    self.filled.append(val)
+
+                def press(self, key: str):
+                    self.pressed.append(key)
+
+                def get_by_role(self, role: str, **kwargs):
+                    return self
+
+                def inner_text(self):
+                    return self._text
+
+            cta_loc = _FakeLoc("Không có nút")
+            upd_btn = _FakeLoc("Cập nhật bài viết")
+            del_item = _FakeLoc("Xóa")
+            msg_opt = _FakeLoc("Gửi tin nhắn")
+
+            class _FakeDialog:
+                def __init__(self):
+                    self.tb = _FakeLoc()
+                    self.row = _FakeLoc("122202614312616632")
+                    self.rem = _FakeLoc("Gỡ", visible=False, count_val=0)
+
+                @property
+                def first(self):
+                    return self
+
+                @property
+                def last(self):
+                    return self
+
+                def count(self):
+                    return 0
+
+                def wait_for(self, **kwargs):
+                    return None
+
+                def get_by_role(self, role: str, **kwargs):
+                    name = str(kwargs.get("name") or "")
+                    if role == "textbox":
+                        return self.tb
+                    if role == "row":
+                        return self.row
+                    if role == "checkbox":
+                        return _FakeLoc()
+                    if "Cập nhật" in name or "Update" in name:
+                        return upd_btn
+                    if "Gỡ" in name or "Remove" in name:
+                        return self.rem
+                    return _FakeLoc()
+
+            dlg = _FakeDialog()
+
+            class _FakeMouse:
+                def move(self, x, y):
+                    return None
+
+                def wheel(self, dx, dy):
+                    return None
+
+            class _FakeKeyboard:
+                def press(self, key: str):
+                    return None
+
+            class _FakePage:
+                def __init__(self):
+                    self.url = "https://adsmanager.facebook.com/adsmanager/manage/ads/edit/standalone?selected_ad_ids=999"
+                    self.mouse = _FakeMouse()
+                    self.keyboard = _FakeKeyboard()
+
+                def goto(self, url, **kwargs):
+                    return None
+
+                def wait_for_timeout(self, ms):
+                    return None
+
+                def wait_for_url(self, pat, **kwargs):
+                    return None
+
+                def screenshot(self, **kwargs):
+                    return None
+
+                def locator(self, sel):
+                    return _FakeLoc(count_val=0)
+
+                def get_by_role(self, role: str, **kwargs):
+                    name = str(kwargs.get("name") or "")
+                    if role == "dialog":
+                        return dlg
+                    if role == "switch":
+                        return _FakeLoc(checked=False)
+                    if role == "combobox" and ("CTA" in name or "cta" in name.lower()):
+                        return cta_loc
+                    if role == "option" and "Gửi tin nhắn" in name:
+                        return msg_opt
+                    if role == "menuitem" and ("Xóa" in name or "Delete" in name):
+                        return del_item
+                    return _FakeLoc()
+
+            fake_page = _FakePage()
+            with (
+                mock.patch.object(dbw, "run_with_persistent_context", side_effect=lambda fn, **kw: fn(fake_page)),
+                mock.patch.object(dbw, "_page_shows_login_form", return_value=False),
+            ):
+                res = dbw.attach_post_cta_via_dom(
+                    "492651163923601_122202614312616632",
+                    ad_account_id="act_1074944812208397",
+                    adset_id="120252010907800549",
+                    state_path=state_path,
+                )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["short_id"], "122202614312616632")
+            self.assertEqual(res["cta_type"], "MESSAGE_PAGE")
+            self.assertFalse(res["already_ready"])
+            self.assertTrue(res["draft_cleaned"])
+            self.assertGreaterEqual(upd_btn.clicked, 1)
+            self.assertGreaterEqual(del_item.clicked, 1)
+            st = dbw.get_dom_worker_status(state_path=state_path)
+            self.assertEqual(st["cta_attached_count"], 1)
+
+    def test_attach_post_cta_via_dom_login_required_fails_fast(self):
+        with tempfile.TemporaryDirectory() as td:
+            state_path = Path(td) / "dom_state.json"
+
+            class _FakePage:
+                url = "https://www.facebook.com/login/"
+
+                def goto(self, url, **kwargs):
+                    return None
+
+                def wait_for_timeout(self, ms):
+                    return None
+
+                def screenshot(self, **kwargs):
+                    return None
+
+            with (
+                mock.patch.object(dbw, "run_with_persistent_context", side_effect=lambda fn, **kw: fn(_FakePage())),
+                mock.patch.object(dbw, "_page_shows_login_form", return_value=True),
+            ):
+                with self.assertRaises(dbw.DomWorkerError) as ctx:
+                    dbw.attach_post_cta_via_dom(
+                        "492651163923601_122202614312616632",
+                        ad_account_id="act_1074944812208397",
+                        adset_id="120252010907800549",
+                        state_path=state_path,
+                    )
+            self.assertEqual(ctx.exception.code, "DOM_LOGIN_REQUIRED")
+            self.assertTrue(ctx.exception.needs_login)
+
+
 if __name__ == "__main__":
     unittest.main()

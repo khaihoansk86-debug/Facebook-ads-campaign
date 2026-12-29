@@ -47,7 +47,11 @@
     playbookFilter: "OPEN_ACTIVE",
     learningDigest: null,
     dailyBrief: null,
+    dbSnapshot: null,
     csrfToken: "",
+    accessTier: "staff",
+    isLoopback: false,
+    adminPinConfigured: false,
     pendingBudgetTarget: null,
   };
 
@@ -119,10 +123,44 @@
     }
   }
 
+  function applyRoleTierUi(auth) {
+    if (auth && typeof auth === "object") {
+      state.accessTier = String(auth.access_tier || state.accessTier || "staff");
+      state.isLoopback = Boolean(auth.is_loopback);
+      state.adminPinConfigured = Boolean(auth.admin_pin_configured);
+    }
+    const isAdmin = state.accessTier === "admin";
+    document.body.classList.toggle("tier-admin", isAdmin);
+    document.body.classList.toggle("tier-staff", !isAdmin);
+    const badge = document.getElementById("roleTierBadge");
+    if (badge) {
+      badge.classList.toggle("is-admin", isAdmin);
+      badge.classList.toggle("is-staff", !isAdmin);
+      badge.textContent = isAdmin ? "🛠 Admin / Dev · Toàn quyền" : "👤 Nhân viên · Vận hành";
+    }
+    const toggleBtn = document.getElementById("toggleAdminLockBtn");
+    if (toggleBtn) {
+      toggleBtn.textContent = isAdmin ? "Về Nhân viên" : "Mở khóa Admin";
+    }
+    const dlBtn = document.getElementById("topbarConnectAiBtn");
+    if (dlBtn) {
+      const sp = dlBtn.querySelector("span");
+      if (sp) sp.textContent = isAdmin ? "Connect AI Admin (.md)" : "Connect AI NV (.md)";
+    }
+    const cpBtn = document.getElementById("topbarCopyAiBtn");
+    if (cpBtn) {
+      cpBtn.textContent = isAdmin ? "Copy AI Admin" : "Copy AI NV";
+    }
+  }
+
   async function ensureSession(forceRefresh = false) {
-    if (!forceRefresh && state.csrfToken) return state.csrfToken;
+    if (!forceRefresh && state.csrfToken) {
+      applyRoleTierUi();
+      return state.csrfToken;
+    }
     const auth = await apiGet("/api/auth/me");
     state.csrfToken = String(auth?.csrf_token || "");
+    applyRoleTierUi(auth);
     return state.csrfToken;
   }
 
@@ -986,6 +1024,7 @@
       syncStatsAccountSelect(data.accounts || [], data.active_account?.id || "");
       loadFolderAnalyticsSummary();
       if (!state.watchdogLoaded) loadWatchdog(false);
+      loadDbWidgetSummary(false);
     } catch (err) {
       document.getElementById("serverDot").className = "dot err";
       document.getElementById("serverLabel").textContent = "Lỗi kết nối Meta";
@@ -2877,6 +2916,7 @@
           </div>
           <p>${esc(safeSlice(p.message || "(Không có caption)", 180))}</p>
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
+            ${p.object_story_id && !p.cta_ready ? `<button class="btn btn-primary btn-sm js-attach-cta-dom" type="button" data-story-id="${esc(p.object_story_id)}">Gắn nút DOM</button>` : ""}
             ${p.object_story_id ? `<button class="btn btn-secondary btn-sm js-copy-post-id" type="button" data-story-id="${esc(p.object_story_id)}">Copy ID bài</button>` : ""}
             <a class="btn btn-ghost btn-sm" href="${esc(p.permalink_url || p.link)}" target="_blank" rel="noopener noreferrer">Mở bài gốc</a>
           </div>
@@ -3047,6 +3087,7 @@
       : `DOM Worker · Sẵn sàng 24/24 (${st.browser_channel || "chrome"})`;
     const parts = [];
     if (st.sent_count > 0) parts.push(`Đã gửi qua DOM: ${st.sent_count} tin`);
+    if (st.cta_attached_count > 0) parts.push(`Đã gắn CTA: ${st.cta_attached_count} bài`);
     if (st.last_login_ok_at) parts.push(`Phiên OK: ${String(st.last_login_ok_at).replace("T", " ").slice(0, 16)}`);
     if (st.last_error) parts.push(`Lưu ý: ${st.last_error}`);
     if (!parts.length) parts.push("Hỗ trợ rep 24/24 & thao tác Business Suite khi API bị giới hạn.");
@@ -4223,7 +4264,7 @@
   async function loadMessengerScripts() {
     try {
       const [scriptsData, kbData] = await Promise.all([
-        apiGet("/api/meta/messenger-scripts"),
+        apiGet(`/api/meta/messenger-scripts?project_id=${encodeURIComponent(state.activeProjectId || "ALL")}`),
         apiGet(`/api/meta/project-reply-knowledge?project_id=${encodeURIComponent(state.activeProjectId || "ALL")}`).catch(() => ({ items: [] })),
       ]);
       state.inboxScripts = scriptsData;
@@ -4597,6 +4638,55 @@
     await submitNewToken(input.value, input, label);
   });
 
+  document.getElementById("toggleAdminLockBtn")?.addEventListener("click", async () => {
+    if (state.accessTier === "admin") {
+      try {
+        const res = await apiPost("/api/auth/admin-lock", {});
+        state.csrfToken = String(res?.csrf_token || state.csrfToken);
+        applyRoleTierUi(res);
+        showToast("Đã chuyển về chế độ Nhân viên (ẩn Token & cấu hình lõi).", "ok");
+      } catch (err) {
+        showToast(err.message, "err");
+      }
+      return;
+    }
+    if (state.isLoopback) {
+      try {
+        const res = await apiPost("/api/auth/admin-unlock", { pin: "" });
+        state.csrfToken = String(res?.csrf_token || state.csrfToken);
+        applyRoleTierUi(res);
+        showToast("Đã mở khóa chế độ Admin / Dev trên máy chủ.", "ok");
+      } catch (err) {
+        showToast(err.message, "err");
+      }
+      return;
+    }
+    const pinInp = document.getElementById("adminPinInput");
+    if (pinInp) pinInp.value = "";
+    document.getElementById("adminUnlockDialog")?.showModal();
+  });
+
+  document.getElementById("cancelAdminUnlockBtn")?.addEventListener("click", () => {
+    document.getElementById("adminUnlockDialog")?.close();
+  });
+
+  document.getElementById("adminUnlockForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pin = String(document.getElementById("adminPinInput")?.value || "").trim();
+    if (!pin) return;
+    try {
+      const res = await apiPost("/api/auth/admin-unlock", { pin });
+      state.csrfToken = String(res?.csrf_token || state.csrfToken);
+      applyRoleTierUi(res);
+      const pinInp = document.getElementById("adminPinInput");
+      if (pinInp) pinInp.value = "";
+      document.getElementById("adminUnlockDialog")?.close();
+      showToast("Đã mở khóa chế độ Admin / Dev.", "ok");
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  });
+
   document.getElementById("openTokenBtn").addEventListener("click", () => {
     document.getElementById("tokenInput").value = "";
     document.getElementById("tokenDialog").showModal();
@@ -4652,7 +4742,8 @@
     const projParam = state.statsProjectId && state.statsProjectId !== "ALL"
       ? `&project_id=${encodeURIComponent(state.statsProjectId)}`
       : "";
-    return `/api/meta/ai-connect-pack?date_preset=${encodeURIComponent(preset)}&campaign_status=${encodeURIComponent(status)}${accParam}${projParam}&format=${encodeURIComponent(formatMode)}`;
+    const tierParam = state.accessTier === "admin" ? "admin" : "staff";
+    return `/api/meta/ai-connect-pack?date_preset=${encodeURIComponent(preset)}&campaign_status=${encodeURIComponent(status)}${accParam}${projParam}&tier=${encodeURIComponent(tierParam)}&format=${encodeURIComponent(formatMode)}`;
   }
 
   function triggerDownloadAiConnect() {
@@ -5125,6 +5216,25 @@
     }
   });
   document.getElementById("postsList").addEventListener("click", async (e) => {
+    const attachBtn = e.target.closest(".js-attach-cta-dom");
+    if (attachBtn) {
+      const sid = attachBtn.dataset.storyId || "";
+      if (!sid) return;
+      const origText = attachBtn.textContent;
+      attachBtn.disabled = true;
+      attachBtn.textContent = "Đang gắn DOM…";
+      try {
+        const res = await apiPost("/api/meta/dom-worker/attach-cta", { post_id: sid });
+        renderDomWorkerStatus(res.status || res);
+        showToast(res.already_ready ? "Bài đã có sẵn nút Gửi tin nhắn." : "Đã gắn nút Gửi tin nhắn qua DOM thành công!", "ok");
+        await loadPagePosts();
+      } catch (err) {
+        showToast("Lỗi gắn nút DOM: " + err.message, "err");
+        attachBtn.disabled = false;
+        attachBtn.textContent = origText;
+      }
+      return;
+    }
     const copyBtn = e.target.closest(".js-copy-post-id");
     if (!copyBtn) return;
     const sid = copyBtn.dataset.storyId || "";
@@ -5422,7 +5532,239 @@
     });
   });
 
+  function formatBytes(bytes) {
+    const n = Number(bytes || 0);
+    if (!n || n <= 0) return "0 B";
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let idx = 0;
+    let val = n;
+    while (val >= 1024 && idx < units.length - 1) {
+      val /= 1024;
+      idx += 1;
+    }
+    return `${val.toFixed(idx === 0 ? 0 : val >= 100 ? 0 : 1)} ${units[idx]}`;
+  }
+
+  function formatShortTime(iso) {
+    if (!iso) return "—";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso);
+    return d.toLocaleString("vi-VN", { hour12: false });
+  }
+
+  function dbStatusBadgeHtml(status, label) {
+    const st = String(status || "").toUpperCase();
+    if (st === "ONLINE") return `<span class="badge badge-ok">${esc(label || "ONLINE")}</span>`;
+    if (st === "EMPTY" || st === "DEGRADED") return `<span class="badge badge-warn">${esc(label || st)}</span>`;
+    return `<span class="badge badge-err">${esc(label || "MISSING")}</span>`;
+  }
+
+  function renderDbSidebarPill(snap) {
+    const dot = document.getElementById("dbStatusDot");
+    const lbl = document.getElementById("dbStatusLabel");
+    if (!dot || !lbl || !snap) return;
+    const sum = snap.summary || {};
+    const primaryOk = sum.primary_status === "ONLINE";
+    const hasIssue = Number(sum.issue_databases || 0) > 0;
+    dot.className = `dot ${primaryOk && !hasIssue ? "ok" : primaryOk ? "" : "err"}`;
+    const dbCount = Number(sum.total_databases || 1);
+    lbl.textContent = `DB Live · ${dbCount} kho · ${formatBytes(sum.total_size_bytes || 0)}`;
+  }
+
+  function renderDbWidgetModal(snap) {
+    if (!snap) return;
+    const hostEl = document.getElementById("dbWidgetHostMeta");
+    const stripEl = document.getElementById("dbWidgetSummaryStrip");
+    const listEl = document.getElementById("dbWidgetList");
+    const candWrap = document.getElementById("dbWidgetCandidatesWrap");
+    if (!stripEl || !listEl) return;
+
+    const host = snap.host || {};
+    const disk = snap.disk || {};
+    const sum = snap.summary || {};
+    if (hostEl) {
+      hostEl.textContent = `Máy chủ ${host.hostname || "local"} · Ổ ${disk.mount || ""} còn trống ${formatBytes(disk.free_bytes || 0)} / ${formatBytes(disk.total_bytes || 0)}`;
+    }
+
+    stripEl.innerHTML = `
+      <div class="dbw-kpi"><span>Database đang gom</span><strong>${Number(sum.total_databases || 0)}</strong></div>
+      <div class="dbw-kpi"><span>Trạng thái sẵn sàng</span><strong>${Number(sum.online_databases || 0)} / ${Number(sum.total_databases || 0)}</strong></div>
+      <div class="dbw-kpi"><span>Tổng dung lượng DB</span><strong>${esc(formatBytes(sum.total_size_bytes || 0))}</strong></div>
+      <div class="dbw-kpi"><span>Ổ đĩa còn trống</span><strong>${esc(formatBytes(disk.free_bytes || 0))}</strong></div>
+    `;
+
+    listEl.innerHTML = (snap.databases || [])
+      .map((db) => {
+        const tables = db.tables || [];
+        const tablesHtml = tables.length
+          ? `<div class="dbw-tables-grid">${tables
+              .map((t) => {
+                const cntTxt = t.record_count !== null && t.record_count !== undefined ? `${t.record_count} mục` : "";
+                const szTxt = t.size_bytes ? formatBytes(t.size_bytes) : "";
+                const statTxt = [cntTxt, szTxt].filter(Boolean).join(" · ") || (t.exists ? "OK" : "Trống");
+                return `<div class="dbw-table-item ${t.exists ? "" : "is-missing"}">
+                  <div class="dbw-table-name" title="${esc(t.name)}">
+                    <strong>${esc(t.label || t.name)}</strong>
+                    <small>${esc(t.name)}</small>
+                  </div>
+                  <span class="dbw-table-stat">${esc(statTxt)}</span>
+                </div>`;
+              })
+              .join("")}</div>`
+          : "";
+
+        const shardInfo = db.shard_count ? `<span>Inbox Shards: ${Number(db.shard_count)}</span>` : "";
+        const cacheInfo = db.cache_bytes ? `<span>Browser Profile Cache: ${esc(formatBytes(db.cache_bytes))}</span>` : "";
+        const removeBtn = !db.builtin
+          ? `<button class="btn btn-ghost btn-xs js-remove-server-db" type="button" data-db-id="${esc(db.id)}">Gỡ khỏi Widget</button>`
+          : "";
+
+        return `<article class="dbw-card ${db.builtin ? "is-primary" : ""}">
+          <div class="dbw-card-top">
+            <div class="dbw-card-title">
+              <strong>${esc(db.name)}</strong>
+              <span class="dbw-engine-tag">${esc(db.engine_label || db.kind)}</span>
+              ${dbStatusBadgeHtml(db.status, db.status_label)}
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;">
+              ${db.backup_supported ? `<a class="btn btn-secondary btn-xs" href="/api/system/databases/backup">Sao lưu (.zip)</a>` : ""}
+              ${removeBtn}
+            </div>
+          </div>
+          ${db.path ? `<div class="dbw-path">${esc(db.path)}</div>` : ""}
+          ${db.notes ? `<div class="dbw-notes">${esc(db.notes)}</div>` : ""}
+          <div class="dbw-meta-row">
+            <span>Dự án: ${esc(db.project || "—")}</span>
+            <span>Dung lượng: ${esc(formatBytes(db.size_bytes || 0))}</span>
+            <span>Bảng / Tệp: ${Number(db.table_count || 0)}</span>
+            ${shardInfo}
+            ${cacheInfo}
+            <span>Cập nhật: ${esc(formatShortTime(db.updated_at))}</span>
+          </div>
+          ${tablesHtml}
+        </article>`;
+      })
+      .join("");
+
+    const cands = snap.candidates || [];
+    if (candWrap) {
+      if (!cands.length) {
+        candWrap.classList.add("hidden");
+        candWrap.innerHTML = "";
+      } else {
+        candWrap.classList.remove("hidden");
+        candWrap.innerHTML = `
+          <div class="dbw-cand-head">Phát hiện ${cands.length} Database khác trên máy chủ chưa gom vào Widget:</div>
+          <div class="dbw-cand-list">
+            ${cands
+              .map(
+                (c, idx) => `<div class="dbw-cand-row">
+                  <div class="dbw-cand-info">
+                    <strong>${esc(c.name)}</strong> <span class="dbw-engine-tag">${esc(c.engine_label || c.kind)}</span>
+                    <small title="${esc(c.path)}">${esc(c.path)}</small>
+                  </div>
+                  <button class="btn btn-secondary btn-xs js-quick-add-db" type="button" data-cand-idx="${idx}">+ Gom vào Widget</button>
+                </div>`
+              )
+              .join("")}
+          </div>
+        `;
+      }
+    }
+  }
+
+  async function loadDbWidgetSummary(openModal = false) {
+    try {
+      const snap = await apiGet("/api/system/databases");
+      state.dbSnapshot = snap;
+      renderDbSidebarPill(snap);
+      const dlg = document.getElementById("dbWidgetDialog");
+      if (openModal || dlg?.open) {
+        renderDbWidgetModal(snap);
+        if (openModal && dlg && !dlg.open) dlg.showModal();
+      }
+    } catch (err) {
+      const dot = document.getElementById("dbStatusDot");
+      const lbl = document.getElementById("dbStatusLabel");
+      if (dot) dot.className = "dot err";
+      if (lbl) lbl.textContent = "Database · Chưa kết nối";
+      if (openModal) showToast(err.message, "err");
+    }
+  }
+
+  document.getElementById("openDbWidgetBtn")?.addEventListener("click", () => loadDbWidgetSummary(true));
+  document.getElementById("closeDbWidgetBtn")?.addEventListener("click", () => document.getElementById("dbWidgetDialog")?.close());
+  document.getElementById("refreshDbWidgetBtn")?.addEventListener("click", () => loadDbWidgetSummary(false));
+  document.getElementById("popoutDbWidgetBtn")?.addEventListener("click", () => {
+    window.open("/db-widget", "KhaiHoanDbWidget", "width=560,height=740,noopener");
+  });
+
+  document.getElementById("dbWidgetAddForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("dbAddSubmitBtn");
+    if (btn) btn.disabled = true;
+    try {
+      const snap = await apiPost("/api/system/databases", {
+        name: document.getElementById("dbAddName")?.value || "",
+        project: document.getElementById("dbAddProject")?.value || "",
+        kind: document.getElementById("dbAddKind")?.value || "sqlite",
+        engine_label: document.getElementById("dbAddEngine")?.value || "",
+        path: document.getElementById("dbAddPath")?.value || "",
+        notes: document.getElementById("dbAddNotes")?.value || "",
+      });
+      state.dbSnapshot = snap;
+      renderDbSidebarPill(snap);
+      renderDbWidgetModal(snap);
+      e.target.reset();
+      const det = document.getElementById("dbWidgetAddDetails");
+      if (det) det.open = false;
+      showToast("Đã gom Database mới vào Widget máy chủ.", "ok");
+    } catch (err) {
+      showToast(err.message, "err");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  document.getElementById("dbWidgetDialog")?.addEventListener("click", async (e) => {
+    const quickBtn = e.target.closest(".js-quick-add-db");
+    if (quickBtn) {
+      const idx = Number(quickBtn.dataset.candIdx);
+      const cand = (state.dbSnapshot?.candidates || [])[idx];
+      if (!cand) return;
+      quickBtn.disabled = true;
+      try {
+        const snap = await apiPost("/api/system/databases", cand);
+        state.dbSnapshot = snap;
+        renderDbSidebarPill(snap);
+        renderDbWidgetModal(snap);
+        showToast(`Đã gom '${cand.name}' vào Widget.`, "ok");
+      } catch (err) {
+        showToast(err.message, "err");
+        quickBtn.disabled = false;
+      }
+      return;
+    }
+    const rmBtn = e.target.closest(".js-remove-server-db");
+    if (rmBtn) {
+      const dbId = rmBtn.dataset.dbId || "";
+      if (!dbId) return;
+      rmBtn.disabled = true;
+      try {
+        const snap = await apiPost("/api/system/databases/delete", { id: dbId });
+        state.dbSnapshot = snap;
+        renderDbSidebarPill(snap);
+        renderDbWidgetModal(snap);
+        showToast("Đã gỡ Database khỏi danh sách theo dõi của Widget.", "ok");
+      } catch (err) {
+        showToast(err.message, "err");
+        rmBtn.disabled = false;
+      }
+    }
+  });
+
   const initialHash = location.hash.replace(/^#/, "").trim();
   if (initialHash) activateTab(initialHash);
   loadCockpit();
+  loadDbWidgetSummary(false);
 })();

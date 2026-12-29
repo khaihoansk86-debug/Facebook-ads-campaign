@@ -648,6 +648,12 @@ def synthesize_project_reply_knowledge(
     k_dir = _resolve_knowledge_dir(knowledge_dir)
     md_path = k_dir / f"{pid}.md"
     _write_text_atomic(md_path, md_text)
+    if knowledge_dir is None:
+        try:
+            from ads_core.project_module_service import sync_learned_files_to_module
+            sync_learned_files_to_module(pid)
+        except Exception:
+            pass
 
     idx_file = _resolve_knowledge_index_path(index_path)
     now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -1247,7 +1253,12 @@ def _sanitize_brand_voice_reply(text: str, *, brand_self: str, cust_addr: str) -
     return out.strip()[:600]
 
 
-def _analyze_thread_context(history_messages: list[dict[str, Any]] | None, current_text: str) -> dict[str, bool]:
+def _analyze_thread_context(
+    history_messages: list[dict[str, Any]] | None,
+    current_text: str,
+    *,
+    sales_profile: dict[str, str] | None = None,
+) -> dict[str, bool]:
     """Detect already-sent clinic CTAs, quoted prices, and retail-product intent so replies never sound robotic."""
     page_blob = " ".join(
         str(m.get("text") or "").lower()
@@ -1268,7 +1279,13 @@ def _analyze_thread_context(history_messages: list[dict[str, Any]] | None, curre
     return {
         "already_invited_skin_check": any(k in page_blob for k in ("soi da miễn phí", "soi da", "ghé tiệm", "ghé bên")),
         "already_quoted_price": bool(_PRICE_AMOUNT_RE.search(page_blob)),
-        "already_gave_address": any(k in page_blob for k in ("vạn thủy tú", "lạc đạo", "phan thiết", "địa chỉ")),
+        "already_gave_address": any(
+            k in page_blob
+            for k in tuple(
+                [tok for tok in (str((sales_profile or {}).get("address") or "").lower().split(",")) if len(tok.strip()) >= 4]
+                + ["địa chỉ", "số nhà", "tại tiệm", "tại quầy", "tại shop", "hotline"]
+            )
+        ),
         "is_product_inquiry": is_product,
     }
 
@@ -1317,8 +1334,11 @@ def answer_customer_message_from_knowledge(
     if page_id and not route.get("auto_reply_enabled", True):
         return None
 
+    from ads_core.project_module_service import get_project_manual_knowledge
+
     idx_doc = _read_json_safe(_resolve_knowledge_index_path(index_path))
     knowledge = dict((idx_doc.get("projects") or {}).get(pid) or {}) if pid else {}
+    manual_md = get_project_manual_knowledge(pid) if (pid and knowledge_dir is None) else ""
     md_text = str(knowledge.get("markdown") or "")
     if not md_text and pid:
         md_file = _resolve_knowledge_dir(knowledge_dir) / f"{pid}.md"
@@ -1328,7 +1348,7 @@ def answer_customer_message_from_knowledge(
             except OSError:
                 md_text = ""
 
-    if not knowledge and not ad_rule:
+    if not knowledge and not manual_md and not ad_rule:
         return None
     if pid and knowledge and not knowledge.get("auto_knowledge_reply_enabled", True):
         return None
@@ -1347,9 +1367,9 @@ def answer_customer_message_from_knowledge(
     topic_faq = knowledge.get("topic_faq") or {}
     brand_self, cust_addr = _infer_customer_pronouns(history_messages, text, knowledge.get("tone_profile"))
     closing_stage, stage_goal = _detect_closing_stage(history_messages, text, payload_str, sales_profile=sales_profile)
-    ctx_flags = _analyze_thread_context(history_messages, text)
+    ctx_flags = _analyze_thread_context(history_messages, text, sales_profile=sales_profile)
 
-    if md_text and text:
+    if (manual_md or md_text) and text:
         resolved_ad_name = str(ad_name or (ad_rule or {}).get("ad_name") or "").strip()
         extra_guardrails: list[str] = []
         if ctx_flags["already_invited_skin_check"]:
@@ -1369,12 +1389,14 @@ def answer_customer_message_from_knowledge(
             "1) Chỉ viết 1–2 câu ngắn gọn tự nhiên (~50–150 ký tự), có 'dạ / ạ / nha' đúng chất nói chuyện miền Nam, KHÔNG viết văn AI hoa mỹ, KHÔNG dùng 'quý khách / chúng tôi / gửi thông tin liệu trình... để bạn xem nhanh'.\n"
             f"2) TUYỆT ĐỐI KHÔNG gắn tên Facebook đầy đủ của khách vào câu (cấm viết kiểu 'nha Phạm Thi ơi', 'nghen Thanh Thúy'); chỉ xưng `{brand_self}` và gọi `{cust_addr}` nhất quán đúng 1 cặp.\n"
             "3) Đọc kỹ LỊCH SỬ HỘI THOẠI để nối đúng mạch đang nói; những gì Page ĐÃ nhắn trước đó (giá đã báo, lời mời soi da, địa chỉ) KHÔNG lặp lại máy móc.\n"
-            "4) Chỉ dùng đúng giá & dịch vụ có trong FILE KIẾN THỨC DỰ ÁN. Nếu tin mới chỉ là khách xác nhận xong/kết bạn Zalo/hẹn để sau/cảm ơn (ví dụ 'e kb r á', 'ok shop', 'có gì đặt sau') thì trả về skip_reply=true, confident=false. Nếu khách hỏi thuốc uống/date/tồn kho/ảnh chưa rõ thì trả confident=false để đẩy nhân viên."
+            "4) Chỉ dùng đúng giá & dịch vụ có trong FILE KIẾN THỨC DỰ ÁN. Nếu tin mới chỉ là khách xác nhận xong/kết bạn Zalo/hẹn để sau/cảm ơn (ví dụ 'e kb r á', 'ok shop', 'có gì đặt sau') thì trả về skip_reply=true, confident=false. Nếu khách hỏi thuốc uống/date/tồn kho/ảnh chưa rõ thì trả confident=false để đẩy nhân viên.\n"
+            "5) Tuyệt đối KHÔNG dừng ở câu trả lời cụt hoặc thụ động ('tuỳ tình trạng sẽ được tư vấn', 'dạ 1 lần ạ'). Sau khi trả lời thẳng trọng tâm, BẮT BUỘC kết bằng 1 câu hỏi mở nhẹ, tự nhiên (dấu ?) để dẫn bước tiếp theo (hỏi tình trạng da, 2 khung giờ tiện ghé, hoặc mẫu/size/địa chỉ)."
             + guardrail_block
             + '\nTrả về đúng JSON: {"reply": "...", "confident": true/false, "skip_reply": false, "stage": "'
             + closing_stage
             + '"}.\n\n'
-            f"=== FILE KIẾN THỨC DỰ ÁN ===\n{md_text[:3600]}\n\n"
+            + (f"=== KIẾN THỨC CỨNG DỰ ÁN (ƯU TIÊN SỐ 1 — KHÔNG SAI LỆCH) ===\n{manual_md[:2600]}\n\n" if manual_md else "")
+            + (f"=== GIỌNG VĂN & CA MẪU TỰ HỌC ===\n{md_text[:2600]}\n\n" if md_text else "")
             + (f"=== LỊCH SỬ HỘI THOẠI GẦN NHẤT ===\n{history_snippet}\n\n" if history_snippet else "")
             + f"=== TIN NHẮN MỚI NHẤT CỦA KHÁCH ===\n{text[:450]}"
         )
@@ -1472,6 +1494,152 @@ def _silent_recency_phrases(msgs: list[dict[str, Any]], now_dt: datetime | None 
     return "hôm qua", "từ hôm qua (cách đây >10 giờ)"
 
 
+_CLOSING_HOOK_RE = re.compile(
+    r"(?:"
+    r"mấy\s*giờ|khung\s*(?:giờ\s*)?nào|khi\s*nào|hôm\s*nay|ngày\s*mai|cuối\s*tuần|tuần\s*này"
+    r"|thứ\s*[2-7]|chủ\s*nhật|nay\s*hay\s*mai|trưa\s*hay\s*chiều"
+    r"|cho\s*(?:bên\s*)?(?:em|mình|shop)\s*xin|xin\s*(?:sđt|số\s*điện\s*thoại|tên|địa\s*chỉ)"
+    r"|(?:chị|bạn|mình|anh|em)\s*(?:ghé|qua|đặt|lấy|chọn|bị|thích)"
+    r"|tình\s*trạng\s*da\s*(?:mình|chị|bạn|em)\s*(?:hiện|đang|sao|thế\s*nào)"
+    r"|chiều\s*cao\s*cân\s*nặng|mặc\s*size\s*nào|chọn\s*(?:size|màu)"
+    r"|giao\s*(?:tận\s*nơi|cod)|đặt\s*lịch|giữ\s*(?:lịch|suất|mẫu|size)"
+    r"|cần\s*(?:bên\s*(?:em|mình|shop)|[a-zà-ỹ]{2,8})\s*(?:tư\s*vấn\s*thêm|check\s*thêm|hỗ\s*trợ\s*thêm|đặt\s*giao)"
+    r"|tiện\s*khung\s*nào|xem\s*sao\s*rồi|còn\s*băn\s*khoăn\s*chỗ\s*nào"
+    r")",
+    re.IGNORECASE,
+)
+_PASSIVE_CTA_RE = re.compile(
+    r"(?:"
+    r"tuỳ\s*(?:theo\s*)?tình\s*trạng|tùy\s*(?:theo\s*)?tình\s*trạng"
+    r"|sẽ\s*được\s*tư\s*vấn"
+    r"|khi\s*nào\s*(?:rảnh|tiện)\s*(?:thì\s*)?(?:ghé|nhắn|qua)"
+    r"|nếu\s*tiện\s*(?:bạn|chị|mình)\s*(?:cứ\s*)?ghé"
+    r")",
+    re.IGNORECASE,
+)
+_STAFF_PENDING_PROMISE_RE = re.compile(
+    r"(?:"
+    r"(?:cty|công\s*ty|hãng|kho|bác\s*sĩ|dược\s*sĩ)\s*(?:chưa|đang)\s*(?:trả\s*lời|phản\s*hồi|check|kiểm\s*tra|báo)"
+    r"|(?:sẽ|em|mình|shop|bên\s*(?:em|mình))\s*(?:báo\s*lại|nhắn\s*lại|liên\s*hệ\s*lại|check\s*lại\s*kho|kiểm\s*tra\s*lại\s*kho)"
+    r"|(?:chờ|đợi)\s*(?:bên\s*)?(?:em|cty|công\s*ty|kho|một\s*chút|xíu)?\s*(?:trả\s*lời|check|kiểm\s*tra|báo)"
+    r"|để\s*(?:em|mình|shop)\s*(?:hỏi\s*lại|check\s*lại|kiểm\s*tra\s*lại)"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def analyze_conversation_closing_gap(
+    conv_or_messages: dict[str, Any] | list[dict[str, Any]],
+    *,
+    sales_profile: dict[str, str] | None = None,
+    project_id: str = "",
+    page_id: str = "",
+    projects_path: Path = DEFAULT_PROJECTS_PATH,
+) -> dict[str, Any]:
+    """Evaluate whether Page's trailing reply closed cleanly or ended 'thiếu chốt / chưa ổn'."""
+    if isinstance(conv_or_messages, list):
+        conv: dict[str, Any] = {"messages": conv_or_messages, "page_id": page_id, "project_id": project_id}
+    else:
+        conv = dict(conv_or_messages or {})
+
+    msgs = sorted(conv.get("messages") or [], key=lambda m: str(m.get("created_time") or ""))
+    cust_indices = [i for i, m in enumerate(msgs) if isinstance(m, dict) and str(m.get("sender_role") or "") == "customer"]
+    if not cust_indices:
+        return {
+            "needs_closing": False,
+            "gap_code": "NO_CUSTOMER_TURN",
+            "gap_label": "Chưa có tin nhắn khách",
+            "last_reply_by": "none",
+            "recommended_action": "",
+        }
+    last_cust_idx = cust_indices[-1]
+    if last_cust_idx == len(msgs) - 1:
+        return {
+            "needs_closing": False,
+            "gap_code": "AWAITING_REPLY",
+            "gap_label": "Khách nhắn cuối, đang chờ Page trả lời",
+            "last_reply_by": "customer",
+            "recommended_action": "",
+        }
+
+    trailing_page = [
+        m
+        for m in msgs[last_cust_idx + 1 :]
+        if isinstance(m, dict) and str(m.get("sender_role") or "") == "page" and str(m.get("text") or "").strip()
+    ]
+    real_trailing = [m for m in trailing_page if not _is_automated_page_noise(str(m.get("text") or ""))]
+    if not real_trailing:
+        return {
+            "needs_closing": False,
+            "gap_code": "ONLY_AUTO_GREETING",
+            "gap_label": "Mới có tin chào tự động của Meta",
+            "last_reply_by": "meta_greeting",
+            "recommended_action": "",
+        }
+
+    has_ai_channel = any(bool(str(m.get("channel") or "").strip()) for m in real_trailing)
+    last_reply_by = "ai" if has_ai_channel else "human"
+    trailing_texts = [str(m.get("text") or "").strip() for m in real_trailing if str(m.get("text") or "").strip()]
+    trailing_blob = " ".join(trailing_texts)
+    last_text = trailing_texts[-1] if trailing_texts else ""
+
+    if str(conv.get("quality_stage") or "") == "BOOKED_OR_PHONE" or conv.get("has_booking_signal") or conv.get("has_phone"):
+        return {
+            "needs_closing": False,
+            "gap_code": "ALREADY_BOOKED",
+            "gap_label": "Khách đã có SĐT/tín hiệu đặt lịch",
+            "last_reply_by": last_reply_by,
+            "recommended_action": "",
+        }
+    if _STAFF_PENDING_PROMISE_RE.search(trailing_blob):
+        return {
+            "needs_closing": False,
+            "suppress_followup": True,
+            "gap_code": "STAFF_PENDING_PROMISE",
+            "gap_label": "Nhân viên đã hẹn chờ kiểm tra / sẽ báo lại — AI không chen ngang",
+            "last_reply_by": last_reply_by,
+            "recommended_action": "",
+        }
+
+    has_q_mark = "?" in trailing_blob
+    has_hook = bool(_CLOSING_HOOK_RE.search(trailing_blob)) or (has_q_mark and len(last_text) >= 16)
+    is_passive = bool(_PASSIVE_CTA_RE.search(trailing_blob))
+
+    if has_hook and not is_passive:
+        return {
+            "needs_closing": False,
+            "gap_code": "HAS_CLOSING_HOOK",
+            "gap_label": "Đã có câu hỏi/CTA dẫn chốt rõ ràng",
+            "last_reply_by": last_reply_by,
+            "recommended_action": "",
+        }
+
+    compact_len = len(re.sub(r"\s+", " ", trailing_blob).strip())
+    if is_passive:
+        return {
+            "needs_closing": True,
+            "gap_code": "PASSIVE_WEAK_CTA",
+            "gap_label": "Chốt thụ động ('tùy tình trạng/nếu tiện'), thiếu câu hỏi chốt lịch",
+            "last_reply_by": last_reply_by,
+            "recommended_action": "Nối tiếp nhẹ với 1 câu hỏi chọn 2 phương án cụ thể thay vì nói chung chung.",
+        }
+    if compact_len <= 36 and not has_q_mark:
+        return {
+            "needs_closing": True,
+            "gap_code": "BARE_SHORT_REPLY",
+            "gap_label": "Trả lời quá ngắn/cụt ('" + last_text[:30] + "'), chưa dẫn bước tiếp theo",
+            "last_reply_by": last_reply_by,
+            "recommended_action": "Không lặp lại câu vừa trả lời, hỏi thẳng tình trạng hoặc gợi 2 khung giờ giữ lịch.",
+        }
+    return {
+        "needs_closing": True,
+        "gap_code": "MISSING_CLOSING_HOOK",
+        "gap_label": "Đã báo thông tin/giá nhưng dừng ngang, thiếu câu hỏi chốt",
+        "last_reply_by": last_reply_by,
+        "recommended_action": "Bỏ qua phần giá/thông tin đã báo, thêm 1 câu hỏi ngắn dẫn về đặt lịch/chốt đơn.",
+    }
+
+
 def craft_silent_followup_message(
     conv: dict[str, Any],
     *,
@@ -1480,8 +1648,10 @@ def craft_silent_followup_message(
     index_path: Path | None = None,
     use_llm: bool = True,
     now_dt: datetime | None = None,
+    closing_gap: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Craft a gentle, context-aware 24h follow-up nudge isolated to the conversation's Project & Model."""
+    """Craft a gentle, context-aware 24h follow-up or missing-close nudge isolated to Project & Model."""
+    from ads_core.project_module_service import get_project_manual_knowledge
     from ads_core.project_router import resolve_page_route
 
     page_id = str(conv.get("page_id") or "").strip()
@@ -1500,7 +1670,17 @@ def craft_silent_followup_message(
     brand_self, cust_addr = _infer_customer_pronouns(msgs, last_cust_txt, tp)
     history_snippet = _format_history_snippet(msgs, limit=6)
     recency_word, recency_hint = _silent_recency_phrases(msgs, now_dt=now_dt)
-    ctx_flags = _analyze_thread_context(msgs, last_cust_txt)
+    ctx_flags = _analyze_thread_context(msgs, last_cust_txt, sales_profile=sales_profile)
+    gap_info = closing_gap or analyze_conversation_closing_gap(
+        conv,
+        sales_profile=sales_profile,
+        project_id=pid,
+        page_id=page_id,
+        projects_path=projects_path,
+    )
+    needs_closing = bool(gap_info.get("needs_closing"))
+
+    manual_md = get_project_manual_knowledge(pid) if (pid and knowledge_dir is None) else ""
     md_text = str(knowledge.get("markdown") or "")
     if not md_text and pid:
         md_file = _resolve_knowledge_dir(knowledge_dir) / f"{pid}.md"
@@ -1509,26 +1689,36 @@ def craft_silent_followup_message(
                 md_text = md_file.read_text(encoding="utf-8")
             except OSError:
                 md_text = ""
+    combined_kb = "\n\n".join(x for x in (manual_md[:2000], md_text[:1600]) if x).strip()
 
     if use_llm and history_snippet:
         product_rule = (
-            "Khách đang hỏi MUA SẢN PHẨM/TUÝP THUỐC -> hỏi nhẹ xem có cần đặt giao hoặc tư vấn thêm cách dùng không, TUYỆT ĐỐI KHÔNG mời ghé spa soi da."
+            "Khách đang hỏi MUA SẢN PHẨM/TUÝP THUỐC -> hỏi nhẹ xem có cần đặt giao tận nơi hoặc tư vấn thêm cách dùng không, TUYỆT ĐỐI KHÔNG mời ghé spa soi da."
             if ctx_flags["is_product_inquiry"]
             else (
-                "Page đã mời soi da trước đó rồi -> KHÔNG lặp lại cụm 'soi da miễn phí', chỉ hỏi nhẹ khách còn lăn tăn gì về gói vừa báo hoặc cần giữ khung giờ không."
+                "Page đã mời soi da trước đó rồi -> KHÔNG lặp lại cụm 'soi da miễn phí', chỉ hỏi nhẹ khách còn lăn tăn gì về gói vừa báo hoặc rảnh khung trưa/chiều để giữ lịch."
                 if ctx_flags["already_invited_skin_check"]
-                else f"Dẫn nhẹ tự nhiên về: {sales_profile['closing_cta']}."
+                else f"Dẫn nhẹ bằng 1 câu hỏi chọn lựa cụ thể hướng tới: {sales_profile['closing_cta']}."
             )
         )
+        closing_rescue_block = (
+            f"\n- TÌNH HUỐNG ĐẶC BIỆT (THIẾU CHỐT - {gap_info.get('gap_code')}): Tin trước đó của Page trả lời chưa có câu hỏi chốt ({gap_info.get('gap_label')}). "
+            "Hãy nối tiếp MƯỢT NHƯ NGƯỜI THẬT từ ý Page vừa nói ở trên (KHÔNG lặp lại giá/số buổi đã báo), hỏi đúng 1 câu dễ trả lời (chọn 2 phương án: tình trạng da hoặc 2 khung giờ) kết thúc bằng dấu `?`. "
+            "CẤM viết câu rập khuôn thụ động kiểu 'nếu tiện bạn ghé bên mình soi da miễn phí để kiểm tra tình trạng da...' không có câu hỏi."
+            if needs_closing
+            else ""
+        )
         llm_prompt = (
-            f"Bạn là nhân viên CSKH của dự án ({model_kind}) đang nhắn nhắc lại nhẹ nhàng trong khung 24h cho khách im lặng ({recency_hint}).\n"
+            f"Bạn là nhân viên tư vấn kỳ cựu của dự án ({model_kind}) đang nhắn tiếp nối cực mượt trong khung 24h cho khách ({recency_hint}).\n"
             f"- Xưng hô BẮT BUỘC: tự xưng `{brand_self}`, gọi khách `{cust_addr}`.\n"
             "Yêu cầu:\n"
-            "1) Chỉ 1–2 câu ngắn tự nhiên (~50–140 ký tự), không hối thúc thô, không bịa khuyến mãi ngoài FILE KIẾN THỨC, KHÔNG gọi tên Facebook đầy đủ của khách cuối câu.\n"
+            "1) Chỉ 1–2 câu ngắn tự nhiên (~50–150 ký tự), giọng miền Nam gần gũi ('dạ / nha / ạ'), KHÔNG bịa khuyến mãi ngoài FILE KIẾN THỨC, KHÔNG gọi tên Facebook đầy đủ của khách cuối câu.\n"
             f"2) {product_rule}\n"
-            "3) Nếu khách đã chốt xong / đã kết bạn Zalo / bảo để đặt sau / cảm ơn kết thúc -> đặt should_send=false để không làm phiền.\n"
+            "3) BẮT BUỘC kết bằng 1 câu hỏi nhẹ có dấu `?` để khách dễ nhắn lại (chọn giờ / hỏi tình trạng / hỏi size-địa chỉ).\n"
+            "4) Nếu khách đã chốt xong / đã kết bạn Zalo / bảo để đặt sau / cảm ơn kết thúc -> đặt should_send=false để không làm phiền."
+            f"{closing_rescue_block}\n"
             'Trả về đúng JSON: {"nudge": "...", "should_send": true/false}.\n\n'
-            f"=== FILE KIẾN THỨC ===\n{md_text[:2200]}\n\n"
+            f"=== FILE KIẾN THỨC DỰ ÁN ===\n{combined_kb[:2800]}\n\n"
             f"=== LỊCH SỬ CHAT ===\n{history_snippet}"
         )
         raw = _call_gemini_text(llm_prompt, json_mode=True)
@@ -1536,10 +1726,15 @@ def craft_silent_followup_message(
             try:
                 parsed = json.loads(raw)
                 if parsed.get("should_send") is False:
-                    return {"nudge_text": "", "source": "gemini_silent_skip", "project_id": pid}
+                    return {"nudge_text": "", "source": "gemini_silent_skip", "project_id": pid, "closing_gap": gap_info}
                 nudge = str(parsed.get("nudge") or "").strip()
                 if nudge:
-                    return {"nudge_text": _sanitize_brand_voice_reply(nudge, brand_self=brand_self, cust_addr=cust_addr)[:320], "source": "gemini_silent_followup", "project_id": pid}
+                    return {
+                        "nudge_text": _sanitize_brand_voice_reply(nudge, brand_self=brand_self, cust_addr=cust_addr)[:320],
+                        "source": "gemini_closing_rescue" if needs_closing else "gemini_silent_followup",
+                        "project_id": pid,
+                        "closing_gap": gap_info,
+                    }
             except (json.JSONDecodeError, TypeError):
                 pass
 
@@ -1548,13 +1743,24 @@ def craft_silent_followup_message(
     topic_label = _topic_display_name(primary).split("/")[0].strip().lower()
     if model_kind == "PIXEL_ECOM":
         nudge = (
-            f"Dạ {cust_addr} ơi, không biết mẫu mình hỏi {recency_word} {cust_addr} còn cần {brand_self} check thêm size hay màu nào không ạ? "
-            f"Nhắn {brand_self} giữ mẫu trước kẻo hết size nha!"
+            f"Dạ {cust_addr} ơi, mẫu {recency_word} {brand_self} vừa báo mình cao nặng tầm bao nhiêu để {brand_self} check chuẩn size + giữ mẫu giao COD cho mình ạ?"
+            if needs_closing
+            else f"Dạ {cust_addr} ơi, không biết mẫu mình hỏi {recency_word} {cust_addr} còn cần {brand_self} check thêm size hay màu nào không ạ? Nhắn {brand_self} giữ mẫu trước kẻo hết size nha!"
         )
     elif model_kind == "HYBRID" or ctx_flags["is_product_inquiry"]:
         nudge = (
-            f"Dạ {cust_addr} ơi, sản phẩm mình quan tâm {recency_word} không biết {cust_addr} còn cần {brand_self} hỗ trợ thêm cách dùng hay đặt giao tận nơi không ạ?"
+            f"Dạ {cust_addr} ơi, sản phẩm mình hỏi {recency_word} không biết {cust_addr} muốn ghé trực tiếp hay {brand_self} gửi ship tận nơi luôn ạ?"
+            if needs_closing
+            else f"Dạ {cust_addr} ơi, sản phẩm mình quan tâm {recency_word} không biết {cust_addr} còn cần {brand_self} hỗ trợ thêm cách dùng hay đặt giao tận nơi không ạ?"
         )
+    elif needs_closing:
+        if ctx_flags["already_invited_skin_check"]:
+            nudge = f"Dạ {cust_addr} ơi, phần {brand_self} mới trao đổi {recency_word}, không biết nay hay cuối tuần {cust_addr} tiện khung trưa hay chiều để {brand_self} giữ sẵn lịch đỡ đợi ạ?"
+        else:
+            nudge = (
+                f"Dạ {cust_addr} ơi, phần {brand_self} vừa báo {recency_word} chưa kịp hỏi kỹ: da mình hiện đang băn khoăn điểm nào nhất, "
+                f"hay hôm nay/mai {cust_addr} tiện ghé {sales_profile['closing_cta']} em xem trực tiếp rồi chốt đúng nhu cầu nha?"
+            )
     elif conv.get("asked_price") or str(conv.get("quality_stage") or "") == "PRICE_ONLY_OR_DROP":
         focus = f" gói {topic_label}" if primary not in {"general", "pricing"} else ""
         if ctx_flags["already_invited_skin_check"]:
@@ -1562,12 +1768,17 @@ def craft_silent_followup_message(
         else:
             nudge = (
                 f"Dạ {cust_addr} ơi, không biết{focus} {brand_self} báo {recency_word} mình còn băn khoăn chỗ nào không ạ? "
-                f"Nay hoặc mai {cust_addr} tiện cứ {sales_profile['closing_cta']} trước cho yên tâm nha!"
+                f"Nay hoặc mai {cust_addr} tiện ghé {sales_profile['closing_cta']} để {brand_self} kiểm tra trực tiếp cho yên tâm nha?"
             )
     else:
         nudge = (
-            f"Dạ {cust_addr} ơi, không biết tuần này {cust_addr} tiện khung nào để {brand_self} {sales_profile['booking_noun']} cho mình nha?"
+            f"Dạ {cust_addr} ơi, không biết tuần này {cust_addr} tiện khung nào để {brand_self} {sales_profile['booking_noun']} cho mình ạ?"
             if ctx_flags["already_invited_skin_check"]
-            else f"Dạ {cust_addr} ơi, {brand_self} vẫn hỗ trợ {sales_profile['closing_cta']} ({sales_profile['trust_anchor']}) đó ạ. Không biết tuần này {cust_addr} tiện khung nào để {brand_self} {sales_profile['booking_noun']} nha?"
+            else f"Dạ {cust_addr} ơi, {brand_self} vẫn hỗ trợ {sales_profile['closing_cta']} ({sales_profile['trust_anchor']}) đó ạ. Tuần này {cust_addr} tiện khung nào để {brand_self} {sales_profile['booking_noun']} cho mình ạ?"
         )
-    return {"nudge_text": nudge[:320], "source": "rule_silent_followup", "project_id": pid}
+    return {
+        "nudge_text": nudge[:320],
+        "source": "rule_closing_rescue" if needs_closing else "rule_silent_followup",
+        "project_id": pid,
+        "closing_gap": gap_info,
+    }

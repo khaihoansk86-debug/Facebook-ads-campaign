@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="cockpit.css?v=20261222-domworker1">
+  <link rel="stylesheet" href="cockpit.css?v=20261228-rbac1">
 </head>
 <body>
   <div class="app-layout">
@@ -68,7 +68,16 @@
           <span class="dot" id="serverDot"></span>
           <span id="serverLabel">Đang kết nối…</span>
         </div>
-        <button class="btn btn-secondary btn-sm sidebar-token-btn" type="button" id="openTokenBtn">
+        <button class="db-pill-btn" type="button" id="openDbWidgetBtn" data-admin-only="1" title="Mở Widget thống kê &amp; sao lưu Database trên máy chủ">
+          <svg class="db-pill-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <ellipse cx="12" cy="5" rx="8" ry="3"/>
+            <path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/>
+            <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>
+          </svg>
+          <span class="db-pill-text" id="dbStatusLabel">Database · Đang kiểm tra…</span>
+          <span class="dot" id="dbStatusDot"></span>
+        </button>
+        <button class="btn btn-secondary btn-sm sidebar-token-btn" type="button" id="openTokenBtn" data-admin-only="1">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
           <span>Đổi Token Meta</span>
         </button>
@@ -85,12 +94,14 @@
           <div class="project-scope-strip" id="globalProjectScope">Đang xem toàn bộ Dự án · chọn Folder để lọc Camp, Báo cáo, Inbox &amp; Giám sát về cùng một ngữ cảnh.</div>
         </div>
         <div class="topbar-actions">
+          <span class="role-mode-pill is-staff" id="roleTierBadge" title="Phân quyền vận hành an toàn: Nhân viên tự sửa Dự án, Page, Kiến thức &amp; Dữ liệu Ads; chỉ Admin/Dev mới chạm Token &amp; Hệ thống.">👤 Nhân viên · Vận hành</span>
+          <button class="btn btn-ghost btn-sm" type="button" id="toggleAdminLockBtn" title="Mở khóa chế độ Admin / Dev bằng mã PIN hoặc khóa về chế độ Nhân viên">Mở khóa Admin</button>
           <button class="btn btn-secondary btn-sm" type="button" id="refreshBtn" title="Làm mới dữ liệu tab đang xem">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
             <span>Làm mới</span>
           </button>
-          <button class="btn btn-secondary btn-sm" type="button" id="topbarCopyAiBtn" title="Copy nội dung gói Connect AI để dán nhanh vào Gemini / ChatGPT / Agent">Copy AI</button>
-          <button class="btn btn-connect btn-sm" type="button" id="topbarConnectAiBtn" title="Tải gói Connect AI (.md) ném vào Gemini Web, ChatGPT hoặc Antigravity để phân tích ngay">
+          <button class="btn btn-secondary btn-sm" type="button" id="topbarCopyAiBtn" title="Copy gói Connect AI phù hợp theo quyền (Nhân viên dùng X-Staff-Key / Admin dùng X-Operator-Key)">Copy AI</button>
+          <button class="btn btn-connect btn-sm" type="button" id="topbarConnectAiBtn" title="Tải gói Connect AI (.md) phù hợp quyền (Nhân viên chỉ mở API công cụ, khóa Code &amp; Token)">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span>Connect AI (.md)</span>
           </button>
@@ -115,8 +126,11 @@
           <section class="surface-section" style="margin-bottom:14px;">
             <div class="section-head" style="margin-bottom:10px;">
               <div>
-                <h2>Tài nguyên theo Dự án</h2>
-                <p class="muted">Fanpage, TKQC, Pixel &amp; mục tiêu tháng theo từng Folder.</p>
+                <h2>Tài nguyên &amp; Module 4 lớp theo Dự án</h2>
+                <p class="muted">Mỗi Dự án tách riêng Manifest hạ tầng, Kiến thức cứng, Giọng văn tự học &amp; Playbook Ads.</p>
+              </div>
+              <div class="toolbar">
+                <button class="btn btn-primary btn-sm" type="button" id="openNewProjectModuleBtn">+ Tạo Module Dự án</button>
               </div>
             </div>
             <div id="resourceProjectsList" class="resource-proj-grid">
@@ -124,7 +138,7 @@
             </div>
           </section>
 
-          <details class="report-sec surface-section" id="infraAssetsSection">
+          <details class="report-sec surface-section" id="infraAssetsSection" data-admin-only="1">
             <summary class="report-sec-head">
               <div class="report-sec-title">
                 <span class="caret" aria-hidden="true">▸</span>
@@ -773,6 +787,8 @@
               </div>
               <div class="toolbar">
                 <button class="btn btn-secondary btn-xs" type="button" id="testDomWorkerBtn">Kiểm tra phiên DOM</button>
+                <button class="btn btn-secondary btn-xs" type="button" id="pruneDomCacheBtn">Dọn Cache DOM</button>
+                <button class="btn btn-secondary btn-xs" type="button" id="testTelegramAlertBtn">Thử Telegram</button>
                 <button class="btn btn-primary btn-xs" type="button" id="openDomLoginBtn">Mở trình duyệt đăng nhập</button>
               </div>
             </div>
@@ -807,7 +823,7 @@
                 <div id="watchdogAlertsList" class="audit-list" style="max-height:280px;">
                   <div class="empty">Đang tải phiếu báo đỏ 24/24…</div>
                 </div>
-                <details class="mini-drop mini-pill" id="watchdogCooldownSection">
+                <details class="mini-drop mini-pill" id="watchdogCooldownSection" data-admin-only="1">
                   <summary id="watchdogCooldownSummary">Hàng đợi Hồi nhịp (tạm dừng để hạ nhiệt)</summary>
                   <div id="watchdogCooldownList" class="audit-list" style="margin-top:8px;max-height:200px;"></div>
                 </details>
@@ -829,7 +845,7 @@
                 <div class="toolbar">
                   <button class="btn btn-primary btn-sm" type="button" id="runLearningDigestBtn">Tự học &amp; Đúc kết ngay</button>
                   <button class="btn btn-secondary btn-sm" type="button" id="copyContentBriefBtn">Copy Brief Content</button>
-                  <button class="btn btn-danger btn-sm hidden" type="button" id="runQuickRepairAllBtn">Tự sửa nhanh bài lỗi</button>
+                  <button class="btn btn-danger btn-sm hidden" type="button" id="runQuickRepairAllBtn" data-admin-only="1">Tự sửa nhanh bài lỗi</button>
                 </div>
               </div>
               <div id="learningDigestBody" style="margin-top:12px;display:grid;gap:12px;">
@@ -998,7 +1014,7 @@
       <label class="field-label" for="projKeywordsInput">Từ khóa nhận diện tên Camp/Nhóm dự phòng (cách nhau dấu phẩy)</label>
       <input id="projKeywordsInput" type="text" placeholder="VD: skincare, peel, meso">
       <div class="modal-actions" style="justify-content:space-between;">
-        <button class="btn btn-ghost btn-sm" type="button" id="deleteProjectBtn">Xóa dự án</button>
+        <button class="btn btn-ghost btn-sm" type="button" id="deleteProjectBtn" data-admin-only="1">Xóa dự án</button>
         <div style="display:flex;gap:8px;">
           <button class="btn btn-secondary" type="button" id="cancelProjectBtn">Đóng</button>
           <button class="btn btn-primary" type="submit" id="saveProjectBtn">Lưu Dự án</button>
@@ -1007,6 +1023,202 @@
     </form>
   </dialog>
 
-  <script src="cockpit.js?v=20261222-domworker1"></script>
+  <!-- SERVER DATABASE HUB WIDGET MODAL -->
+  <dialog id="dbWidgetDialog" class="modal db-widget-modal">
+    <div class="dbw-head">
+      <div class="dbw-title-wrap">
+        <div class="dbw-icon-badge" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <ellipse cx="12" cy="5" rx="8" ry="3"/>
+            <path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/>
+            <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>
+          </svg>
+        </div>
+        <div>
+          <h3>Trung tâm Database máy chủ</h3>
+          <p class="muted" id="dbWidgetHostMeta">Đang đọc thông số lưu trữ…</p>
+        </div>
+      </div>
+      <div class="dbw-head-actions">
+        <button class="btn btn-secondary btn-sm" type="button" id="refreshDbWidgetBtn">Làm mới</button>
+        <a class="btn btn-secondary btn-sm" href="/api/system/databases/backup" id="downloadDbBackupBtn">Tải Backup (.zip)</a>
+        <button class="btn btn-secondary btn-sm" type="button" id="popoutDbWidgetBtn" title="Mở thành cửa sổ Widget độc lập">Mở Widget rời</button>
+        <button class="btn btn-ghost btn-sm" type="button" id="closeDbWidgetBtn">Đóng</button>
+      </div>
+    </div>
+
+    <div class="dbw-kpi-grid" id="dbWidgetSummaryStrip"></div>
+    <div class="dbw-list" id="dbWidgetList"></div>
+    <div id="dbWidgetCandidatesWrap" class="dbw-candidates hidden"></div>
+
+    <details class="dbw-add-panel" id="dbWidgetAddDetails">
+      <summary>+ Gom thêm Database khác trên máy vào Widget</summary>
+      <form id="dbWidgetAddForm" class="dbw-add-form">
+        <div class="proj-form-grid">
+          <div>
+            <label class="field-label" for="dbAddName">Tên hiển thị Database</label>
+            <input id="dbAddName" type="text" required placeholder="VD: Content Hub SQLite / POS DB">
+          </div>
+          <div>
+            <label class="field-label" for="dbAddProject">Thuộc dự án / hệ thống</label>
+            <input id="dbAddProject" type="text" placeholder="VD: Khải Hoàn Content Hub">
+          </div>
+          <div>
+            <label class="field-label" for="dbAddKind">Loại lưu trữ</label>
+            <select id="dbAddKind" class="asset-select">
+              <option value="sqlite">SQLite (.db / .sqlite / .sqlite3)</option>
+              <option value="json_dir">Thư mục kho JSON / Data</option>
+              <option value="file">Tệp dữ liệu đơn lẻ (.json / .csv)</option>
+              <option value="service">Cloud / Docker DB (Supabase, Postgres…)</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="dbAddEngine">Nhãn Engine (tùy chọn)</label>
+            <input id="dbAddEngine" type="text" placeholder="VD: SQLite WAL / Supabase">
+          </div>
+        </div>
+        <label class="field-label" for="dbAddPath">Đường dẫn trên máy chủ (hoặc thư mục dự án)</label>
+        <input id="dbAddPath" type="text" placeholder="VD: C:\khaihoan-content-hub\data\hub.db">
+        <label class="field-label" for="dbAddNotes">Ghi chú vận hành</label>
+        <input id="dbAddNotes" type="text" placeholder="VD: Lưu lịch đăng bài & media Content Hub">
+        <div class="modal-actions">
+          <button class="btn btn-primary btn-sm" type="submit" id="dbAddSubmitBtn">Lưu vào Widget</button>
+        </div>
+      </form>
+    </details>
+  </dialog>
+
+  <!-- STAFF SELF-SERVICE OPERATIONS & PROJECT 4-LAYER MODAL -->
+  <dialog id="projectModuleDialog" class="modal" style="max-width:860px;width:96vw;">
+    <form method="dialog" id="projectModuleForm">
+      <h3 id="pmModalTitle">Cấu hình Dự án · Page · Kỹ năng Trả lời &amp; Dữ liệu Ads</h3>
+      <p class="muted">Nhân viên tự thêm Dự án, gắn Fanpage, chỉnh Kiến thức/Giọng văn trả lời khách &amp; cập nhật Playbook Ads mà không cần đụng vào Code lõi.</p>
+
+      <div class="pm-subtabs" id="pmSubTabs" role="tablist">
+        <button class="pm-subtab active" type="button" data-pm-tab="assets">1. Dự án &amp; Gắn Page</button>
+        <button class="pm-subtab" type="button" data-pm-tab="skills">2. Kỹ năng Trả lời &amp; Test AI</button>
+        <button class="pm-subtab" type="button" data-pm-tab="ads">3. Dữ liệu &amp; Quy tắc Ads</button>
+        <button class="pm-subtab" type="button" data-pm-tab="history">4. Lịch sử &amp; Khôi phục</button>
+      </div>
+
+      <!-- TAB A: DỰ ÁN & GẮN PAGE -->
+      <div class="pm-pane" data-pm-pane="assets">
+        <div class="proj-form-grid">
+          <div>
+            <label class="field-label" for="pmNameInput">Tên dự án</label>
+            <input id="pmNameInput" type="text" required placeholder="VD: Nha khoa Thẩm mỹ ABC">
+          </div>
+          <div>
+            <label class="field-label" for="pmModelSelect">Ngành hàng &amp; Mục tiêu</label>
+            <select id="pmModelSelect" class="asset-select">
+              <option value="SPA_MESSAGING">SPA_MESSAGING · Spa/Clinic Tin nhắn &amp; Đặt lịch</option>
+              <option value="LOCAL_SERVICE">LOCAL_SERVICE · Dịch vụ Địa phương</option>
+              <option value="HYBRID">HYBRID · Nhà thuốc / Bán lẻ COD + Quầy</option>
+              <option value="PIXEL_ECOM">PIXEL_ECOM · Thương mại điện tử / Thời trang</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="pmBudgetInput">Ngân sách tháng (VNĐ)</label>
+            <input id="pmBudgetInput" type="number" min="0" step="100000" value="0">
+          </div>
+          <div>
+            <label class="field-label" for="pmProjectIdInput">Mã thư mục Dự án (tự tạo nếu để trống)</label>
+            <input id="pmProjectIdInput" type="text" placeholder="vd: nha-khoa-abc">
+          </div>
+        </div>
+        <div style="display:flex;gap:16px;flex-wrap:wrap;margin:10px 0;">
+          <label><input type="checkbox" id="pmAutoReplyCheck" checked> Bật AI Tự động trả lời Inbox 24/24 cho dự án này</label>
+          <label><input type="checkbox" id="pmAutoCapiCheck"> Tự động đẩy CAPI khách chốt/SĐT (BOOKED_OR_PHONE)</label>
+        </div>
+        <label class="field-label">Fanpage thuộc Dự án (tick để gắn / gỡ Page):</label>
+        <div id="pmPagesCheck" class="proj-check-grid"></div>
+        <label class="field-label">Tài khoản Quảng cáo (TKQC) gắn cho Dự án:</label>
+        <div id="pmAccountsCheck" class="proj-check-grid"></div>
+      </div>
+
+      <!-- TAB B: KỸ NĂNG TRẢ LỜI & TEST AI -->
+      <div class="pm-pane hidden" data-pm-pane="skills">
+        <div class="pm-snippet-bar">
+          <span class="muted" style="align-self:center;font-size:12px;">Chèn nhanh mục mẫu:</span>
+          <button class="btn btn-secondary btn-xs js-pm-snippet" type="button" data-snippet="price">+ Bảng giá &amp; Ưu đãi</button>
+          <button class="btn btn-secondary btn-xs js-pm-snippet" type="button" data-snippet="address">+ Địa chỉ &amp; Giờ mở</button>
+          <button class="btn btn-secondary btn-xs js-pm-snippet" type="button" data-snippet="policy">+ Chính sách &amp; Bảo hành</button>
+          <button class="btn btn-secondary btn-xs js-pm-snippet" type="button" data-snippet="escalate">+ Quy tắc đẩy Nhân viên</button>
+        </div>
+        <label class="field-label" for="pmManualKnowledgeInput">Kiến thức Cứng (`knowledge_manual.md` — Giá bán, Địa chỉ, Quy tắc cấm · AI đọc trực tiếp khi trả lời)</label>
+        <textarea id="pmManualKnowledgeInput" rows="8" style="font-family:monospace;font-size:12px;"></textarea>
+        <label class="field-label" for="pmVoiceInput" style="margin-top:8px;">Giọng văn &amp; Câu mẫu Trả lời (`voice_learned.md` — nhân viên có thể chỉnh trực tiếp hoặc để AI tự học)</label>
+        <textarea id="pmVoiceInput" rows="5" style="font-family:monospace;font-size:12px;"></textarea>
+        <div class="pm-test-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong>Thử hỏi như Khách (Test ngay không gửi ra Facebook)</strong>
+            <button class="btn btn-secondary btn-xs" type="button" id="pmRebuildKbBtn">Cập nhật bộ nhớ Q&amp;A</button>
+          </div>
+          <div class="pm-test-row">
+            <input id="pmTestQuestionInput" type="text" placeholder="VD: Peel không bong giá bao nhiêu vậy shop?">
+            <button class="btn btn-primary btn-xs" type="button" id="pmRunTestReplyBtn">Test AI trả lời</button>
+          </div>
+          <div class="pm-test-out hidden" id="pmTestReplyResult"></div>
+        </div>
+      </div>
+
+      <!-- TAB C: DỮ LIỆU & QUY TẮC ADS -->
+      <div class="pm-pane hidden" data-pm-pane="ads">
+        <div class="proj-form-grid">
+          <div>
+            <label class="field-label" for="pmDatasetInput">Pixel / Dataset ID (CAPI)</label>
+            <input id="pmDatasetInput" type="text" placeholder="VD: 974565651362402">
+          </div>
+          <div>
+            <label class="field-label" for="pmGeoModeSelect">Quy tắc Vùng địa lý Watchdog</label>
+            <select id="pmGeoModeSelect" class="asset-select">
+              <option value="locked_radius">Khóa bán kính địa phương (bắt lỗi geo=0)</option>
+              <option value="nationwide">Toàn quốc (không báo đỏ GEO_EXPANSION_ON)</option>
+            </select>
+          </div>
+        </div>
+        <label class="field-label" for="pmKeywordsInput">Từ khóa nhận diện tên Camp/Nhóm (cách nhau dấu phẩy)</label>
+        <input id="pmKeywordsInput" type="text" placeholder="VD: skincare, peel, mun">
+        <label class="field-label" for="pmAdsPlaybookInput" style="margin-top:8px;">Dữ liệu &amp; Playbook Chạy Ads (`ads_playbook.md` — Quy tắc target, ngân sách test, rule cắt/giữ)</label>
+        <textarea id="pmAdsPlaybookInput" rows="9" style="font-family:monospace;font-size:12px;"></textarea>
+      </div>
+
+      <!-- TAB D: LỊCH SỬ & PHÂN QUYỀN -->
+      <div class="pm-pane hidden" data-pm-pane="history">
+        <div class="pm-test-box" style="margin-top:0;margin-bottom:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong>Cấu trúc tách lớp Code (GitHub/Dev) vs Dữ liệu (Nhân viên)</strong>
+            <a class="btn btn-connect btn-xs" href="/api/meta/ai-connect-pack?tier=staff&amp;format=download" id="downloadStaffConnectBtn">Tải Connect AI Nhân viên (.md)</a>
+          </div>
+          <p class="muted" style="margin:4px 0 0;font-size:12.5px;">Code lõi nằm trên GitHub (chỉ Dev chỉnh). Dữ liệu trong <code>projects/&lt;ma_du_an&gt;/</code> do Nhân viên tự chỉnh và tự chụp snapshot <code>.history/</code> mỗi lần Lưu.</p>
+        </div>
+        <div id="pmHistoryList" class="pm-history-list">
+          <div class="empty">Chưa có bản sao lưu trước đó cho dự án này.</div>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button class="btn btn-secondary" type="button" id="cancelPmBtn">Đóng</button>
+        <button class="btn btn-primary" type="submit" id="savePmBtn">Lưu Cấu hình Dự án</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ADMIN / DEV UNLOCK MODAL -->
+  <dialog id="adminUnlockDialog" class="modal" style="max-width:420px;width:92vw;">
+    <form method="dialog" id="adminUnlockForm">
+      <h3>Mở khóa chế độ Admin / Dev</h3>
+      <p class="muted">Dành riêng cho Chủ hệ thống / Dev khi cần đổi Token BM, bật tắt chiến dịch, chạy DOM Browser hoặc backup Database máy chủ.</p>
+      <label class="field-label" for="adminPinInput">Mã PIN Admin (`KH_ADMIN_PIN` trong `.env`)</label>
+      <input id="adminPinInput" type="password" autocomplete="off" required placeholder="Nhập mã PIN...">
+      <div class="modal-actions">
+        <button class="btn btn-secondary" type="button" id="cancelAdminUnlockBtn">Hủy</button>
+        <button class="btn btn-primary" type="submit" id="confirmAdminUnlockBtn">Mở khóa Admin</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="cockpit.js?v=20261228-rbac1"></script>
+  <script src="project_modules.js?v=20261228"></script>
 </body>
 </html>

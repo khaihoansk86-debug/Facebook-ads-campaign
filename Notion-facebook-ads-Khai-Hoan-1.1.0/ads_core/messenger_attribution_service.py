@@ -778,6 +778,7 @@ def sync_page_inbox_conversations(
     attributions = _read_json_dict(attribution_path)
     now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
     synced_count = 0
+    changed_count = 0
     errors: list[str] = []
 
     def _fetch_one_page(pg: dict[str, Any]) -> tuple[str, str, list[dict[str, Any]] | None, str]:
@@ -835,19 +836,26 @@ def sync_page_inbox_conversations(
             cust = next((pt for pt in parts if str(pt.get("id") or "") != pid), {})
             psid = str(cust.get("id") or "")
             cname = str(cust.get("name") or "Khách Messenger")
+            prev = existing_convs.get(cid) if isinstance(existing_convs.get(cid), dict) else {}
+            prev_ch_by_id = {
+                str(pm.get("id") or ""): str(pm.get("channel") or "")
+                for pm in (prev.get("messages") or [])
+                if isinstance(pm, dict) and pm.get("id") and pm.get("channel")
+            }
             raw_msgs = (c.get("messages") or {}).get("data") or []
-            msgs_clean = [
-                {
-                    "id": str(m.get("id") or ""),
+            msgs_clean = []
+            for m in sorted(raw_msgs, key=lambda x: str(x.get("created_time") or "")):
+                mid_str = str(m.get("id") or "")
+                msg_item = {
+                    "id": mid_str,
                     "sender_role": "page" if str((m.get("from") or {}).get("id") or "") == pid else "customer",
                     "sender_name": str((m.get("from") or {}).get("name") or ""),
                     "text": str(m.get("message") or ""),
                     "created_time": str(m.get("created_time") or ""),
                 }
-                for m in sorted(raw_msgs, key=lambda x: str(x.get("created_time") or ""))
-            ]
-
-            prev = existing_convs.get(cid) if isinstance(existing_convs.get(cid), dict) else {}
+                if mid_str and prev_ch_by_id.get(mid_str):
+                    msg_item["channel"] = prev_ch_by_id[mid_str]
+                msgs_clean.append(msg_item)
             manual_outcome = str(prev.get("manual_outcome") or "")
             revenue_vnd = int(prev.get("revenue_vnd") or 0)
             notes = str(prev.get("notes") or "")
@@ -879,23 +887,31 @@ def sync_page_inbox_conversations(
                 ads_catalog=ads_catalog,
                 attributions=attributions,
             )
+            if (
+                not prev
+                or str(prev.get("updated_time") or "") != conv_entry["updated_time"]
+                or len(prev.get("messages") or []) != len(msgs_clean)
+            ):
+                changed_count += 1
             page_updates[cid] = conv_entry
             synced_count += 1
 
         upsert_page_conversations(store_path, pid, page_updates, synced_at=now_iso)
 
-    record_ai_activity(
-        "messenger_inbox_sync",
-        actor="Operator UI",
-        access="read",
-        status="OK",
-        page_id=target_pages[0]["id"],
-        summary=f"Đồng bộ {synced_count} hội thoại Messenger từ {len(target_pages)} Page.",
-        metadata={"synced": synced_count, "errors": errors, "batch": batch_meta},
-        store_path=activity_store,
-    )
+    if changed_count > 0 or errors:
+        record_ai_activity(
+            "messenger_inbox_sync",
+            actor="Operator UI",
+            access="read",
+            status="WARN" if errors else "OK",
+            page_id=target_pages[0]["id"],
+            summary=f"Đồng bộ {synced_count} hội thoại ({changed_count} mới/cập nhật) từ {len(target_pages)} Page.",
+            metadata={"synced": synced_count, "changed": changed_count, "errors": errors, "batch": batch_meta},
+            store_path=activity_store,
+        )
     return {
         "synced_count": synced_count,
+        "changed_count": changed_count,
         "pages_synced": [p["id"] for p in target_pages],
         "batch": batch_meta,
         "errors": errors,
@@ -1618,13 +1634,31 @@ def _read_scripts_store(scripts_path: Path | None = None) -> dict[str, Any]:
     return doc
 
 
-def list_messenger_scripts(*, scripts_path: Path | None = None) -> dict[str, Any]:
+def list_messenger_scripts(
+    *,
+    scripts_path: Path | None = None,
+    project_id: str = "",
+    model_kind: str = "",
+) -> dict[str, Any]:
     path = _resolve_scripts_path(scripts_path)
     with _SCRIPTS_LOCK:
         doc = _read_scripts_store(path)
+    canned = doc.get("canned_replies") or []
+    clean_pid = str(project_id or "").strip().lower()
+    if clean_pid and clean_pid not in {"all", "khai-hoan-skincare"}:
+        try:
+            from ads_core.project_module_service import resolve_project_canned_replies
+            proj_canned = resolve_project_canned_replies(project_id=clean_pid, model_kind=model_kind)
+            custom_for_proj = [
+                it for it in canned
+                if isinstance(it, dict) and str(it.get("project_id") or "").strip().lower() == clean_pid
+            ]
+            canned = custom_for_proj or proj_canned
+        except Exception:
+            pass
     return {
         "ad_rules": doc.get("ad_rules") or {},
-        "canned_replies": doc.get("canned_replies") or [],
+        "canned_replies": canned,
         "ice_breakers": doc.get("ice_breakers") or {},
         "auto_reply_sent_count": len(doc.get("auto_reply_sent") or {}),
     }
@@ -2110,11 +2144,31 @@ def detect_specialist_escalation(text: str, *, has_attachment: bool = False) -> 
     return ""
 
 
+def _recent_human_reply_age_minutes(msgs: list[dict[str, Any]], now_dt: datetime) -> float | None:
+    """Return age in minutes of the latest non-greeting human-typed Page reply (if any)."""
+    for m in reversed(msgs or []):
+        if not isinstance(m, dict) or str(m.get("sender_role") or "") != "page":
+            continue
+        txt = str(m.get("text") or "").strip()
+        if not txt or _is_automated_meta_greeting(txt):
+            continue
+        if str(m.get("channel") or "").strip() or _is_silent_followup_text(txt):
+            continue
+        pdt = _parse_iso_dt(str(m.get("created_time") or ""))
+        if pdt is None:
+            return None
+        if pdt.tzinfo is None:
+            pdt = pdt.replace(tzinfo=timezone.utc)
+        return max(0.0, (now_dt - pdt).total_seconds() / 60.0)
+    return None
+
+
 def auto_reply_pending_inbox(
     config: MetaConfig,
     *,
     max_age_minutes: int = 120,
     project_id: str = "",
+    human_grace_minutes: int | None = None,
     dry_run: bool = False,
     client: MetaClient | None = None,
     store_path: Path = DEFAULT_INBOX_STORE_PATH,
@@ -2129,6 +2183,11 @@ def auto_reply_pending_inbox(
     from ads_core.messenger_knowledge_service import _resolve_knowledge_index_path, answer_customer_message_from_knowledge
 
     max_mins = max(1, min(1440, int(max_age_minutes or 120)))
+    try:
+        grace_mins = int(os.environ.get("KH_HUMAN_REPLY_GRACE_MINUTES") or 4) if human_grace_minutes is None else int(human_grace_minutes)
+    except ValueError:
+        grace_mins = 4
+    grace_mins = max(0, min(15, grace_mins))
     s_path = _resolve_scripts_path(scripts_path)
     now_dt = datetime.now(timezone.utc)
 
@@ -2147,6 +2206,7 @@ def auto_reply_pending_inbox(
             "drafts_ready_count": 0,
             "skipped_old_count": 0,
             "skipped_ack_or_junk_count": 0,
+            "skipped_human_grace_count": 0,
             "sent": [],
             "escalated": [],
             "drafts_ready": [],
@@ -2165,16 +2225,17 @@ def auto_reply_pending_inbox(
         pg_key = str(conv.get("page_id") or "_unknown").strip() or "_unknown"
         by_page.setdefault(pg_key, []).append((cid, conv))
 
-    def _process_page_queue(pg_key: str, items: list[tuple[str, dict[str, Any]]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], int, int, dict[str, str]]:
+    def _process_page_queue(pg_key: str, items: list[tuple[str, dict[str, Any]]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], int, int, int, dict[str, str]]:
         pg_sent: list[dict[str, Any]] = []
         pg_escalated: list[dict[str, Any]] = []
         pg_drafts: list[dict[str, Any]] = []
         pg_old = 0
         pg_ack = 0
+        pg_grace = 0
         pg_dirty: dict[str, str] = {}
 
         if pg_key != "_unknown" and not resolve_page_route(pg_key, projects_path=projects_path).get("auto_reply_enabled", True):
-            return pg_sent, pg_escalated, pg_drafts, pg_old, pg_ack, pg_dirty
+            return pg_sent, pg_escalated, pg_drafts, pg_old, pg_ack, pg_grace, pg_dirty
 
         for cid, conv in items:
             if str(conv.get("quality_stage") or "").upper() == "JUNK":
@@ -2199,6 +2260,11 @@ def auto_reply_pending_inbox(
             if not last_text or _is_closing_ack_message(last_text):
                 pg_ack += 1
                 continue
+            if grace_mins > 0 and wait_mins < grace_mins:
+                human_age = _recent_human_reply_age_minutes(msgs, now_dt)
+                if human_age is not None and human_age <= 20.0:
+                    pg_grace += 1
+                    continue
 
             page_id = str(conv.get("page_id") or "").strip()
             psid = str(conv.get("psid") or "").strip()
@@ -2354,13 +2420,14 @@ def auto_reply_pending_inbox(
                 "dry_run": dry_run,
             })
 
-        return pg_sent, pg_escalated, pg_drafts, pg_old, pg_ack, pg_dirty
+        return pg_sent, pg_escalated, pg_drafts, pg_old, pg_ack, pg_grace, pg_dirty
 
     sent: list[dict[str, Any]] = []
     escalated: list[dict[str, Any]] = []
     drafts_ready: list[dict[str, Any]] = []
     skipped_old = 0
     skipped_ack_or_junk = 0
+    skipped_human_grace = 0
     dirty_escalations: dict[str, str] = {}
 
     if len(by_page) <= 1 or client is not None:
@@ -2371,12 +2438,13 @@ def auto_reply_pending_inbox(
             futs = [pool.submit(_process_page_queue, pg_k, pg_items) for pg_k, pg_items in by_page.items()]
             results = [f.result() for f in futs]
 
-    for pg_sent, pg_esc, pg_dr, pg_old, pg_ack, pg_dirty in results:
+    for pg_sent, pg_esc, pg_dr, pg_old, pg_ack, pg_grace, pg_dirty in results:
         sent.extend(pg_sent)
         escalated.extend(pg_esc)
         drafts_ready.extend(pg_dr)
         skipped_old += pg_old
         skipped_ack_or_junk += pg_ack
+        skipped_human_grace += pg_grace
         dirty_escalations.update(pg_dirty)
 
     for cid_dirty, reason_txt in dirty_escalations.items():
@@ -2415,6 +2483,7 @@ def auto_reply_pending_inbox(
         "drafts_ready_count": len(drafts_ready),
         "skipped_old_count": skipped_old,
         "skipped_ack_or_junk_count": skipped_ack_or_junk,
+        "skipped_human_grace_count": skipped_human_grace,
         "sent": sent,
         "escalated": escalated,
         "drafts_ready": drafts_ready,
@@ -2614,6 +2683,12 @@ _SILENT_NUDGE_MARKER_RE = re.compile(
     r"|tiện\s*khung\s*nào"
     r"|mình\s*(?:xem|cân\s*nhắc|thấy)\s*sao\s*rồi"
     r"|còn\s*quan\s*tâm.*không\s*ạ"
+    r"|chưa\s*kịp\s*hỏi\s*kỹ"
+    r"|rảnh\s*khung\s*trưa\s*hay\s*chiều"
+    r"|check\s*chuẩn\s*size"
+    r"|gửi\s*ship\s*tận\s*nơi\s*luôn\s*ạ"
+    r"|nếu\s*tiện\s*(?:bạn|chị|mình)\s*ghé\s*bên\s*(?:mình|em)\s*soi\s*da\s*miễn\s*phí"
+    r"|sắp\s*xếp\s*thời\s*gian\s*ghé\s*bên\s*(?:mình|em)\s*soi\s*da\s*miễn\s*phí"
     r")",
     re.IGNORECASE,
 )
@@ -2638,6 +2713,7 @@ def collect_silent_lead_candidates(
     *,
     scripts_doc: dict[str, Any] | None = None,
     min_silence_hours: float = 2.0,
+    min_missing_close_minutes: float | None = None,
     max_window_hours: float = 23.5,
     now_dt: datetime | None = None,
     projects_path: Path = DEFAULT_PROJECTS_PATH,
@@ -2645,10 +2721,17 @@ def collect_silent_lead_candidates(
     knowledge_index_path: Path | None = None,
     use_llm: bool = False,
 ) -> list[dict[str, Any]]:
-    """Find non-JUNK leads who went silent after Page replied, safely inside Meta's 24h messaging window."""
-    from ads_core.messenger_knowledge_service import craft_silent_followup_message
+    """Find silent leads OR 'thiếu chốt' threads ready for closing rescue inside Meta's 24h window."""
+    from ads_core.messenger_knowledge_service import analyze_conversation_closing_gap, craft_silent_followup_message
 
     cur_dt = now_dt or datetime.now(timezone.utc)
+    if min_missing_close_minutes is None:
+        try:
+            eff_missing_mins = float(os.environ.get("KH_MISSING_CLOSE_MINUTES") or 20.0)
+        except ValueError:
+            eff_missing_mins = 20.0
+    else:
+        eff_missing_mins = max(0.0, float(min_missing_close_minutes))
     nudged_ledger = dict((scripts_doc or {}).get("silent_followup_sent") or {})
     candidates: list[dict[str, Any]] = []
 
@@ -2704,9 +2787,19 @@ def collect_silent_lead_candidates(
         if cust_dt.tzinfo is None:
             cust_dt = cust_dt.replace(tzinfo=timezone.utc)
 
-        silence_hours = max(0.0, (cur_dt - page_dt).total_seconds() / 3600.0)
+        silence_secs = max(0.0, (cur_dt - page_dt).total_seconds())
+        silence_hours = silence_secs / 3600.0
+        silence_minutes = silence_secs / 60.0
         cust_age_hours = max(0.0, (cur_dt - cust_dt).total_seconds() / 3600.0)
-        if silence_hours < float(min_silence_hours) or cust_age_hours > float(max_window_hours):
+        if cust_age_hours > float(max_window_hours):
+            continue
+
+        closing_gap = analyze_conversation_closing_gap(c, projects_path=projects_path)
+        if closing_gap.get("suppress_followup"):
+            continue
+        needs_closing = bool(closing_gap.get("needs_closing"))
+        effective_min_mins = min(float(min_silence_hours) * 60.0, eff_missing_mins) if needs_closing else float(min_silence_hours) * 60.0
+        if silence_minutes < effective_min_mins:
             continue
 
         page_id = str(c.get("page_id") or "")
@@ -2724,6 +2817,7 @@ def collect_silent_lead_candidates(
             index_path=knowledge_index_path,
             use_llm=use_llm,
             now_dt=cur_dt,
+            closing_gap=closing_gap,
         )
         candidates.append({
             "conv_id": cid,
@@ -2739,10 +2833,13 @@ def collect_silent_lead_candidates(
             "quality_label": str(c.get("quality_label") or ""),
             "asked_price": bool(c.get("asked_price")),
             "silence_hours": round(silence_hours, 1),
+            "silence_minutes": int(round(silence_minutes)),
             "window_remaining_hours": round(max(0.0, 24.0 - cust_age_hours), 1),
             "last_cust_time": str(last_cust.get("created_time") or ""),
             "last_page_text": str(last_real_page.get("text") or "")[:120],
             "last_cust_text": last_cust_text[:120],
+            "closing_gap": closing_gap,
+            "rescue_mode": "closing_rescue" if needs_closing else "silent_followup",
             "suggested_nudge": crafted.get("nudge_text") or "",
             "nudge_source": crafted.get("source") or "",
             "already_nudged": already_nudged,
@@ -2750,7 +2847,7 @@ def collect_silent_lead_candidates(
             "link": str(c.get("link") or ""),
         })
 
-    candidates.sort(key=lambda x: (1 if x["already_nudged"] else 0, x["window_remaining_hours"], -x["silence_hours"]))
+    candidates.sort(key=lambda x: (1 if x["already_nudged"] else 0, 0 if (x.get("closing_gap") or {}).get("needs_closing") else 1, x["window_remaining_hours"], -x["silence_hours"]))
     return candidates
 
 
@@ -2761,6 +2858,7 @@ def dispatch_silent_lead_followups(
     custom_messages: dict[str, str] | None = None,
     project_id: str = "",
     min_silence_hours: float = 2.0,
+    min_missing_close_minutes: float | None = None,
     max_window_hours: float = 23.5,
     respect_active_hours: bool = False,
     max_per_cycle: int = 0,
@@ -2822,6 +2920,7 @@ def dispatch_silent_lead_followups(
         enriched,
         scripts_doc=scripts_doc,
         min_silence_hours=min_silence_hours,
+        min_missing_close_minutes=min_missing_close_minutes,
         max_window_hours=max_window_hours,
         now_dt=cur_dt,
         projects_path=projects_path,
@@ -2877,6 +2976,8 @@ def dispatch_silent_lead_followups(
             "page_id": cand["page_id"],
             "silence_hours": cand["silence_hours"],
             "window_remaining_hours": cand["window_remaining_hours"],
+            "rescue_mode": cand.get("rescue_mode") or "silent_followup",
+            "closing_gap": cand.get("closing_gap") or {},
             "nudge_text": msg_txt,
             "dry_run": dry_run,
         })
@@ -3069,6 +3170,7 @@ def compute_inbox_distillation(
             "sla_10m": len(sla_convs),
             "capi_pending_count": sum(1 for x in capi_candidates if not x.get("already_sent_capi")),
             "silent_pending_count": sum(1 for x in silent_leads if not x.get("already_nudged")),
+            "missing_close_count": sum(1 for x in silent_leads if not x.get("already_nudged") and (x.get("closing_gap") or {}).get("needs_closing")),
             "potential_rate_pct": round((potential / total) * 100, 1) if total > 0 else 0.0,
             "deep_rate_pct": round((deep / total) * 100, 1) if total > 0 else 0.0,
             "booked_rate_pct": round((booked / total) * 100, 1) if total > 0 else 0.0,
@@ -3098,3 +3200,42 @@ def compute_inbox_distillation(
         "top_topics": topic_stats,
         "ad_verdicts": ad_verdicts,
     }
+
+
+def auto_push_booked_capi_events(
+    config: MetaConfig,
+    *,
+    store_path: Path = DEFAULT_INBOX_STORE_PATH,
+    projects_path: Path = DEFAULT_PROJECTS_PATH,
+    activity_store: Path = DEFAULT_AI_ACTIVITY_PATH,
+    client: MetaClient | None = None,
+) -> dict[str, Any]:
+    """Automatically push unsent HOT_BOOKED/HOT_PURCHASE CAPI events for projects with auto_capi_enabled=True."""
+    from ads_core.project_module_service import list_project_modules
+
+    mods = list_project_modules(meta_projects_path=projects_path).get("modules") or []
+    total_sent = 0
+    results: list[dict[str, Any]] = []
+    for mod in mods:
+        man = mod.get("manifest") or {}
+        if not bool(man.get("auto_capi_enabled", False)):
+            continue
+        ds_id = str(man.get("dataset_id") or (man.get("pixel_ids") or [""])[0] or "").strip()
+        if not ds_id.isdigit():
+            continue
+        res = push_capi_candidates_batch(
+            config,
+            dataset_id=ds_id,
+            project_id=mod["project_id"],
+            only_hot=True,
+            force=False,
+            client=client,
+            store_path=store_path,
+            projects_path=projects_path,
+            activity_store=activity_store,
+        )
+        cnt = int(res.get("sent_count") or 0)
+        total_sent += cnt
+        if cnt or res.get("failed_count"):
+            results.append({"project_id": mod["project_id"], "dataset_id": ds_id, "sent_count": cnt, "failed_count": int(res.get("failed_count") or 0)})
+    return {"ok": True, "sent_count": total_sent, "projects": results}

@@ -1071,6 +1071,12 @@ def distill_project_ads_skill(
 
     md_text = "\n".join(lines[:48]) + "\n"
     _write_text_atomic(md_path, md_text)
+    if knowledge_dir is None:
+        try:
+            from ads_core.project_module_service import sync_learned_files_to_module
+            sync_learned_files_to_module(pid)
+        except Exception:
+            pass
 
     headline = (
         rules[0]["title"] + (" | " + rules[1]["title"] if len(rules) > 1 else "")

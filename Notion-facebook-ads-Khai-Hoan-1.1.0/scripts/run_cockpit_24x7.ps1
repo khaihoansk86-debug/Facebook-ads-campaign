@@ -1,7 +1,7 @@
 param(
     [string]$BindHost = "0.0.0.0",
     [int]$Port = 8897,
-    [int]$WatchdogSeconds = 120
+    [int]$WatchdogSeconds = 600
 )
 
 $ErrorActionPreference = "Stop"
@@ -49,4 +49,4 @@ if ($listeners.Count -gt 0) {
 
 Set-Location -LiteralPath $appRoot
 Write-Host "[OK] Khoi dong Khai Hoan Cockpit 24/24 tai http://$BindHost`:$Port (Watchdog $($env:KH_WATCHDOG_INTERVAL_SECONDS)s | DOM Fallback=$($env:KH_DOM_REPLY_FALLBACK))" -ForegroundColor Cyan
-& $python $serverScript --host $BindHost --port $Port --no-browser
+& $python -u $serverScript --host $BindHost --port $Port --no-browser

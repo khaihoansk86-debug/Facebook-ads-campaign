@@ -1224,6 +1224,7 @@ class CockpitServiceTests(unittest.TestCase):
                 watchdog_path=wd_path,
                 policy_path=pol_path,
                 activity_store=act_path,
+                projects_path=proj_path,
             )
             wd_alerts = {a["adset_name"]: a for a in wd_doc["alerts"]}
             self.assertEqual(wd_alerts["Web Sales"]["account_id"], "act_vn")

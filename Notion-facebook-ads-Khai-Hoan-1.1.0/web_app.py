@@ -59,13 +59,23 @@ from ads_core.cockpit_service import (
     update_meta_object_control,
     update_watchdog_policy,
 )
+from ads_core.alert_notifier_service import dispatch_watchdog_and_ops_alerts, send_telegram_alert
 from ads_core.dom_browser_worker import (
+    DomWorkerError,
+    attach_post_cta_via_dom,
     check_dom_login_session,
     get_dom_worker_status,
     open_dom_login_session,
+    prune_dom_browser_cache,
+)
+from ads_core.project_module_service import (
+    create_or_update_project_module,
+    list_project_modules,
+    rollback_project_module,
 )
 from ads_core.messenger_attribution_service import (
     DEFAULT_INBOX_STORE_PATH,
+    auto_push_booked_capi_events,
     auto_reply_pending_inbox,
     delete_messenger_script,
     dispatch_silent_lead_followups,
@@ -140,6 +150,7 @@ from ads_core.page_audit_service import (
 )
 from ads_core.video_storyboard_service import DEFAULT_STORYBOARD_DIR
 from ads_core.messenger_knowledge_service import (
+    answer_customer_message_from_knowledge,
     generate_ad_welcome_script_from_creative,
     get_project_knowledge_overview,
     synthesize_project_reply_knowledge,
@@ -148,9 +159,18 @@ from ads_core.inbox_shard_store import read_inbox_manifest
 from ads_core.operator_key_service import (
     detect_lan_ipv4,
     get_or_create_operator_key,
+    get_or_create_staff_key,
     verify_operator_key,
+    verify_staff_key,
 )
 from ads_core.project_router import get_multi_project_routing_overview
+from ads_core.database_registry_service import (
+    DatabaseRegistryError,
+    build_cockpit_db_backup_zip,
+    delete_server_database,
+    get_server_databases_snapshot,
+    save_server_database,
+)
 from ai_core.orchestrator import AIValidationError, handle_ai_chat_request
 from ai_core.knowledge_service import (
     KnowledgeValidationError,
@@ -159,6 +179,7 @@ from ai_core.knowledge_service import (
 )
 from ads_core.meta_service import (
     MetaApiError,
+    MetaClient,
     MetaConfig,
     MetaValidationError,
     get_meta_audiences,
@@ -259,10 +280,19 @@ def _b64decode(value: str) -> bytes:
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
 
-def _create_session(reviewer: str) -> tuple[str, dict]:
+def _is_loopback_request(handler: SimpleHTTPRequestHandler) -> bool:
+    try:
+        return bool(ipaddress.ip_address(handler.client_address[0]).is_loopback)
+    except ValueError:
+        return False
+
+
+def _create_session(reviewer: str, *, tier: str = "staff") -> tuple[str, dict]:
     now = int(time.time())
+    safe_tier = "admin" if str(tier or "").strip().lower() == "admin" else "staff"
     session = {
         "role": "approver",
+        "tier": safe_tier,
         "reviewer": str(reviewer or "IT/Ads Operator").strip()[:100] or "IT/Ads Operator",
         "csrf": secrets.token_urlsafe(24),
         "iat": now,
@@ -299,6 +329,11 @@ def _has_valid_operator_key(handler: SimpleHTTPRequestHandler) -> bool:
     return verify_operator_key(supplied)
 
 
+def _has_valid_staff_key(handler: SimpleHTTPRequestHandler) -> bool:
+    supplied = handler.headers.get("X-Staff-Key", "") or handler.headers.get("X-Operator-Key", "")
+    return verify_staff_key(supplied)
+
+
 def _require_approver(handler: SimpleHTTPRequestHandler) -> dict:
     session = _parse_session(handler)
     if session:
@@ -311,12 +346,24 @@ def _require_approver(handler: SimpleHTTPRequestHandler) -> dict:
     raise AuthorizationError("Phiên duyệt nội bộ chưa sẵn sàng. Hãy tải lại trang.")
 
 
+def _resolve_access_tier(handler: SimpleHTTPRequestHandler, session: dict | None = None) -> str:
+    """Return 'admin' for Dev/System access (loopback/OperatorKey/unlocked PIN) or 'staff' for LAN staff/StaffKey."""
+    if _has_valid_operator_key(handler):
+        return "admin"
+    if _has_valid_staff_key(handler):
+        return "staff"
+    sess = session if session is not None else _parse_session(handler)
+    sess_tier = str((sess or {}).get("tier") or "").strip().lower()
+    if sess_tier == "admin":
+        return "admin"
+    if _is_loopback_request(handler) and sess_tier != "staff":
+        return "admin"
+    return "staff"
+
+
 def _require_local_machine(handler: SimpleHTTPRequestHandler) -> None:
-    try:
-        if ipaddress.ip_address(handler.client_address[0]).is_loopback:
-            return
-    except ValueError:
-        pass
+    if _is_loopback_request(handler):
+        return
     raise AuthorizationError(
         "Chỉ được thay Access Token ngay trên máy đang chạy Khải Hoàn Ads."
     )
@@ -324,16 +371,40 @@ def _require_local_machine(handler: SimpleHTTPRequestHandler) -> None:
 
 def _require_operator_access(handler: SimpleHTTPRequestHandler) -> None:
     """Allow loopback callers OR cross-machine Antigravity callers carrying valid `X-Operator-Key`."""
-    try:
-        if ipaddress.ip_address(handler.client_address[0]).is_loopback:
-            return
-    except ValueError:
-        pass
-    if _has_valid_operator_key(handler):
+    if _is_loopback_request(handler) or _has_valid_operator_key(handler):
         return
     raise AuthorizationError(
         "Truy cập từ máy khác cần header `X-Operator-Key` từ file Connect AI (.md)."
     )
+
+
+def _require_staff_or_admin_access(handler: SimpleHTTPRequestHandler) -> dict:
+    """Allow LAN Staff (authenticated UI session + CSRF), X-Staff-Key, loopback callers, or X-Operator-Key."""
+    if _has_valid_operator_key(handler):
+        return {"reviewer": "Operator Key", "role": "approver", "tier": "admin", "operator_key": True}
+    if _has_valid_staff_key(handler):
+        return {"reviewer": "Staff Key", "role": "approver", "tier": "staff", "staff_key": True}
+    sess = _parse_session(handler)
+    if sess:
+        supplied_csrf = handler.headers.get("X-CSRF-Token", "")
+        if not hmac.compare_digest(str(sess.get("csrf") or ""), supplied_csrf):
+            raise AuthorizationError("Phiên xác thực không hợp lệ. Hãy tải lại trang.")
+        return sess
+    if _is_loopback_request(handler):
+        return _require_approver(handler)
+    raise AuthorizationError("Phiên làm việc chưa sẵn sàng. Hãy tải lại trang.")
+
+
+def _require_admin_access(handler: SimpleHTTPRequestHandler) -> dict:
+    """Restrict core system / token / Meta mutation / destructive operations to Admin / Dev only."""
+    if _has_valid_operator_key(handler):
+        return {"reviewer": "Operator Key", "role": "approver", "tier": "admin", "operator_key": True}
+    sess = _require_approver(handler)
+    if _resolve_access_tier(handler, sess) != "admin":
+        raise AuthorizationError(
+            "Chỉ Admin / Dev mới có quyền thao tác cấu hình lõi hệ thống này (bấm Mở khóa Admin)."
+        )
+    return sess
 
 
 def _read_json(handler: SimpleHTTPRequestHandler) -> dict:
@@ -512,8 +583,9 @@ class ApiHandler(SimpleHTTPRequestHandler):
             tool.load_env(ENV_PATH, override=True)
             session = _parse_session(self)
             response_headers = None
+            default_tier = "admin" if _is_loopback_request(self) else "staff"
             if not session:
-                token, session = _create_session(_internal_reviewer_name())
+                token, session = _create_session(_internal_reviewer_name(), tier=default_tier)
                 secure = self.headers.get("X-Forwarded-Proto", "").lower() == "https"
                 cookie = (
                     f"{APPROVER_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; "
@@ -522,6 +594,8 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 if secure:
                     cookie += "; Secure"
                 response_headers = {"Set-Cookie": cookie}
+            tier = _resolve_access_tier(self, session)
+            pin_configured = bool(str(os.environ.get("KH_ADMIN_PIN") or "").strip())
             self._json(
                 200,
                 {
@@ -529,10 +603,34 @@ class ApiHandler(SimpleHTTPRequestHandler):
                     "configured": True,
                     "authenticated": True,
                     "role": session["role"],
+                    "access_tier": tier,
+                    "admin_pin_configured": pin_configured,
+                    "is_loopback": _is_loopback_request(self),
                     "reviewer": session["reviewer"],
                     "csrf_token": session["csrf"],
                 },
                 response_headers,
+            )
+            return
+        if path == "/api/system/architecture":
+            tool.load_env(ENV_PATH, override=True)
+            tier = _resolve_access_tier(self)
+            self._json(
+                200,
+                {
+                    "ok": True,
+                    "access_tier": tier,
+                    "dev_core_locked": ["ads_core/*", "web_app.py", "web_ui/*", "mcp_server.py", "scripts/*"],
+                    "staff_editable_data": [
+                        "projects/<project_id>/manifest.json",
+                        "projects/<project_id>/knowledge_manual.md",
+                        "projects/<project_id>/voice_learned.md",
+                        "projects/<project_id>/ads_playbook.md",
+                        ".web_state/meta_projects.json",
+                        ".web_state/messenger_scripts.json",
+                        ".web_state/ai_activity_log.json (playbook_items)",
+                    ],
+                },
             )
             return
         if path == "/api/reviews":
@@ -732,6 +830,9 @@ class ApiHandler(SimpleHTTPRequestHandler):
         if path == "/api/meta/projects":
             self._json(200, {"ok": True, "projects": list_meta_projects()})
             return
+        if path == "/api/meta/projects/modules":
+            self._json(200, list_project_modules())
+            return
         if path == "/api/meta/cockpit-analytics":
             try:
                 tool.load_env(ENV_PATH, override=True)
@@ -760,10 +861,16 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 self._meta_error(exc)
             return
         if path == "/api/meta/ai-connect-pack":
+            query = parse_qs(parsed_url.query)
+            req_tier = str(query.get("tier", [""])[0] or "").strip().lower()
+            caller_tier = _resolve_access_tier(self)
+            if req_tier == "admin" and caller_tier != "admin":
+                self._error(403, "Chỉ Admin / Dev mới được tải Connect AI (Admin) chứa X-Operator-Key.")
+                return
+            pack_tier = req_tier if req_tier in {"admin", "staff"} else caller_tier
             try:
                 tool.load_env(ENV_PATH, override=True)
                 config = MetaConfig.from_env()
-                query = parse_qs(parsed_url.query)
                 date_preset = query.get("date_preset", ["last_7d"])[0]
                 campaign_status = query.get("campaign_status", ["ALL"])[0]
                 ad_account_id = query.get("ad_account_id", [""])[0]
@@ -829,13 +936,14 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 port_part = resolved_base.rsplit(":", 1)[-1] if ":" in resolved_base.split("//", 1)[-1] else "8897"
                 lan_ip = detect_lan_ipv4()
                 lan_url = f"http://{lan_ip}:{port_part}" if lan_ip else ""
-                op_key = get_or_create_operator_key()
+                pack_key = get_or_create_staff_key() if pack_tier == "staff" else get_or_create_operator_key()
                 md = build_ai_connect_markdown(
                     analytics,
                     snapshot=snap,
                     base_url=resolved_base,
                     lan_url=lan_url,
-                    operator_key=op_key,
+                    operator_key=pack_key,
+                    pack_tier=pack_tier,
                     playbook_items=playbook_items,
                     recent_activities=recent_acts,
                     creative_notes=creative_notes,
@@ -845,9 +953,9 @@ class ApiHandler(SimpleHTTPRequestHandler):
                     inbox_manifest=read_inbox_manifest(DEFAULT_INBOX_STORE_PATH),
                 )
                 stamp = time.strftime("%Y%m%d-%H%M")
-                fname = f"khaihoan-ads-connect-{stamp}.md"
+                fname = f"khaihoan-staff-connect-{stamp}.md" if pack_tier == "staff" else f"khaihoan-ads-connect-{stamp}.md"
                 if fmt == "json":
-                    self._json(200, {"ok": True, "filename": fname, "markdown": md})
+                    self._json(200, {"ok": True, "pack_tier": pack_tier, "filename": fname, "markdown": md})
                 else:
                     self._binary_download(md.encode("utf-8"), fname, "text/markdown; charset=utf-8")
             except MetaValidationError as exc:
@@ -857,6 +965,19 @@ class ApiHandler(SimpleHTTPRequestHandler):
             return
         if path == "/api/meta/dom-worker":
             self._json(200, get_dom_worker_status())
+            return
+        if path == "/api/system/databases":
+            if _resolve_access_tier(self) != "admin":
+                self._error(403, "Chỉ Admin / Dev mới xem được Database hệ thống.")
+                return
+            self._json(200, get_server_databases_snapshot())
+            return
+        if path == "/api/system/databases/backup":
+            if _resolve_access_tier(self) != "admin":
+                self._error(403, "Chỉ Admin / Dev mới tải được bản backup Database hệ thống.")
+                return
+            fname, zip_bytes = build_cockpit_db_backup_zip()
+            self._binary_download(zip_bytes, fname, "application/zip")
             return
         if path == "/api/meta/watchdog":
             try:
@@ -940,7 +1061,9 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 self._meta_error(exc)
             return
         if path == "/api/meta/messenger-scripts":
-            self._json(200, {"ok": True, **list_messenger_scripts()})
+            query = parse_qs(parsed_url.query)
+            pid_q = query.get("project_id", [""])[0]
+            self._json(200, {"ok": True, **list_messenger_scripts(project_id=pid_q)})
             return
         if path == "/api/meta/project-reply-knowledge":
             query = parse_qs(parsed_url.query)
@@ -1054,6 +1177,10 @@ class ApiHandler(SimpleHTTPRequestHandler):
             return
         if path in {"/ai", "/ai/"}:
             self.path = "/ai_console.html"
+            super().do_GET()
+            return
+        if path in {"/db-widget", "/db-widget/"}:
+            self.path = "/db_widget.html"
             super().do_GET()
             return
         if path == "/api/ai/activity":
@@ -1272,19 +1399,105 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 self._json(200, {"ok": True, **result})
                 return
             if path == "/api/meta/dom-worker/test":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_admin_access(self)
                 res = check_dom_login_session()
                 self._json(200, {**res, "status": get_dom_worker_status()})
                 return
             if path == "/api/meta/dom-worker/login":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_admin_access(self)
                 payload = _read_json(self)
                 res = open_dom_login_session(
                     target_url=str(payload.get("url") or "https://business.facebook.com/latest/inbox/all")
                 )
                 self._json(200, {**res, "status": get_dom_worker_status()})
+                return
+            if path == "/api/meta/dom-worker/attach-cta":
+                _require_admin_access(self)
+                payload = _read_json(self)
+                post_id = str(payload.get("post_id") or payload.get("object_story_id") or "").strip()
+                if not post_id:
+                    self._error(400, "Thiếu `post_id` để gắn nút Gửi tin nhắn qua DOM.")
+                    return
+                tool.load_env(ENV_PATH, override=True)
+                config = MetaConfig.from_env()
+                act_id = str(payload.get("account_id") or payload.get("ad_account_id") or config.ad_account_id or "").strip()
+                adset_id = str(payload.get("adset_id") or "").strip()
+                business_id = str(payload.get("business_id") or "").strip()
+                if not adset_id and act_id:
+                    try:
+                        client = MetaClient(config)
+                        norm_act = act_id if act_id.startswith("act_") else f"act_{act_id}"
+                        adsets = (client.request("GET", f"{norm_act}/adsets", params={
+                            "fields": "id,status,destination_type,optimization_goal",
+                            "limit": 30,
+                        }).get("data") or [])
+                        msg_paused = [
+                            a["id"] for a in adsets
+                            if str(a.get("status") or "").upper() == "PAUSED"
+                            and (
+                                "MESSAG" in str(a.get("destination_type") or "").upper()
+                                or str(a.get("optimization_goal") or "").upper() == "CONVERSATIONS"
+                            )
+                        ]
+                        any_paused = [a["id"] for a in adsets if str(a.get("status") or "").upper() == "PAUSED"]
+                        msg_any = [
+                            a["id"] for a in adsets
+                            if "MESSAG" in str(a.get("destination_type") or "").upper()
+                            or str(a.get("optimization_goal") or "").upper() == "CONVERSATIONS"
+                        ]
+                        adset_id = (msg_paused or any_paused or msg_any or ([adsets[0]["id"]] if adsets else [""]))[0]
+                    except MetaApiError:
+                        adset_id = str(config.default_adset_template_id or "").strip()
+                if not adset_id:
+                    adset_id = str(config.default_adset_template_id or "").strip()
+                if not bool(payload.get("force", False)) and "_" in post_id:
+                    try:
+                        p_client = MetaClient(config)
+                        page_part = post_id.split("_", 1)[0]
+                        ptok = (p_client.request("GET", page_part, params={"fields": "access_token"}) or {}).get("access_token") or ""
+                        pinfo = p_client.request(
+                            "GET",
+                            post_id,
+                            params={"fields": "id,call_to_action", **({"access_token": ptok} if ptok else {})},
+                        )
+                        cur_type = str(((pinfo.get("call_to_action") or {}).get("type")) or "").strip()
+                        if cur_type == "MESSAGE_PAGE":
+                            self._json(200, {
+                                "ok": True,
+                                "post_id": post_id,
+                                "short_id": post_id.rsplit("_", 1)[-1],
+                                "cta_type": "MESSAGE_PAGE",
+                                "already_ready": True,
+                                "draft_cleaned": False,
+                                "source": "graph_api_precheck",
+                                "status": get_dom_worker_status(),
+                            })
+                            return
+                    except MetaApiError:
+                        pass
+                try:
+                    res = attach_post_cta_via_dom(
+                        post_id,
+                        ad_account_id=act_id,
+                        adset_id=adset_id,
+                        business_id=business_id,
+                        cleanup_draft=bool(payload.get("cleanup_draft", True)),
+                    )
+                    self._json(200, {**res, "status": get_dom_worker_status()})
+                except DomWorkerError as exc:
+                    self._json(400, {"ok": False, "error": str(exc), "code": exc.code, "needs_login": exc.needs_login, "status": get_dom_worker_status()})
+                return
+            if path == "/api/system/databases":
+                _require_admin_access(self)
+                payload = _read_json(self)
+                snap = save_server_database(payload)
+                self._json(200, snap)
+                return
+            if path == "/api/system/databases/delete":
+                _require_admin_access(self)
+                payload = _read_json(self)
+                snap = delete_server_database(str(payload.get("id") or ""))
+                self._json(200, snap)
                 return
             if path == "/api/meta/watchdog/run":
                 _require_operator_access(self)
@@ -1295,34 +1508,105 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 self._json(200, {"ok": True, **doc})
                 return
             if path == "/api/meta/watchdog/policy":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_admin_access(self)
                 payload = _read_json(self)
                 pol = update_watchdog_policy(payload)
                 self._json(200, {"ok": True, "policy": pol})
                 return
             if path == "/api/meta/watchdog/resume":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_admin_access(self)
                 payload = _read_json(self)
                 tool.load_env(ENV_PATH, override=True)
                 config = MetaConfig.from_env()
                 res = resume_watchdog_cooldown_item(config, str(payload.get("object_id") or ""))
                 self._json(200, {"ok": True, **res})
                 return
-            if path == "/api/meta/projects":
-                _require_operator_access(self)
+            if path == "/api/auth/admin-unlock":
+                tool.load_env(ENV_PATH, override=True)
+                sess = _require_approver(self)
+                payload = _read_json(self)
+                configured_pin = str(os.environ.get("KH_ADMIN_PIN") or "").strip()
+                supplied_pin = str(payload.get("pin") or "").strip()
+                if not _is_loopback_request(self):
+                    if not configured_pin:
+                        raise AuthorizationError("Server chưa đặt KH_ADMIN_PIN trong .env để mở khóa qua LAN.")
+                    if not supplied_pin or not hmac.compare_digest(supplied_pin, configured_pin):
+                        raise AuthorizationError("Mã PIN Admin / Dev không đúng.")
+                token, new_sess = _create_session("Admin / Dev", tier="admin")
+                secure = self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+                cookie = f"{APPROVER_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={APPROVER_SESSION_SECONDS}"
+                if secure:
+                    cookie += "; Secure"
+                self._json(
+                    200,
+                    {"ok": True, "access_tier": "admin", "reviewer": "Admin / Dev", "csrf_token": new_sess["csrf"]},
+                    {"Set-Cookie": cookie},
+                )
+                return
+            if path == "/api/auth/admin-lock":
                 _require_approver(self)
+                token, new_sess = _create_session("Nhân viên · Vận hành", tier="staff")
+                secure = self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+                cookie = f"{APPROVER_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={APPROVER_SESSION_SECONDS}"
+                if secure:
+                    cookie += "; Secure"
+                self._json(
+                    200,
+                    {"ok": True, "access_tier": "staff", "reviewer": "Nhân viên · Vận hành", "csrf_token": new_sess["csrf"]},
+                    {"Set-Cookie": cookie},
+                )
+                return
+            if path == "/api/meta/projects":
+                _require_staff_or_admin_access(self)
                 payload = _read_json(self)
                 res = save_meta_project(payload)
                 self._json(200, {"ok": True, **res})
                 return
             if path == "/api/meta/projects/delete":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_admin_access(self)
                 payload = _read_json(self)
                 res = delete_meta_project(str(payload.get("project_id") or ""))
                 self._json(200, {"ok": True, **res})
+                return
+            if path == "/api/meta/projects/module":
+                sess = _require_staff_or_admin_access(self)
+                payload = _read_json(self)
+                if not payload.get("actor"):
+                    payload["actor"] = "Admin / Dev" if _resolve_access_tier(self, sess) == "admin" else "Nhân viên · Vận hành"
+                try:
+                    res = create_or_update_project_module(payload)
+                    self._json(200, res)
+                except (ValueError, MetaValidationError) as exc:
+                    self._error(400, str(exc))
+                return
+            if path == "/api/meta/projects/rollback":
+                sess = _require_staff_or_admin_access(self)
+                payload = _read_json(self)
+                actor_name = "Admin / Dev" if _resolve_access_tier(self, sess) == "admin" else "Nhân viên · Vận hành"
+                try:
+                    res = rollback_project_module(
+                        str(payload.get("project_id") or ""),
+                        str(payload.get("snapshot_id") or ""),
+                        actor=actor_name,
+                    )
+                    self._json(200, res)
+                except (ValueError, MetaValidationError) as exc:
+                    self._error(400, str(exc))
+                return
+            if path == "/api/meta/alerts/test":
+                _require_admin_access(self)
+                tool.load_env(ENV_PATH, override=True)
+                payload = _read_json(self)
+                msg = str(payload.get("message") or "[Khải Hoàn Ads 24/24] Kiểm tra kết nối cảnh báo Telegram từ Cockpit Xeon thành công.").strip()
+                res = send_telegram_alert(msg)
+                self._json(200 if res.get("ok") else 400, res)
+                return
+            if path == "/api/meta/dom-worker/prune-cache":
+                _require_admin_access(self)
+                payload = _read_json(self)
+                min_days = int(payload.get("min_age_days") or 0)
+                res = prune_dom_browser_cache(min_age_days=min_days)
+                self._json(200, {**res, "status": get_dom_worker_status()})
                 return
             if path == "/api/meta/daily-brief/generate":
                 _require_operator_access(self)
@@ -1369,8 +1653,7 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 self._json(200, {"ok": True, **res})
                 return
             if path == "/api/meta/messenger-sync":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_staff_or_admin_access(self)
                 payload = _read_json(self)
                 tool.load_env(ENV_PATH, override=True)
                 config = MetaConfig.from_env()
@@ -1394,8 +1677,7 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 self._json(200, {"ok": True, **res})
                 return
             if path == "/api/meta/messenger-conversation":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_staff_or_admin_access(self)
                 payload = _read_json(self)
                 tool.load_env(ENV_PATH, override=True)
                 config = MetaConfig.from_env()
@@ -1407,8 +1689,7 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 self._json(200, {"ok": True, **res})
                 return
             if path == "/api/meta/messenger-capi":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_staff_or_admin_access(self)
                 payload = _read_json(self)
                 tool.load_env(ENV_PATH, override=True)
                 config = MetaConfig.from_env()
@@ -1420,8 +1701,7 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 self._json(200, {"ok": True, **res})
                 return
             if path == "/api/meta/messenger-capi-batch":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_staff_or_admin_access(self)
                 payload = _read_json(self)
                 tool.load_env(ENV_PATH, override=True)
                 config = MetaConfig.from_env()
@@ -1441,8 +1721,7 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 self._json(200, res)
                 return
             if path == "/api/meta/messenger-silent-followup":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_staff_or_admin_access(self)
                 payload = _read_json(self)
                 tool.load_env(ENV_PATH, override=True)
                 config = MetaConfig.from_env()
@@ -1467,8 +1746,7 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 self._json(200, res)
                 return
             if path == "/api/meta/messenger-scripts":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_staff_or_admin_access(self)
                 payload = _read_json(self)
                 store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
                 act_store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
@@ -1476,15 +1754,13 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 self._json(200, {"ok": True, **res})
                 return
             if path == "/api/meta/messenger-scripts/delete":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_staff_or_admin_access(self)
                 payload = _read_json(self)
                 res = delete_messenger_script(payload)
                 self._json(200, {"ok": True, **res})
                 return
             if path == "/api/meta/messenger-reply":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_staff_or_admin_access(self)
                 payload = _read_json(self)
                 tool.load_env(ENV_PATH, override=True)
                 config = MetaConfig.from_env()
@@ -1500,8 +1776,7 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 self._json(200, {"ok": True, **res})
                 return
             if path == "/api/meta/messenger-auto-reply":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_staff_or_admin_access(self)
                 payload = _read_json(self)
                 tool.load_env(ENV_PATH, override=True)
                 config = MetaConfig.from_env()
@@ -1520,8 +1795,7 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 self._json(200, res)
                 return
             if path == "/api/meta/messenger-ice-breakers":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_staff_or_admin_access(self)
                 payload = _read_json(self)
                 tool.load_env(ENV_PATH, override=True)
                 config = MetaConfig.from_env()
@@ -1536,8 +1810,7 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 self._json(200, {"ok": True, **res})
                 return
             if path == "/api/meta/project-reply-knowledge/build":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_staff_or_admin_access(self)
                 payload = _read_json(self)
                 tool.load_env(ENV_PATH, override=True)
                 store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
@@ -1581,9 +1854,44 @@ class ApiHandler(SimpleHTTPRequestHandler):
                                         continue
                 self._json(200, {"ok": True, "built": built_items, "generated_ads": generated_ads})
                 return
+            if path == "/api/meta/messenger-test-reply":
+                _require_staff_or_admin_access(self)
+                payload = _read_json(self)
+                q_text = str(payload.get("question") or payload.get("text") or "").strip()
+                if not q_text:
+                    self._error(400, "Nhập câu hỏi giả lập của khách để thử AI trả lời.")
+                    return
+                pid = str(payload.get("project_id") or "").strip()
+                pg_id = str(payload.get("page_id") or "").strip()
+                if not pg_id and pid:
+                    projs = list_meta_projects()
+                    matched_p = next((p for p in projs if p.get("project_id") == pid), None)
+                    if matched_p and (matched_p.get("page_ids") or []):
+                        pg_id = str(matched_p["page_ids"][0])
+                ans = answer_customer_message_from_knowledge(
+                    q_text,
+                    page_id=pg_id,
+                    ad_id=str(payload.get("ad_id") or "").strip(),
+                    history_messages=[],
+                    customer_name="Khách test",
+                )
+                self._json(
+                    200,
+                    {
+                        "ok": True,
+                        "dry_run": True,
+                        "question": q_text,
+                        "answered": bool((ans or {}).get("reply_text")),
+                        "reply_text": str((ans or {}).get("reply_text") or ""),
+                        "source": str((ans or {}).get("source") or "escalate_human"),
+                        "closing_stage": str((ans or {}).get("closing_stage") or ""),
+                        "topic_key": str((ans or {}).get("topic_key") or ""),
+                        "project_id": str((ans or {}).get("project_id") or pid),
+                    },
+                )
+                return
             if path == "/api/meta/ad-auto-script":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_staff_or_admin_access(self)
                 payload = _read_json(self)
                 tool.load_env(ENV_PATH, override=True)
                 config = MetaConfig.from_env()
@@ -1606,8 +1914,7 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 self._json(200, res)
                 return
             if path == "/api/meta/ads-skill-knowledge/schedule":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_admin_access(self)
                 payload = _read_json(self)
                 try:
                     sched = save_daily_learning_schedule(payload)
@@ -1617,8 +1924,7 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 self._json(200, {"ok": True, "schedule": sched})
                 return
             if path == "/api/meta/ads-skill-knowledge/learn":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_staff_or_admin_access(self)
                 payload = _read_json(self)
                 tool.load_env(ENV_PATH, override=True)
                 config = MetaConfig.from_env()
@@ -1656,16 +1962,14 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 self._json(200, {"ok": True, "access_token": cfg.access_token})
                 return
             if path == "/api/meta/select-assets":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_admin_access(self)
                 payload = _read_json(self)
                 tool.load_env(ENV_PATH, override=True)
                 result = select_cockpit_assets(payload, env_path=ENV_PATH)
                 self._json(200, {"ok": True, "updated": result})
                 return
             if path == "/api/meta/object-control":
-                _require_operator_access(self)
-                _require_approver(self)
+                _require_admin_access(self)
                 payload = _read_json(self)
                 tool.load_env(ENV_PATH, override=True)
                 result = update_meta_object_control(payload, MetaConfig.from_env())
@@ -2155,6 +2459,8 @@ class ApiHandler(SimpleHTTPRequestHandler):
             self._error(400, str(exc))
         except MetaRuntimeCredentialError as exc:
             self._error(400, str(exc))
+        except DatabaseRegistryError as exc:
+            self._error(400, str(exc))
         except MetaApiError as exc:
             self._meta_error(exc)
         except ReviewValidationError as exc:
@@ -2228,38 +2534,56 @@ class ApiHandler(SimpleHTTPRequestHandler):
         print(f"{self.address_string()} - {fmt % args}")
 
 
-def _start_camp_watchdog_daemon(stop_event: threading.Event, *, interval_seconds: int = 900) -> None:
+def _start_camp_watchdog_daemon(stop_event: threading.Event, *, interval_seconds: int = 300) -> None:
     try:
-        env_interval = int(os.environ.get("KH_WATCHDOG_INTERVAL_SECONDS") or interval_seconds)
-        effective_interval = max(60, min(3600, env_interval))
+        fast_env = int(os.environ.get("KH_FAST_LOOP_SECONDS") or 45)
+        fast_interval = max(30, min(600, fast_env))
     except ValueError:
-        effective_interval = interval_seconds
+        fast_interval = 45
+    try:
+        slow_env = int(os.environ.get("KH_WATCHDOG_INTERVAL_SECONDS") or interval_seconds)
+        slow_interval = max(120, min(3600, slow_env))
+    except ValueError:
+        slow_interval = 300
 
-    def _loop() -> None:
-        if stop_event.wait(15):
+    def _fast_inbox_loop() -> None:
+        if stop_event.wait(8):
             return
         while not stop_event.is_set():
             try:
                 tool.load_env(ENV_PATH, override=True)
                 cfg = MetaConfig.from_env()
+                if cfg.access_token:
+                    sync_page_inbox_conversations(cfg, limit=25, round_robin=True)
+                    if str(os.environ.get("KH_AUTO_POLL_REPLY", "1")).strip() != "0":
+                        auto_reply_pending_inbox(cfg, max_age_minutes=120)
+                    wd_pol = get_watchdog_policy()
+                    if str(os.environ.get("KH_AUTO_SILENT_FOLLOWUP", "1")).strip() != "0" and bool(wd_pol.get("auto_silent_followup", True)):
+                        dispatch_silent_lead_followups(
+                            cfg,
+                            min_silence_hours=float(wd_pol.get("silent_min_hours") or 2.0),
+                            respect_active_hours=True,
+                            max_per_cycle=3,
+                            dry_run=False,
+                            use_llm=True,
+                        )
+                    auto_push_booked_capi_events(cfg, store_path=DEFAULT_INBOX_STORE_PATH)
+            except Exception as exc:
+                print(f"[Inbox FastLoop 24/24] Lỗi lượt quét: {exc}", flush=True)
+            if stop_event.wait(fast_interval):
+                return
+
+    def _slow_watchdog_loop() -> None:
+        if stop_event.wait(15):
+            return
+        last_cache_prune = 0.0
+        while not stop_event.is_set():
+            try:
+                tool.load_env(ENV_PATH, override=True)
+                cfg = MetaConfig.from_env()
                 if cfg.access_token and cfg.ad_account_id:
-                    run_camp_watchdog_check(cfg, inbox_store=DEFAULT_INBOX_STORE_PATH)
-                    try:
-                        sync_page_inbox_conversations(cfg, limit=25, round_robin=True)
-                        if str(os.environ.get("KH_AUTO_POLL_REPLY", "1")).strip() != "0":
-                            auto_reply_pending_inbox(cfg, max_age_minutes=120)
-                        wd_pol = get_watchdog_policy()
-                        if str(os.environ.get("KH_AUTO_SILENT_FOLLOWUP", "1")).strip() != "0" and bool(wd_pol.get("auto_silent_followup", True)):
-                            dispatch_silent_lead_followups(
-                                cfg,
-                                min_silence_hours=float(wd_pol.get("silent_min_hours") or 2.0),
-                                respect_active_hours=True,
-                                max_per_cycle=3,
-                                dry_run=False,
-                                use_llm=True,
-                            )
-                    except Exception:
-                        pass
+                    wd_doc = run_camp_watchdog_check(cfg, inbox_store=DEFAULT_INBOX_STORE_PATH)
+                    dispatch_watchdog_and_ops_alerts(wd_doc, dom_status=get_dom_worker_status())
                     latest = get_latest_daily_deep_brief()
                     today_vn = time.strftime("%Y-%m-%d")
                     slot = due_digest_slot()
@@ -2276,16 +2600,25 @@ def _start_camp_watchdog_daemon(stop_event: threading.Event, *, interval_seconds
                         )
                     if is_daily_learning_due():
                         run_scheduled_daily_learning(cfg, sync_inbox=False, use_llm=True)
+                now_m = time.monotonic()
+                if now_m - last_cache_prune >= 86400:
+                    prune_dom_browser_cache(min_age_days=7)
+                    last_cache_prune = now_m
             except Exception as exc:
-                print(f"[Watchdog 24/24] Bỏ qua lượt quét: {exc}")
-            if stop_event.wait(effective_interval):
+                print(f"[Watchdog SlowLoop 24/24] Lỗi lượt quét: {exc}", flush=True)
+            if stop_event.wait(slow_interval):
                 return
 
-    t = threading.Thread(target=_loop, name="Watchdog-24x7", daemon=True)
-    t.start()
+    threading.Thread(target=_fast_inbox_loop, name="Inbox-FastLoop", daemon=True).start()
+    threading.Thread(target=_slow_watchdog_loop, name="Watchdog-SlowLoop", daemon=True).start()
 
 
 def main() -> None:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
+        sys.stderr.reconfigure(encoding="utf-8", line_buffering=True)
+    except Exception:
+        pass
     parser = argparse.ArgumentParser(description="Chạy Khải Hoàn Ads trên trình duyệt của máy hiện tại.")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)

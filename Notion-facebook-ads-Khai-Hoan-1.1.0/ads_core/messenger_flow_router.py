@@ -78,6 +78,7 @@ def classify_conversation_flow(
         _sanitize_brand_voice_reply,
         resolve_project_sales_profile,
     )
+    from ads_core.project_module_service import resolve_project_quick_replies
 
     page_id = str(conv.get("page_id") or "").strip()
     req_proj = str(conv.get("project_id") or "").strip()
@@ -120,15 +121,13 @@ def classify_conversation_flow(
 
     # 2. Specialist / Clinical / Photo escalation
     esc_reason = str(conv.get("escalation_reason") or "").strip() or detect_specialist_escalation(last_cust, has_attachment=has_att)
+    default_qrs = resolve_project_quick_replies(project_id=pid, model_kind=model_kind)
     if esc_reason:
-        if has_att and any(k in low for k in ("peel", "peed", "da", "nặn", "mụn")):
+        if has_att and model_kind in {"SPA_MESSAGING", "LOCAL_SERVICE"}:
             draft = (
-                f"Dạ c xem ảnh thấy nền da {cust_addr} vẫn chăm sóc/peel dịu nhẹ được nha, nhưng để chính xác nhất {cust_addr} ghé bên {brand_self} soi da trực tiếp miễn phí rồi kỹ thuật viên chọn đúng gói cho yên tâm ạ. {cust_addr.capitalize()} tiện ghé khung mấy giờ nè?"
+                f"Dạ {brand_self} đã nhận ảnh của {cust_addr} nha, để tư vấn chuẩn xác nhất mời {cust_addr} {sales_profile['closing_cta']} để chuyên viên kiểm tra trực tiếp cho yên tâm ạ. {cust_addr.capitalize()} tiện khung mấy giờ nè?"
             )
-            qrs = [
-                {"title": "Đặt lịch soi da hôm nay", "payload": "FLOW_BOOK_SKIN_CHECK"},
-                {"title": "Tư vấn gói phù hợp", "payload": "FLOW_ASK_PACKAGE"},
-            ]
+            qrs = default_qrs[:2]
         elif "thuốc" in esc_reason.lower() or "date" in esc_reason.lower() or "đơn hàng" in esc_reason.lower():
             draft = f"Dạ để {brand_self} nhờ dược sĩ / kho kiểm tra chính xác rồi báo lại cho {cust_addr} liền nha!"
             qrs = []
@@ -165,19 +164,19 @@ def classify_conversation_flow(
             "flow_quick_replies": [],
         }
 
-    # 4. Clinic Procedure / Preparation / Fear-relief flow
-    if any(k in low for k in _PROCEDURE_KWS):
+    # 4. Clinic Procedure / Preparation / Fear-relief flow (only for Clinic/Hybrid service models)
+    if model_kind in {"SPA_MESSAGING", "LOCAL_SERVICE", "HYBRID"} and any(k in low for k in _PROCEDURE_KWS):
         if "peel" in low and any(k in low for k in ("chuẩn bị", "chuan bi", "kiêng", "kieng", "trước khi", "truoc khi")):
             draft = (
-                f"Dạ trước khi peel {cust_addr} chỉ cần ngưng treatment mạnh (retinol, AHA/BHA, tẩy tế bào chết) tầm 3–5 ngày cho da dịu, hôm đi làm để mặt sạch bình thường là được nha. {cust_addr.capitalize()} định ngày nào ghé để {brand_self} {sales_profile['closing_cta']} cho mình ạ?"
+                f"Dạ trước khi peel {cust_addr} chỉ cần ngưng treatment mạnh (retinol, AHA/BHA, tẩy tế bào chết) tầm 3–5 ngày cho da dịu, hôm đi làm để mặt sạch bình thường là được nha. {cust_addr.capitalize()} định ngày nào để {brand_self} {sales_profile['closing_cta']} cho mình ạ?"
             )
         elif any(k in low for k in ("bong", "nghỉ làm", "sưng", "rát", "đau")):
             draft = (
-                f"Dạ bên {brand_self} làm quy trình dịu nhẹ ({sales_profile['trust_anchor']}), không bong tróc mảng lớn nên {cust_addr} đi làm sinh hoạt bình thường ngay hôm sau nha. Da mình đang bị mụn ẩn hay thâm để {brand_self} báo đúng liệu trình ạ?"
+                f"Dạ quy trình bên {brand_self} làm dịu nhẹ ({sales_profile['trust_anchor']}) để không ảnh hưởng sinh hoạt nhiều nha {cust_addr}. {cust_addr.capitalize()} định khi nào để {brand_self} {sales_profile['closing_cta']} ạ?"
             )
         else:
             draft = (
-                f"Dạ quy trình bên {brand_self} làm nhẹ êm ({sales_profile['trust_anchor']}) nha {cust_addr}. Mình tiện ghé khung nào để {brand_self} {sales_profile['closing_cta']} cho mình yên tâm nhất ạ?"
+                f"Dạ quy trình bên {brand_self} làm nhẹ êm ({sales_profile['trust_anchor']}) nha {cust_addr}. Mình tiện khi nào để {brand_self} {sales_profile['closing_cta']} cho mình yên tâm nhất ạ?"
             )
         meta = FLOW_META_BY_ID["FLOW_CLINIC_PROCEDURE"]
         return {
@@ -186,26 +185,18 @@ def classify_conversation_flow(
             "auto_mode": meta["auto_mode"],
             "escalation_reason": "",
             "suggested_staff_reply": _sanitize_brand_voice_reply(draft, brand_self=brand_self, cust_addr=cust_addr),
-            "flow_quick_replies": [
-                {"title": "Đặt lịch soi da hôm nay", "payload": "FLOW_BOOK_TODAY"},
-                {"title": "Xem bảng giá gói", "payload": "FLOW_ASK_PRICE"},
-            ],
+            "flow_quick_replies": default_qrs[:2],
         }
 
     # 5. Pricing & Objection handling (never cold-dump ceiling prices alone)
     if bool(conv.get("asked_price")) or any(k in low for k in ("giá", "bao nhiêu", "bnhiu", "bn", "chi phí", "combo")):
         tp = knowledge.get("tone_profile") or {}
         anchors = list(tp.get("top_price_anchors") or [])
-        if model_kind == "SPA_MESSAGING" and pid == "khai-hoan-skincare":
-            draft = (
-                f"Dạ bên {brand_self} có các gói từ cơ bản đến chuyên sâu: lấy nhân mụn chuẩn y khoa 300k, combo mụn + peel không bong 550k–700k ({sales_profile['trust_anchor']}) nha {cust_addr}. "
-                f"Da mình đang muốn lấy mụn hay peel thâm để {brand_self} giữ lịch {sales_profile['closing_cta']} ạ?"
-            )
-        elif anchors:
+        if anchors:
             sample = " / ".join(anchors[:3])
-            draft = f"Dạ bên {brand_self} có mức giá {sample} ({sales_profile['trust_anchor']}) nha {cust_addr}. {cust_addr.capitalize()} cho {brand_self} biết thêm nhu cầu để tư vấn gói nhẹ chi phí nhất ạ!"
+            draft = f"Dạ bên {brand_self} có mức giá phổ biến {sample} ({sales_profile['trust_anchor']}) nha {cust_addr}. {cust_addr.capitalize()} cho {brand_self} biết thêm nhu cầu để tư vấn mức phù hợp nhất ạ!"
         else:
-            draft = f"Dạ giá tùy tình trạng thực tế nha {cust_addr}, mời mình {sales_profile['closing_cta']} ({sales_profile['trust_anchor']}) để {brand_self} báo gói vừa túi tiền nhất ạ!"
+            draft = f"Dạ giá tùy nhu cầu thực tế nha {cust_addr}, mời mình {sales_profile['closing_cta']} ({sales_profile['trust_anchor']}) để {brand_self} báo mức vừa túi tiền nhất ạ!"
         meta = FLOW_META_BY_ID["FLOW_PRICE_OBJECTION"]
         return {
             "flow_id": meta["id"],
@@ -213,11 +204,7 @@ def classify_conversation_flow(
             "auto_mode": meta["auto_mode"],
             "escalation_reason": "",
             "suggested_staff_reply": _sanitize_brand_voice_reply(draft, brand_self=brand_self, cust_addr=cust_addr),
-            "flow_quick_replies": [
-                {"title": "Mình muốn trị mụn", "payload": "FLOW_ACNE"},
-                {"title": "Mình muốn peel sáng da", "payload": "FLOW_PEEL"},
-                {"title": "Đặt lịch soi da ngay", "payload": "FLOW_BOOK"},
-            ],
+            "flow_quick_replies": default_qrs,
         }
 
     # 6. Ad Creative / Discovery Greeting Flow
@@ -227,11 +214,11 @@ def classify_conversation_flow(
     else:
         topics = _detect_topic_labels(last_cust)
         primary = topics[0] if topics else "general"
-        if primary == "hair_removal":
-            draft = f"Dạ chào {cust_addr}, gói triệt lông bên {brand_self} có bảo hành 2 năm trong phòng riêng kín đáo nha. Không biết mình đang quan tâm triệt vùng nào để {brand_self} báo giá ưu đãi Tết ạ?"
+        if primary == "hair_removal" and pid == "khai-hoan-skincare":
+            draft = f"Dạ chào {cust_addr}, gói triệt lông bên {brand_self} có bảo hành 2 năm trong phòng riêng kín đáo nha. Không biết mình đang quan tâm triệt vùng nào để {brand_self} báo giá ưu đãi ạ?"
         else:
-            draft = f"Dạ chào {cust_addr}, mình đang quan tâm {sales_profile['discovery_focus']} để {brand_self} tư vấn đúng gói nhẹ chi phí nhất nha?"
-        qrs = []
+            draft = f"Dạ chào {cust_addr}, mình đang quan tâm {sales_profile['discovery_focus']} để {brand_self} tư vấn chuẩn nhu cầu nhất cho mình nha?"
+        qrs = default_qrs[:2] if model_kind != "SPA_MESSAGING" else []
 
     meta = FLOW_META_BY_ID["FLOW_AD_DISCOVERY"]
     return {

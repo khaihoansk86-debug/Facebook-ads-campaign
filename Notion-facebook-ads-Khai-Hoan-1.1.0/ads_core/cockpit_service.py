@@ -123,6 +123,10 @@ def _normalize_project_entry(raw: dict[str, Any]) -> dict[str, Any]:
         "page_ids": _normalize_id_list(raw.get("page_ids")),
         "pixel_ids": _normalize_id_list(raw.get("pixel_ids")),
         "ad_account_ids": _normalize_id_list(raw.get("ad_account_ids")),
+        "dataset_id": str(raw.get("dataset_id") or "").strip(),
+        "geo_mode": str(raw.get("geo_mode") or "").strip().lower() if str(raw.get("geo_mode") or "").strip().lower() in {"locked_radius", "nationwide"} else "",
+        "auto_reply_enabled": bool(raw.get("auto_reply_enabled", True)),
+        "auto_capi_enabled": bool(raw.get("auto_capi_enabled", False)),
         "keywords": kws,
     }
     if isinstance(raw.get("sales_profile"), dict):
@@ -2741,6 +2745,7 @@ def build_ai_connect_markdown(
     base_url: str = "http://127.0.0.1:8897",
     lan_url: str = "",
     operator_key: str = "",
+    pack_tier: str = "admin",
     playbook_items: list[dict[str, Any]] | None = None,
     recent_activities: list[dict[str, Any]] | None = None,
     creative_notes: dict[str, str] | None = None,
@@ -2749,12 +2754,14 @@ def build_ai_connect_markdown(
     routing_overview: dict[str, Any] | None = None,
     inbox_manifest: dict[str, Any] | None = None,
 ) -> str:
-    """Build a portable Master-Key Markdown pack so any Antigravity/AI Web/Agent resumes seamlessly."""
+    """Build a portable Connect AI (.md) pack scoped by tier ('admin' full Dev vs 'staff' operations-only)."""
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     cur = str(analytics.get("currency") or "USD")
     s = analytics.get("summary") or {}
     acc_id = analytics.get("account_id") or "N/A"
     preset = analytics.get("date_preset") or "last_7d"
+    is_staff_pack = str(pack_tier or "admin").strip().lower() == "staff"
+    key_header_name = "X-Staff-Key" if is_staff_pack else "X-Operator-Key"
 
     def _fm(val: Any, row_cur: str = cur) -> str:
         if val is None:
@@ -2774,72 +2781,119 @@ def build_ai_connect_markdown(
     proj_obj = analytics.get("active_project")
     proj_label = proj_obj.get("name") if isinstance(proj_obj, dict) else "Tất cả Dự án"
     lines = [
-        "# KHAI HOAN ADS — UNIVERSAL AI CONNECT PACK",
-        f"- **Thời điểm xuất:** {now_iso}",
+        "# KHAI HOAN ADS — STAFF TOOL CONNECT PACK (NHÂN VIÊN VẬN HÀNH)" if is_staff_pack else "# KHAI HOAN ADS — UNIVERSAL AI CONNECT PACK (ADMIN / DEV)",
+        f"- **Thời điểm xuất:** {now_iso} · **Phân quyền Key:** `{'STAFF_OPERATIONS_ONLY' if is_staff_pack else 'ADMIN_DEV_FULL'}`",
         f"- **Dự án:** {proj_label} (`{proj_id_sel}`) · **Phạm vi TKQC:** `{acc_id}` (`{analytics.get('scope_mode', 'SINGLE')}`) · **Kỳ:** `{preset}` · **Tiền tệ:** `{cur}`",
     ]
     if snapshot:
         tok = snapshot.get("token") or {}
         page = snapshot.get("active_page") or {}
         aa = snapshot.get("active_account") or {}
-        lines.append(
-            f"- **System User:** {tok.get('system_user_name', '—')} (`{tok.get('system_user_id', '—')}`) · "
-            f"**Page chính:** {page.get('name', '—')} (`{page.get('id', '—')}`) · "
-            f"**TKQC mặc định:** {aa.get('name', '—')} (`{aa.get('id', '—')}`)"
-        )
+        if is_staff_pack:
+            lines.append(
+                f"- **Page chính:** {page.get('name', '—')} (`{page.get('id', '—')}`) · "
+                f"**TKQC mặc định:** {aa.get('name', '—')} (`{aa.get('id', '—')}`)"
+            )
+        else:
+            lines.append(
+                f"- **System User:** {tok.get('system_user_name', '—')} (`{tok.get('system_user_id', '—')}`) · "
+                f"**Page chính:** {page.get('name', '—')} (`{page.get('id', '—')}`) · "
+                f"**TKQC mặc định:** {aa.get('name', '—')} (`{aa.get('id', '—')}`)"
+            )
 
     lines.extend([
         "",
         "---",
-        "## 0. CHÌA KHÓA KẾT NỐI NHANH (NÉM FILE NÀY VÀO ANTIGRAVITY Ở BẤT KỲ MÁY NÀO)",
+        "## 0. CHÌA KHÓA KẾT NỐI NHANH (NÉM FILE NÀY VÀO ANTIGRAVITY)",
         f"- **Server API chính:** `{base_url}`" + (f" · **IP LAN dự phòng (khi chạy server `--host 0.0.0.0`):** `{lan_url}`" if lan_url and lan_url not in base_url else ""),
-        f"- **Header xác thực từ xa (`X-Operator-Key`):** `{operator_key}` *(mở khóa mọi API vận hành qua LAN/Server; riêng API đọc/đổi Token Meta vẫn khóa cứng localhost để an toàn)*" if operator_key else "- **Xác thực:** Chạy trên `127.0.0.1` với `GET /api/auth/me` lấy `csrf_token` + Cookie.",
-        "- **MCP Endpoint (nếu máy dùng MCP):** `POST " + base_url + "/mcp` · **Skill repo:** `skills/khai-hoan-meta-ads-ops/SKILL.md`",
+        (
+            f"- **Header xác thực (`{key_header_name}`):** `{operator_key}` "
+            + (
+                "*(CHỈ mở các thao tác Tool cho Nhân viên: thêm/sửa Dự án, gắn Page, sửa Kiến thức & Giọng văn Q&A, dữ liệu Ads, test AI, trả lời Inbox, đẩy CAPI; KHÓA CỨNG Token, Database, DOM, Xóa dự án & Bật/Tắt/Ngân sách Camp)*"
+                if is_staff_pack
+                else "*(mở khóa mọi API vận hành & Dev qua LAN/Server; riêng API đọc/đổi Token Meta vẫn khóa cứng localhost để an toàn)*"
+            )
+        )
+        if operator_key
+        else "- **Xác thực:** Chạy trên `127.0.0.1` với `GET /api/auth/me` lấy `csrf_token` + Cookie.",
+    ])
+    if not is_staff_pack:
+        lines.append("- **MCP Endpoint (Admin/Dev):** `POST " + base_url + "/mcp` · **Skill repo:** `skills/khai-hoan-meta-ads-ops/SKILL.md`")
+
+    lines.extend([
         "- **Lệnh kiểm tra & nối việc ngay (<5 giây, Python):**",
         "```python",
         "import json, urllib.request",
         f"BASE, KEY = {json.dumps(base_url)}, {json.dumps(operator_key)}",
-        "HDR = {'Content-Type': 'application/json', **({'X-Operator-Key': KEY} if KEY else {})}",
+        f"HDR = {{'Content-Type': 'application/json', **({{{json.dumps(key_header_name)}: KEY}} if KEY else {{}})}}",
         "def call(p, body=None):",
         "    req = urllib.request.Request(BASE + p, data=(json.dumps(body).encode() if body is not None else None), headers=HDR, method=('POST' if body is not None else 'GET'))",
         "    return json.loads(urllib.request.urlopen(req, timeout=20).read().decode())",
-        "print('HEALTH:', call('/api/health'), 'WATCHDOG:', call('/api/meta/watchdog').get('summary'), 'ROUTES:', call('/api/meta/routing-overview').get('project_count'))",
+        "print('HEALTH:', call('/api/health'), 'TIER:', call('/api/system/architecture').get('access_tier'), 'ROUTES:', call('/api/meta/routing-overview').get('project_count'))",
         "```",
-        "- **Quy tắc vận hành Khải Hoàn (cần tuân thủ ngay trên mọi máy):**",
-        "  1. Khóa vùng cứng luôn gửi đủ `advantage_audience: 0` + `individual_setting: {geo: 0}` + `location_types: ['home']` (Engagement giữ `['frequently_in','home']`).",
-        "  2. Vùng nhỏ `<200k` (Phan Thiết ~162k–190k Nữ 18–45): **Gộp T1+T2** Video trong `OUTCOME_ENGAGEMENT -> CONVERSATIONS` (`feed + story + facebook_reels`).",
-        "  3. Tầng `T3` Chốt ấm (`<10k`): ngân sách `$1.00–$1.20/ngày`, bắt buộc loại trừ `Đã nhắn tin 365d`, dùng bài có ưu đãi/lý do nhắn tin rõ.",
-        "  4. Graph API v25.0 Development Mode: nạp bài hữu cơ chạy Messenger bằng `object_story_id` + `call_to_action: {'type':'MESSAGE_PAGE'}`; không tự gửi reply ra user ngoài app qua API (đưa bản nháp từ Đa luồng cho CSKH dán Business Suite).",
-        "  5. Tuyệt đối cô lập giọng văn (`project_knowledge/<project_id>.md`) & skill từng Dự án (`khai-hoan-skincare`, `khai-hoan-derma`, `lyia-house`).",
-        "",
-        "---",
-        "## 1. HƯỚNG DẪN & BẢN ĐỒ API ĐẦY ĐỦ CHO AI AGENT",
-        "### Tự nhận diện môi trường chạy của bạn:",
-        "- **Nếu bạn là AI Web (Gemini Web / ChatGPT Web / Claude Web — KHÔNG nối được mạng tới Server):**",
-        "  Toàn bộ dữ liệu thật (`T1/T2/T3`, Target cấu hình vs Phân phối thực tế, Watchdog, Inbox Đa luồng, Playbook & Skill) **đã nằm đủ ngay trong file này**. Phân tích trực tiếp ngay, KHÔNG đòi người dùng copy thêm.",
-        "- **Nếu bạn là Antigravity / Agent có tool mạng & code:**",
-        f"  Dùng ngay `BASE = {base_url}` + header `X-Operator-Key` ở Mục 0 để thao tác live:",
-        f"  - Health & Tài sản & Đa dự án: `GET {base_url}/api/health` · `GET {base_url}/api/meta/cockpit` · `GET {base_url}/api/meta/routing-overview`",
-        f"  - Báo cáo Camp & Target live: `GET {base_url}/api/meta/cockpit-analytics?date_preset={preset}&ad_account_id={acc_id}&project_id={proj_id_sel}`",
-        f"  - Watchdog SLA & Bật/Tắt/Sửa ngân sách: `GET {base_url}/api/meta/watchdog` · `POST {base_url}/api/meta/watchdog/run` · `POST {base_url}/api/meta/object-control`",
-        f"  - Tin nhắn Đa luồng, Sync & CAPI: `GET {base_url}/api/meta/messenger-report?project_id={proj_id_sel}` · `POST {base_url}/api/meta/messenger-sync` · `POST {base_url}/api/meta/messenger-capi-batch`",
-        f"  - Kho bài Page & Playbook Bàn giao ca: `GET {base_url}/api/meta/page-posts?since=YYYY-MM-DD&until=YYYY-MM-DD` · `GET/POST {base_url}/api/ai/playbook`",
-        "  *(Nếu nối trực tiếp từ localhost không dùng `X-Operator-Key`, lấy Cookie+CSRF qua `GET /api/auth/me`.)*",
-        "",
-        "### Nhiệm vụ phân tích của bạn (làm đủ 4 bước):",
-        "1. **Đánh giá đúng Nghiệp vụ:**",
-        "   - `T1_VIDEO` (Nuôi tệp): Chấm bằng `CPM`, `Hook Rate 3s`, `ThruPlay`, `Xem >75%` — KHÔNG đánh giá sai vì 0 tin nhắn.",
-        "   - `T2_MESSAGES` (Thu hút tin nhắn mới): Chấm bằng `Giá/tin nhắn`, `CTR`, `Tần suất` (ngưỡng mỏi `>= 2.5`).",
-        "   - `T3_RETARGET` (Chốt ấm): Chấm bằng `Giá/tin nhắn ấm`, `Tần suất` (ngưỡng `3.5`), và **bắt buộc có Loại trừ `Đã nhắn tin 365d`**.",
-        "   - `LEAD_SALES`: Chấm bằng `Lead/Đơn`, `CPA`, `CTR`.",
-        "2. **Soi chéo Target Cấu hình vs Phân phối Thực tế:**",
-        "   - Kiểm tra từng Nhóm xem **Vị trí thực tế (`region_breakdown`)** có bị tràn ra ngoài vùng mục tiêu (vd chạy Phan Thiết nhưng chi tiền sang tỉnh khác) hay không.",
-        "   - Kiểm tra **Advantage+ Audience**: đang khóa cứng (`locked`) hay bật mở rộng (`advantage_plus`) làm loãng tuổi/giới/sở thích.",
-        "   - Kiểm tra **Tuổi × Giới tính thực tế (`age_gender_breakdown`)** xem nhóm tuổi/giới tính nào đang ăn tiền nhiều nhất vs ra tin nhắn rẻ nhất.",
-        "3. **Đưa ra Bảng Quyết Định cụ thể:** Giữ / Tăng ngân sách / Tạm dừng / Sửa Target nhóm nào, kèm lý do số liệu.",
-        "4. **Xuất sẵn block JSON hành động + Cập nhật Playbook:** nếu cần sửa camp xuất `{\"object_id\": \"...\", \"object_type\": \"adset|ad|campaign\", \"status\": \"PAUSED|ACTIVE\", \"daily_budget_major\": ...}`; nếu rút ra bài học mới hoặc cần hẹn check 48h tiếp theo, xuất thêm JSON `{\"kind\": \"RULE|CHECKPOINT\", \"title\": \"...\", \"content\": \"...\"}` để gửi `POST /api/ai/playbook`.",
-        "",
     ])
+    if is_staff_pack:
+        lines.extend([
+            "- **Ranh giới Code vs Dữ liệu (BẮT BUỘC TUÂN THỦ):**",
+            "  1. **KHÔNG ĐƯỢC sửa sườn code backend/frontend (`ads_core/*`, `web_app.py`, `web_ui/*`, `scripts/*`).** Khi cần fix bug hoặc thêm tính năng mới -> báo Admin/Dev sửa trên **source GitHub chuẩn** rồi deploy về Server.",
+            "  2. **Chỉ thao tác Dữ liệu & Công cụ được mở qua HTTP API (`X-Staff-Key`):** tạo/cập nhật Dự án (`POST /api/meta/projects/module`), khôi phục nhầm (`POST /api/meta/projects/rollback`), test AI (`POST /api/meta/messenger-test-reply`), cập nhật Q&A (`POST /api/meta/project-reply-knowledge/build`), xử lý Inbox/CAPI/Playbook.",
+            "  3. Nếu thao tác đụng vùng khóa (`403` như Đổi Token, Bật/Tắt/Đổi ngân sách Camp, Xóa dự án, Database, DOM Login) -> dừng ngay và báo Admin/Dev duyệt.",
+            "  4. Cô lập tuyệt đối giọng văn & bảng giá theo từng `project_id` (`projects/<project_id>/`), không trộn dữ liệu giữa các dự án.",
+            "",
+            "---",
+            "## 1. BẢN ĐỒ API ĐƯỢC PHÉP CHO ANTIGRAVITY NHÂN VIÊN",
+            "### Tự nhận diện môi trường chạy của bạn:",
+            "- **Nếu bạn là AI Web:** Toàn bộ số liệu live đã có ngay trong file này -> phân tích và soạn bảng giá/nội dung trả lời luôn.",
+            "- **Nếu bạn là Antigravity Nhân viên có tool mạng:** Dùng `BASE` + `X-Staff-Key` ở Mục 0 để chạy đúng các API mở cho Nhân viên:",
+            f"  - Đọc Health, Kiến trúc, Tài sản & Báo cáo: `GET {base_url}/api/health` · `GET {base_url}/api/system/architecture` · `GET {base_url}/api/meta/cockpit` · `GET {base_url}/api/meta/cockpit-analytics?date_preset={preset}&ad_account_id={acc_id}&project_id={proj_id_sel}`",
+            f"  - Thêm Dự án / Gắn Page / Sửa Kiến thức Q&A, Giọng văn & Dữ liệu Ads: `GET {base_url}/api/meta/projects/modules` · `POST {base_url}/api/meta/projects/module` · `POST {base_url}/api/meta/projects/rollback`",
+            f"  - Thử AI trả lời & Build Q&A (không gửi ra Facebook): `POST {base_url}/api/meta/messenger-test-reply` · `POST {base_url}/api/meta/project-reply-knowledge/build`",
+            f"  - Vận hành Inbox, Kịch bản, CAPI & Học Skill: `GET {base_url}/api/meta/messenger-report?project_id={proj_id_sel}` · `POST {base_url}/api/meta/messenger-sync` · `POST {base_url}/api/meta/messenger-reply` · `POST {base_url}/api/meta/messenger-scripts` · `POST {base_url}/api/meta/messenger-capi` · `POST {base_url}/api/meta/ads-skill-knowledge/learn` · `GET/POST {base_url}/api/ai/playbook`",
+            "",
+            "### Nhiệm vụ chuẩn của AI Nhân viên:",
+            "1. **Cập nhật Dự án / Kiến thức / Giọng văn / Dữ liệu Ads** đúng `project_id` qua `POST /api/meta/projects/module` (tự sao lưu `.history/` trước khi lưu).",
+            "2. **Test chéo ngay bằng `POST /api/meta/messenger-test-reply`** sau khi sửa bảng giá/câu mẫu để bảo đảm AI trả lời đúng ý.",
+            "3. **Nếu cần fix code lõi hoặc bật/tắt/tăng giảm ngân sách trên Meta:** ghi đề xuất rõ số liệu + tạo `CHECKPOINT` qua `POST /api/ai/playbook` để Admin/Dev xử lý.",
+            "",
+        ])
+    else:
+        lines.extend([
+            "- **Quy tắc vận hành Khải Hoàn (Admin/Dev):**",
+            "  1. Sườn code (`ads_core/*`, `web_app.py`, `web_ui/*`, `scripts/*`) chỉnh từ **source GitHub chuẩn** rồi deploy về Xeon; dữ liệu nhân viên trong `projects/` & `.web_state/` tách rời không xung đột khi `git pull`.",
+            "  2. Khóa vùng cứng luôn gửi đủ `advantage_audience: 0` + `individual_setting: {geo: 0}` + `location_types: ['home']` (Engagement giữ `['frequently_in','home']`).",
+            "  3. Vùng nhỏ `<200k` (Phan Thiết ~162k–190k Nữ 18–45): **Gộp T1+T2** Video trong `OUTCOME_ENGAGEMENT -> CONVERSATIONS` (`feed + story + facebook_reels`).",
+            "  4. Tầng `T3` Chốt ấm (`<10k`): ngân sách `$1.00–$1.20/ngày`, bắt buộc loại trừ `Đã nhắn tin 365d`, dùng bài có ưu đãi/lý do nhắn tin rõ.",
+            "  5. Tuyệt đối cô lập giọng văn (`projects/<project_id>/voice_learned.md`) & kiến thức cứng (`projects/<project_id>/knowledge_manual.md`) theo từng Dự án.",
+            "",
+            "---",
+            "## 1. HƯỚNG DẪN & BẢN ĐỒ API ĐẦY ĐỦ CHO AI AGENT (ADMIN / DEV)",
+            "### Tự nhận diện môi trường chạy của bạn:",
+            "- **Nếu bạn là AI Web (Gemini Web / ChatGPT Web / Claude Web — KHÔNG nối được mạng tới Server):**",
+            "  Toàn bộ dữ liệu thật (`T1/T2/T3`, Target cấu hình vs Phân phối thực tế, Watchdog, Inbox Đa luồng, Playbook & Skill) **đã nằm đủ ngay trong file này**. Phân tích trực tiếp ngay, KHÔNG đòi người dùng copy thêm.",
+            "- **Nếu bạn là Antigravity / Agent có tool mạng & code:**",
+            f"  Dùng ngay `BASE = {base_url}` + header `X-Operator-Key` ở Mục 0 để thao tác live:",
+            f"  - Health & Tài sản & Đa dự án: `GET {base_url}/api/health` · `GET {base_url}/api/meta/cockpit` · `GET {base_url}/api/meta/routing-overview`",
+            f"  - Báo cáo Camp & Target live: `GET {base_url}/api/meta/cockpit-analytics?date_preset={preset}&ad_account_id={acc_id}&project_id={proj_id_sel}`",
+            f"  - Watchdog SLA & Bật/Tắt/Sửa ngân sách: `GET {base_url}/api/meta/watchdog` · `POST {base_url}/api/meta/watchdog/run` · `POST {base_url}/api/meta/object-control`",
+            f"  - Quản trị Module Dự án & Rollback: `GET {base_url}/api/meta/projects/modules` · `POST {base_url}/api/meta/projects/module` · `POST {base_url}/api/meta/projects/rollback` · `POST {base_url}/api/meta/messenger-test-reply`",
+            f"  - Tin nhắn Đa luồng, Sync & CAPI: `GET {base_url}/api/meta/messenger-report?project_id={proj_id_sel}` · `POST {base_url}/api/meta/messenger-sync` · `POST {base_url}/api/meta/messenger-capi-batch`",
+            f"  - Kho bài Page & Playbook Bàn giao ca: `GET {base_url}/api/meta/page-posts?since=YYYY-MM-DD&until=YYYY-MM-DD` · `GET/POST {base_url}/api/ai/playbook`",
+            "  *(Nếu nối trực tiếp từ localhost không dùng `X-Operator-Key`, lấy Cookie+CSRF qua `GET /api/auth/me`.)*",
+            "",
+            "### Nhiệm vụ phân tích của bạn (làm đủ 4 bước):",
+            "1. **Đánh giá đúng Nghiệp vụ:**",
+            "   - `T1_VIDEO` (Nuôi tệp): Chấm bằng `CPM`, `Hook Rate 3s`, `ThruPlay`, `Xem >75%` — KHÔNG đánh giá sai vì 0 tin nhắn.",
+            "   - `T2_MESSAGES` (Thu hút tin nhắn mới): Chấm bằng `Giá/tin nhắn`, `CTR`, `Tần suất` (ngưỡng mỏi `>= 2.5`).",
+            "   - `T3_RETARGET` (Chốt ấm): Chấm bằng `Giá/tin nhắn ấm`, `Tần suất` (ngưỡng `3.5`), và **bắt buộc có Loại trừ `Đã nhắn tin 365d`**.",
+            "   - `LEAD_SALES`: Chấm bằng `Lead/Đơn`, `CPA`, `CTR`.",
+            "2. **Soi chéo Target Cấu hình vs Phân phối Thực tế:**",
+            "   - Kiểm tra từng Nhóm xem **Vị trí thực tế (`region_breakdown`)** có bị tràn ra ngoài vùng mục tiêu (vd chạy Phan Thiết nhưng chi tiền sang tỉnh khác) hay không.",
+            "   - Kiểm tra **Advantage+ Audience**: đang khóa cứng (`locked`) hay bật mở rộng (`advantage_plus`) làm loãng tuổi/giới/sở thích.",
+            "   - Kiểm tra **Tuổi × Giới tính thực tế (`age_gender_breakdown`)** xem nhóm tuổi/giới tính nào đang ăn tiền nhiều nhất vs ra tin nhắn rẻ nhất.",
+            "3. **Đưa ra Bảng Quyết Định cụ thể:** Giữ / Tăng ngân sách / Tạm dừng / Sửa Target nhóm nào, kèm lý do số liệu.",
+            '4. **Xuất sẵn block JSON hành động + Cập nhật Playbook:** nếu cần sửa camp xuất `{"object_id": "...", "object_type": "adset|ad|campaign", "status": "PAUSED|ACTIVE", "daily_budget_major": ...}`; nếu rút ra bài học mới hoặc cần hẹn check 48h tiếp theo, xuất thêm JSON `{"kind": "RULE|CHECKPOINT", "title": "...", "content": "..."}` để gửi `POST /api/ai/playbook`.',
+            "",
+        ])
 
     pb_list = [it for it in (playbook_items or []) if isinstance(it, dict)]
     act_list = [it for it in (recent_activities or []) if isinstance(it, dict)]
@@ -3462,6 +3516,7 @@ def run_camp_watchdog_check(
     watchdog_path: Path = DEFAULT_WATCHDOG_PATH,
     policy_path: Path = DEFAULT_WATCHDOG_POLICY_PATH,
     activity_store: Path = DEFAULT_AI_ACTIVITY_PATH,
+    projects_path: Path = DEFAULT_PROJECTS_PATH,
     inbox_store: Path | None = None,
 ) -> dict[str, Any]:
     """Scan live Meta campaigns, targeting locks, pacing spikes ('cắn thốc'), auto-pause/cooldown & 7d health."""
@@ -3471,7 +3526,9 @@ def run_camp_watchdog_check(
     now_iso = now_utc.isoformat(timespec="seconds")
     policy = get_watchdog_policy(policy_path=policy_path)
 
-    snap = get_cockpit_snapshot(config, client=api)
+    from ads_core.project_module_service import resolve_project_geo_mode
+    snap = get_cockpit_snapshot(config, client=api, projects_path=projects_path)
+    proj_by_id = {str(p.get("project_id") or ""): p for p in (snap.get("projects") or []) if isinstance(p, dict)}
     analytics = get_cockpit_analytics(
         config,
         date_preset="last_7d",
@@ -3616,12 +3673,13 @@ def run_camp_watchdog_check(
                         project_name=c_proj_name,
                     )
 
-            if not tg.get("geo_locked"):
+            proj_geo_mode = resolve_project_geo_mode(proj_by_id.get(c_proj_id)) if c_proj_id else "locked_radius"
+            if proj_geo_mode == "locked_radius" and not tg.get("geo_locked"):
                 _add_alert(
                     "HIGH",
                     "GEO_EXPANSION_ON",
                     f"Chưa tắt mở rộng vùng (thiếu geo=0): {sname}",
-                    "Nhóm có thể vượt ra ngoài bán kính địa lý Phan Thiết tới người có mối quan tâm.",
+                    f"Nhóm thuộc Dự án khóa vùng ({c_proj_name or 'địa phương'}) nhưng chưa tắt advantage_audience / geo expansion.",
                     camp=cname,
                     adset=sname,
                     obj_id=sid,
@@ -3631,12 +3689,12 @@ def run_camp_watchdog_check(
                     project_id=c_proj_id,
                     project_name=c_proj_name,
                 )
-            if "recent" in (tg.get("location_types") or []):
+            if proj_geo_mode == "locked_radius" and "recent" in (tg.get("location_types") or []):
                 _add_alert(
                     "MEDIUM",
                     "GEO_RECENT_INCLUDED",
                     f"Vẫn gồm khách vãng lai (recent): {sname}",
-                    "Cân nhắc gỡ 'recent' nếu chỉ muốn chạy người đang sống tại địa phương.",
+                    "Cân nhắc gỡ 'recent' nếu Dự án chỉ chạy người đang sống tại địa phương.",
                     camp=cname,
                     adset=sname,
                     obj_id=sid,

@@ -18,3 +18,8 @@ playwright-report/
 test-results/
 scratch/*.png
 *.tsbuildinfo
+
+# Staff operational data per project (seeded via project_module_service, preserved across Dev git pull)
+projects/
+projects/*/.history/
+disabled

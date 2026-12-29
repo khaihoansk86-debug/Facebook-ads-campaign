@@ -124,6 +124,7 @@ def get_dom_worker_status(
         "last_action_at": str(st.get("last_action_at") or ""),
         "last_error": str(st.get("last_error") or ""),
         "sent_count": int(st.get("sent_count") or 0),
+        "cta_attached_count": int(st.get("cta_attached_count") or 0),
     }
 
 
@@ -472,3 +473,336 @@ def send_messenger_reply_via_dom(
         }
 
     return run_with_persistent_context(_send, headless=headless, profile_dir=profile_dir, timeout_ms=timeout_ms)
+
+
+def _extract_short_post_id(post_or_url: str) -> str:
+    """Extract the trailing numeric Facebook post/reel/video ID from an ID or URL."""
+    raw = str(post_or_url or "").strip().rstrip("/")
+    if not raw:
+        raise DomWorkerError("Thiếu ID bài viết / link Reel để gắn nút Gửi tin nhắn.", code="DOM_INVALID_POST_ID")
+    if "_" in raw and raw.rsplit("_", 1)[-1].isdigit():
+        return raw.rsplit("_", 1)[-1]
+    m = re.search(r"(?:posts|videos|reel|reels)/(\d+)", raw, re.I)
+    if m:
+        return m.group(1)
+    if raw.isdigit():
+        return raw
+    m2 = re.search(r"(\d{10,})$", raw)
+    if m2:
+        return m2.group(1)
+    raise DomWorkerError(f"Không nhận diện được ID bài viết từ '{post_or_url}'.", code="DOM_INVALID_POST_ID")
+
+
+def _save_dom_error_screenshot(page: Any, shot_path: Path = DEFAULT_DOM_ERROR_SHOT) -> None:
+    try:
+        shot_path.parent.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(shot_path))
+    except Exception:
+        pass
+
+
+def _turn_off_ad_preview(page: Any) -> bool:
+    """Disable Ads Manager Ad Preview switch so headless Chromium does not stall rendering video previews."""
+    try:
+        preview_sw = page.get_by_role("switch", name=re.compile(r"Xem trước quảng cáo|Ad preview", re.I)).first
+        if preview_sw.count() > 0 and preview_sw.is_visible() and preview_sw.is_checked():
+            preview_sw.click()
+            page.wait_for_timeout(400)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _delete_staging_ad_in_editor(page: Any) -> bool:
+    """Delete only the current temporary staging Ad from Ads Manager standalone editor."""
+    try:
+        more_btn = page.get_by_role("button", name=re.compile(r"Menu hành động|Actions menu", re.I)).first
+        if more_btn.count() == 0 or not more_btn.is_visible():
+            return False
+        more_btn.click()
+        page.wait_for_timeout(500)
+        del_item = page.get_by_role("menuitem", name=re.compile(r"Xóa|Delete", re.I)).first
+        if del_item.count() == 0 or not del_item.is_visible():
+            page.keyboard.press("Escape")
+            return False
+        del_item.click()
+        page.wait_for_timeout(800)
+        # Confirm deletion modal if Meta prompts one
+        if page.get_by_role("dialog").count() > 0:
+            confirm_btn = page.get_by_role("dialog").last.get_by_role(
+                "button", name=re.compile(r"^(Xóa|Delete|Xóa bản nháp|Discard)$", re.I)
+            ).first
+            if confirm_btn.count() > 0 and confirm_btn.is_visible():
+                confirm_btn.click()
+                page.wait_for_timeout(1500)
+        return True
+    except Exception:
+        return False
+
+
+def delete_ad_draft_via_dom(
+    ad_id: str,
+    *,
+    ad_account_id: str,
+    business_id: str = "",
+    profile_dir: Path | str | None = None,
+    headless: bool | None = None,
+    timeout_ms: int = 30000,
+) -> dict[str, Any]:
+    """Delete a single Ads Manager draft/staging Ad ID without disturbing other drafts."""
+    act = str(ad_account_id or "").replace("act_", "").strip()
+    clean_ad_id = str(ad_id or "").strip()
+    if not act or not clean_ad_id:
+        raise DomWorkerError("Thiếu ad_account_id hoặc ad_id để xóa bản nháp DOM.", code="DOM_INVALID_ARGS")
+
+    def _delete(page: Any) -> dict[str, Any]:
+        qs = f"act={act}&treenav=true&selected_ad_ids={clean_ad_id}"
+        if business_id:
+            qs += f"&business_id={str(business_id).strip()}"
+        page.goto(f"https://adsmanager.facebook.com/adsmanager/manage/ads/edit/standalone?{qs}", wait_until="domcontentloaded")
+        page.wait_for_timeout(2500)
+        if _page_shows_login_form(page):
+            raise DomWorkerError("Phiên DOM chưa đăng nhập Ads Manager.", code="DOM_LOGIN_REQUIRED", needs_login=True)
+        _turn_off_ad_preview(page)
+        deleted = _delete_staging_ad_in_editor(page)
+        return {"ok": deleted, "ad_id": clean_ad_id, "deleted": deleted, "url": page.url}
+
+    return run_with_persistent_context(_delete, headless=headless, profile_dir=profile_dir, timeout_ms=timeout_ms)
+
+
+def attach_post_cta_via_dom(
+    post_id: str,
+    *,
+    ad_account_id: str,
+    adset_id: str,
+    business_id: str = "",
+    ad_name: str = "",
+    cta_label: str = "Gửi tin nhắn",
+    cleanup_draft: bool = True,
+    profile_dir: Path | str | None = None,
+    state_path: Path | str | None = None,
+    headless: bool | None = None,
+    timeout_ms: int = 45000,
+) -> dict[str, Any]:
+    """Attach MESSAGE_PAGE CTA onto an organic Facebook Post/Reel via Ads Manager Update Post DOM flow."""
+    short_id = _extract_short_post_id(post_id)
+    act = str(ad_account_id or "").replace("act_", "").strip()
+    clean_adset = str(adset_id or "").strip()
+    if not act or not clean_adset:
+        raise DomWorkerError("Thiếu ad_account_id hoặc adset_id để mở trình gắn nút Ads Manager DOM.", code="DOM_INVALID_ARGS")
+
+    staging_name = str(ad_name or f"[DOM-CTA] {short_id}").strip()
+
+    def _attach(page: Any) -> dict[str, Any]:
+        created_draft = False
+        try:
+            qs = f"act={act}&selected_adset_ids={clean_adset}"
+            if business_id:
+                qs += f"&business_id={str(business_id).strip()}"
+            page.goto(f"https://adsmanager.facebook.com/adsmanager/manage/ads?{qs}", wait_until="domcontentloaded")
+            page.wait_for_timeout(2000)
+            if _page_shows_login_form(page):
+                _write_dom_state({"needs_login": True, "last_error": "Chưa đăng nhập Ads Manager trên DOM Worker."}, state_path=state_path)
+                raise DomWorkerError("Trình duyệt DOM chưa đăng nhập Meta / Ads Manager.", code="DOM_LOGIN_REQUIRED", needs_login=True)
+
+            create_btn = page.get_by_role("button", name=re.compile(r"^(Tạo|Create)$", re.I)).first
+            create_btn.wait_for(state="visible", timeout=25000)
+            page.wait_for_timeout(800)
+            create_btn.click()
+
+            dlg = page.get_by_role("dialog").last
+            name_box = dlg.get_by_role("textbox", name=re.compile(r"Đặt tên cho quảng cáo|Name this ad", re.I)).first
+            name_box.wait_for(state="visible", timeout=15000)
+            name_box.fill(staging_name)
+            dlg.get_by_role("button", name=re.compile(r"^(Tiếp tục|Continue)$", re.I)).first.click()
+            dlg.wait_for(state="hidden", timeout=20000)
+
+            page.wait_for_url(re.compile(r"/adsmanager/manage/ads/edit/"), timeout=20000)
+            created_draft = True
+            preview_sw = page.get_by_role("switch", name=re.compile(r"Xem trước quảng cáo|Ad preview", re.I)).first
+            preview_sw.wait_for(state="visible", timeout=20000)
+            _turn_off_ad_preview(page)
+
+            # Scroll middle editor pane (x=540 avoids left tree sidebar at x<420!)
+            page.mouse.move(540, 450)
+            setup_cb = None
+            for _ in range(6):
+                setup_cb = page.get_by_role(
+                    "combobox",
+                    name=re.compile(r"Chọn bài viết có sẵn hoặc tạo bài viết mới|Use existing post|Create ad", re.I),
+                ).first
+                if setup_cb.count() > 0 and setup_cb.is_visible():
+                    break
+                page.mouse.wheel(0, 320)
+                page.wait_for_timeout(300)
+
+            if setup_cb is None or setup_cb.count() == 0:
+                raise DomWorkerError("Không tìm thấy mục Thiết lập quảng cáo trong Ads Manager DOM.", code="DOM_SETUP_NOT_FOUND")
+
+            setup_cb.scroll_into_view_if_needed()
+            if not re.search(r"Dùng bài viết hiện có|Use existing post", (setup_cb.inner_text() or ""), re.I):
+                setup_cb.click()
+                page.get_by_role("option", name=re.compile(r"Dùng bài viết hiện có|Use existing post", re.I)).first.click()
+                page.wait_for_timeout(900)
+            _turn_off_ad_preview(page)
+
+            sel_btn = page.get_by_role("button", name=re.compile(r"^(Chọn bài viết|Select post)$", re.I)).first
+            sel_btn.wait_for(state="visible", timeout=15000)
+            sel_btn.scroll_into_view_if_needed()
+            sel_btn.click()
+
+            post_dlg = page.get_by_role("dialog").last
+            post_dlg.wait_for(state="visible", timeout=15000)
+
+            rem_btn = post_dlg.get_by_role("button", name=re.compile(r"^(Gỡ|Remove)$", re.I))
+            if rem_btn.count() > 0 and rem_btn.first.is_visible():
+                rem_btn.first.click()
+                page.wait_for_timeout(400)
+
+            search_box = post_dlg.get_by_role("textbox", name=re.compile(r"Nhập từ khóa hoặc ID bài viết|Enter post ID|keywords", re.I)).first
+            search_box.wait_for(state="visible", timeout=10000)
+            search_box.fill(short_id)
+            search_box.press("Enter")
+
+            row = post_dlg.get_by_role("row").filter(has_text=short_id).first
+            try:
+                row.wait_for(state="visible", timeout=15000)
+            except Exception as exc:
+                cancel_btn = post_dlg.get_by_role("button", name=re.compile(r"^(Hủy|Cancel)$", re.I)).first
+                if cancel_btn.count() > 0:
+                    cancel_btn.click()
+                raise DomWorkerError(
+                    f"Không tìm thấy bài viết/Reel ID {short_id} trong hộp thoại Chọn bài viết của TKQC.",
+                    code="DOM_POST_NOT_FOUND",
+                ) from exc
+
+            row.get_by_role("checkbox").first.check()
+            page.wait_for_timeout(400)
+            post_dlg.get_by_role("button", name=re.compile(r"^(Tiếp tục|Continue)$", re.I)).last.click()
+            post_dlg.wait_for(state="hidden", timeout=15000)
+            page.wait_for_timeout(1200)
+
+            _turn_off_ad_preview(page)
+            page.mouse.move(540, 450)
+            cta_cb = page.get_by_role("combobox", name=re.compile(r"Công cụ chọn CTA|CTA|Call to action", re.I)).first
+            for _ in range(8):
+                if cta_cb.count() > 0 and cta_cb.is_visible():
+                    break
+                # Expand post card accordion if Ads Manager collapsed it
+                ad_content_btn = page.get_by_role("button", name=re.compile(r"Bài viết|Thước phim|Đã chọn 1/", re.I)).first
+                if ad_content_btn.count() > 0 and ad_content_btn.get_attribute("aria-expanded") == "false":
+                    ad_content_btn.scroll_into_view_if_needed()
+                    ad_content_btn.click()
+                    page.wait_for_timeout(900)
+                if cta_cb.count() > 0 and cta_cb.is_visible():
+                    break
+                page.mouse.wheel(0, 320)
+                page.wait_for_timeout(350)
+
+            cta_cb.wait_for(state="attached", timeout=12000)
+            cta_cb.scroll_into_view_if_needed()
+            page.wait_for_timeout(400)
+            cur_cta = " ".join((cta_cb.inner_text() or "").split())
+
+            already_ready = bool(re.search(r"Gửi tin nhắn|Send message", cur_cta, re.I))
+            if not already_ready:
+                cta_cb.click(force=True)
+                page.wait_for_timeout(700)
+                msg_opt = page.get_by_role("option", name=re.compile(rf"{re.escape(cta_label)}|Gửi tin nhắn|Send message", re.I)).first
+                if msg_opt.count() == 0:
+                    raise DomWorkerError(
+                        f"Bài {short_id} không có tùy chọn nút '{cta_label}' trong Nhóm quảng cáo {clean_adset} (hiện tại: {cur_cta}).",
+                        code="DOM_CTA_OPTION_MISSING",
+                    )
+                msg_opt.click(force=True)
+
+                upd_btn = page.get_by_role("dialog").last.get_by_role("button", name=re.compile(r"Cập nhật bài viết|Update post", re.I)).first
+                upd_btn.wait_for(state="visible", timeout=10000)
+                upd_btn.click()
+                page.wait_for_timeout(4500)
+
+            draft_cleaned = False
+            if cleanup_draft and created_draft:
+                draft_cleaned = _delete_staging_ad_in_editor(page)
+
+            st_prev = _read_dom_state(state_path)
+            _write_dom_state(
+                {
+                    "needs_login": False,
+                    "last_login_ok_at": _utc_now_iso(),
+                    "last_action_at": _utc_now_iso(),
+                    "last_error": "",
+                    "cta_attached_count": int(st_prev.get("cta_attached_count") or 0) + (0 if already_ready else 1),
+                },
+                state_path=state_path,
+            )
+            return {
+                "ok": True,
+                "post_id": str(post_id),
+                "short_id": short_id,
+                "cta_type": "MESSAGE_PAGE",
+                "already_ready": already_ready,
+                "draft_cleaned": draft_cleaned,
+                "adset_id": clean_adset,
+            }
+        except DomWorkerError as exc:
+            _save_dom_error_screenshot(page)
+            if cleanup_draft and created_draft:
+                _delete_staging_ad_in_editor(page)
+            _write_dom_state({"last_error": str(exc)}, state_path=state_path)
+            raise
+        except Exception as exc:
+            _save_dom_error_screenshot(page)
+            if cleanup_draft and created_draft:
+                _delete_staging_ad_in_editor(page)
+            _write_dom_state({"last_error": str(exc)}, state_path=state_path)
+            raise DomWorkerError(f"Gắn nút CTA qua DOM lỗi: {exc}", code="DOM_CTA_ATTACH_FAILED") from exc
+
+    return run_with_persistent_context(_attach, headless=headless, profile_dir=profile_dir, timeout_ms=timeout_ms)
+
+
+def prune_dom_browser_cache(
+    *,
+    profile_dir: Path | str | None = None,
+    min_age_days: int = 0,
+) -> dict[str, Any]:
+    """Safely prune Chromium cache subdirectories inside dom_browser_profile while preserving Cookies/login."""
+    import shutil
+
+    prof = _resolve_profile_dir(profile_dir)
+    if not prof.is_dir():
+        return {"ok": True, "pruned_bytes": 0, "removed_dirs": []}
+
+    cache_names = (
+        "Cache",
+        "Code Cache",
+        "GPUCache",
+        "DawnGraphiteCache",
+        "DawnWebGPUCache",
+        "GrShaderCache",
+        "ShaderCache",
+        "GraphiteDawnCache",
+    )
+    removed: list[str] = []
+    freed = 0
+    cutoff = time.time() - max(0, int(min_age_days)) * 86400
+
+    with _DOM_LOCK:
+        for base in (prof, prof / "Default", prof / "Default" / "Service Worker"):
+            if not base.is_dir():
+                continue
+            for cname in cache_names + (("CacheStorage",) if base.name == "Service Worker" else ()):
+                target = base / cname
+                if not target.is_dir():
+                    continue
+                try:
+                    if min_age_days > 0 and target.stat().st_mtime > cutoff:
+                        continue
+                    size_b = sum(f.stat().st_size for f in target.rglob("*") if f.is_file())
+                    shutil.rmtree(target, ignore_errors=True)
+                    freed += size_b
+                    removed.append(str(target.relative_to(prof)))
+                except OSError:
+                    pass
+    return {"ok": True, "pruned_bytes": freed, "pruned_mb": round(freed / (1024 * 1024), 2), "removed_dirs": removed}

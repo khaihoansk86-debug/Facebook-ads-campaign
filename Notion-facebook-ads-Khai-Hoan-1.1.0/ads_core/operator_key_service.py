@@ -1,10 +1,12 @@
-"""Scoped Operator Key & LAN Discovery for Cross-Machine AI Connect Keys.
+"""Scoped Operator Keys & LAN Discovery for 2-Tier AI Connect Packs.
 
-Allows any Antigravity / AI agent instance on another machine (LAN / VPN / Xeon server)
-to authenticate Cockpit operational APIs via `X-Operator-Key` embedded inside the exported
-`Connect AI (.md)` master-key file, while keeping Meta System User token endpoints
-(`/api/meta/credentials`, `/api/meta/reveal-token`, `/api/meta/bm-profiles/*`) strictly
-restricted to loopback (`127.0.0.1`).
+- **Admin / Dev Key (`X-Operator-Key`, `khop_...`)**: Full backend & Meta operational
+  access across machines (still keeps Token reveal/replace locked to localhost).
+- **Staff Tool Key (`X-Staff-Key`, `khst_...`)**: Scoped exclusively to Staff-level
+  tool actions (creating/editing Projects, binding Fanpages, updating Q&A knowledge,
+  voice & Ads playbooks, testing AI replies, syncing/replying Messenger, pushing CAPI).
+  Strictly BLOCKED from Meta destructive object-control, project deletion, watchdog
+  auto-pause policies, DOM worker management, database backups, and source-code edits.
 """
 
 from __future__ import annotations
@@ -17,22 +19,23 @@ import threading
 from pathlib import Path
 
 DEFAULT_OPERATOR_KEY_PATH = Path(__file__).resolve().parent.parent / ".web_state" / "ai_operator_key.txt"
+DEFAULT_STAFF_KEY_PATH = Path(__file__).resolve().parent.parent / ".web_state" / "ai_staff_key.txt"
 _KEY_LOCK = threading.RLock()
 
 
-def _resolve_key_path(key_path: Path | None = None) -> Path:
-    if key_path is not None and key_path != DEFAULT_OPERATOR_KEY_PATH:
+def _resolve_key_path(key_path: Path | None = None, *, default_path: Path = DEFAULT_OPERATOR_KEY_PATH, env_name: str = "KH_OPERATOR_KEY_PATH") -> Path:
+    if key_path is not None and key_path != default_path:
         return Path(key_path)
-    env_p = str(os.environ.get("KH_OPERATOR_KEY_PATH") or "").strip()
-    return Path(env_p) if env_p else (key_path or DEFAULT_OPERATOR_KEY_PATH)
+    env_p = str(os.environ.get(env_name) or "").strip()
+    return Path(env_p) if env_p else (key_path or default_path)
 
 
 def get_or_create_operator_key(*, key_path: Path | None = None) -> str:
-    """Return configured `KH_OPERATOR_KEY` env or a persistent auto-generated key on disk."""
+    """Return configured `KH_OPERATOR_KEY` env or a persistent Admin key on disk."""
     env_key = str(os.environ.get("KH_OPERATOR_KEY") or "").strip()
     if env_key:
         return env_key
-    path = _resolve_key_path(key_path)
+    path = _resolve_key_path(key_path, default_path=DEFAULT_OPERATOR_KEY_PATH, env_name="KH_OPERATOR_KEY_PATH")
     with _KEY_LOCK:
         if path.is_file():
             try:
@@ -54,6 +57,36 @@ def verify_operator_key(supplied: str | None, *, key_path: Path | None = None) -
     if not cand:
         return False
     expected = get_or_create_operator_key(key_path=key_path)
+    return hmac.compare_digest(expected, cand)
+
+
+def get_or_create_staff_key(*, key_path: Path | None = None) -> str:
+    """Return configured `KH_STAFF_KEY` env or a persistent scoped Staff Tool key on disk."""
+    env_key = str(os.environ.get("KH_STAFF_KEY") or "").strip()
+    if env_key:
+        return env_key
+    path = _resolve_key_path(key_path, default_path=DEFAULT_STAFF_KEY_PATH, env_name="KH_STAFF_KEY_PATH")
+    with _KEY_LOCK:
+        if path.is_file():
+            try:
+                existing = path.read_text(encoding="utf-8").strip()
+                if len(existing) >= 16:
+                    return existing
+            except OSError:
+                pass
+        token = f"khst_{secrets.token_hex(16)}"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(token, encoding="utf-8")
+        tmp.replace(path)
+        return token
+
+
+def verify_staff_key(supplied: str | None, *, key_path: Path | None = None) -> bool:
+    cand = str(supplied or "").strip()
+    if not cand:
+        return False
+    expected = get_or_create_staff_key(key_path=key_path)
     return hmac.compare_digest(expected, cand)
 
 

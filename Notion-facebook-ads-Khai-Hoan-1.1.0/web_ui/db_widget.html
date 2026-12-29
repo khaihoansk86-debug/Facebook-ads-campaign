@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#06080d">
+  <title>Khải Hoàn · Database Monitor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="cockpit.css?v=20261224-dbwidget1">
+  <style>
+    body.widget-shell {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      padding: 16px 18px 24px;
+    }
+    .widget-wrap {
+      max-width: 720px;
+      margin: 0 auto;
+    }
+    .widget-live-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 10px;
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+    .widget-live-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+  </style>
+</head>
+<body class="widget-shell">
+  <div class="widget-wrap">
+    <div id="widgetToast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <header class="dbw-head">
+      <div class="dbw-title-wrap">
+        <div class="dbw-icon-badge" aria-hidden="true">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <ellipse cx="12" cy="5" rx="8" ry="3"/>
+            <path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/>
+            <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>
+          </svg>
+        </div>
+        <div>
+          <h1 style="margin:0;font-size:17px;font-family:var(--p-font-display);">Trung tâm Database máy chủ</h1>
+          <p class="muted" id="wHostMeta">Đang đọc thông số lưu trữ…</p>
+        </div>
+      </div>
+      <div class="dbw-head-actions">
+        <button class="btn btn-secondary btn-sm" type="button" id="wRefreshBtn">Làm mới</button>
+        <a class="btn btn-secondary btn-sm" href="/api/system/databases/backup">Sao lưu Cockpit (.zip)</a>
+        <a class="btn btn-primary btn-sm" href="/" target="_blank" rel="noopener">Mở Ads Cockpit</a>
+      </div>
+    </header>
+
+    <div class="widget-live-bar">
+      <span class="widget-live-left">
+        <span class="dot ok" id="wLiveDot"></span>
+        <span id="wLiveLabel">Tự động cập nhật mỗi 30 giây</span>
+      </span>
+      <span id="wUpdatedClock" style="font-family:var(--p-font-mono);">—</span>
+    </div>
+
+    <section class="dbw-kpi-grid" id="wSummaryStrip" aria-label="Tổng quan Database trên máy"></section>
+    <section class="dbw-list" id="wDbList" aria-label="Danh sách Database đang theo dõi"></section>
+    <section id="wCandidatesWrap" class="dbw-candidates hidden" aria-label="Gợi ý Database trên máy chủ"></section>
+
+    <details class="dbw-add-panel" id="wAddDetails">
+      <summary>+ Gom thêm Database khác trên máy vào Widget</summary>
+      <form id="wAddForm" class="dbw-add-form">
+        <div class="proj-form-grid">
+          <div>
+            <label class="field-label" for="wAddName">Tên hiển thị Database</label>
+            <input id="wAddName" type="text" required placeholder="VD: Content Hub SQLite / POS DB">
+          </div>
+          <div>
+            <label class="field-label" for="wAddProject">Thuộc dự án / hệ thống</label>
+            <input id="wAddProject" type="text" placeholder="VD: Khải Hoàn Content Hub">
+          </div>
+          <div>
+            <label class="field-label" for="wAddKind">Loại lưu trữ</label>
+            <select id="wAddKind" class="asset-select">
+              <option value="sqlite">SQLite (.db / .sqlite / .sqlite3)</option>
+              <option value="json_dir">Thư mục kho JSON / Data</option>
+              <option value="file">Tệp dữ liệu đơn lẻ (.json / .csv)</option>
+              <option value="service">Cloud / Docker DB (Supabase, Postgres…)</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="wAddEngine">Nhãn Engine (tùy chọn)</label>
+            <input id="wAddEngine" type="text" placeholder="VD: SQLite WAL / Supabase">
+          </div>
+        </div>
+        <label class="field-label" for="wAddPath">Đường dẫn trên máy chủ (hoặc thư mục dự án)</label>
+        <input id="wAddPath" type="text" placeholder="VD: C:\khaihoan-content-hub\data\hub.db">
+        <label class="field-label" for="wAddNotes">Ghi chú vận hành</label>
+        <input id="wAddNotes" type="text" placeholder="VD: Lưu lịch đăng bài &amp; media Content Hub">
+        <div class="modal-actions">
+          <button class="btn btn-primary btn-sm" type="submit" id="wAddSubmitBtn">Lưu vào Widget</button>
+        </div>
+      </form>
+    </details>
+  </div>
+
+  <script>
+    (() => {
+      let csrfToken = "";
+      let currentSnap = null;
+
+      function esc(val) {
+        return String(val ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function toast(msg, kind = "info") {
+        const el = document.getElementById("widgetToast");
+        el.textContent = msg;
+        el.className = `toast ${kind === "ok" ? "ok" : kind === "err" ? "err" : ""}`;
+        el.classList.remove("hidden");
+        setTimeout(() => el.classList.add("hidden"), 4200);
+      }
+
+      function formatBytes(bytes) {
+        const n = Number(bytes || 0);
+        if (!n || n <= 0) return "0 B";
+        const units = ["B", "KB", "MB", "GB", "TB"];
+        let idx = 0;
+        let val = n;
+        while (val >= 1024 && idx < units.length - 1) {
+          val /= 1024;
+          idx += 1;
+        }
+        return `${val.toFixed(idx === 0 ? 0 : val >= 100 ? 0 : 1)} ${units[idx]}`;
+      }
+
+      function formatTime(iso) {
+        if (!iso) return "—";
+        const d = new Date(iso);
+        return Number.isNaN(d.getTime()) ? String(iso) : d.toLocaleString("vi-VN", { hour12: false });
+      }
+
+      function badgeHtml(status, label) {
+        const st = String(status || "").toUpperCase();
+        if (st === "ONLINE") return `<span class="badge badge-ok">${esc(label || "ONLINE")}</span>`;
+        if (st === "EMPTY" || st === "DEGRADED") return `<span class="badge badge-warn">${esc(label || st)}</span>`;
+        return `<span class="badge badge-err">${esc(label || "MISSING")}</span>`;
+      }
+
+      async function ensureSession() {
+        if (csrfToken) return csrfToken;
+        const r = await fetch("/api/auth/me", { credentials: "same-origin" });
+        const d = await r.json();
+        csrfToken = String(d?.csrf_token || "");
+        return csrfToken;
+      }
+
+      async function apiPost(url, body) {
+        const tok = await ensureSession();
+        const r = await fetch(url, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            ...(tok ? { "X-CSRF-Token": tok } : {}),
+          },
+          body: JSON.stringify(body),
+        });
+        const d = await r.json();
+        if (!r.ok || d.ok === false) throw new Error(d.error || `HTTP ${r.status}`);
+        return d;
+      }
+
+      function render(snap) {
+        currentSnap = snap;
+        const host = snap.host || {};
+        const disk = snap.disk || {};
+        const sum = snap.summary || {};
+
+        document.getElementById("wHostMeta").textContent =
+          `Máy chủ ${host.hostname || "local"} · Ổ ${disk.mount || ""} còn trống ${formatBytes(disk.free_bytes || 0)} / ${formatBytes(disk.total_bytes || 0)}`;
+        document.getElementById("wUpdatedClock").textContent =
+          `Quét lúc ${new Date().toLocaleTimeString("vi-VN", { hour12: false })}`;
+
+        document.getElementById("wSummaryStrip").innerHTML = `
+          <div class="dbw-kpi"><span>Database đang gom</span><strong>${Number(sum.total_databases || 0)}</strong></div>
+          <div class="dbw-kpi"><span>Trạng thái sẵn sàng</span><strong>${Number(sum.online_databases || 0)} / ${Number(sum.total_databases || 0)}</strong></div>
+          <div class="dbw-kpi"><span>Tổng dung lượng DB</span><strong>${esc(formatBytes(sum.total_size_bytes || 0))}</strong></div>
+          <div class="dbw-kpi"><span>Ổ đĩa còn trống</span><strong>${esc(formatBytes(disk.free_bytes || 0))}</strong></div>
+        `;
+
+        document.getElementById("wDbList").innerHTML = (snap.databases || [])
+          .map((db) => {
+            const tables = db.tables || [];
+            const tablesHtml = tables.length
+              ? `<div class="dbw-tables-grid">${tables
+                  .map((t) => {
+                    const cnt = t.record_count !== null && t.record_count !== undefined ? `${t.record_count} mục` : "";
+                    const sz = t.size_bytes ? formatBytes(t.size_bytes) : "";
+                    const stat = [cnt, sz].filter(Boolean).join(" · ") || (t.exists ? "OK" : "Trống");
+                    return `<div class="dbw-table-item ${t.exists ? "" : "is-missing"}">
+                      <div class="dbw-table-name" title="${esc(t.name)}">
+                        <strong>${esc(t.label || t.name)}</strong>
+                        <small>${esc(t.name)}</small>
+                      </div>
+                      <span class="dbw-table-stat">${esc(stat)}</span>
+                    </div>`;
+                  })
+                  .join("")}</div>`
+              : "";
+
+            return `<article class="dbw-card ${db.builtin ? "is-primary" : ""}">
+              <div class="dbw-card-top">
+                <div class="dbw-card-title">
+                  <strong>${esc(db.name)}</strong>
+                  <span class="dbw-engine-tag">${esc(db.engine_label || db.kind)}</span>
+                  ${badgeHtml(db.status, db.status_label)}
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  ${db.backup_supported ? `<a class="btn btn-secondary btn-xs" href="/api/system/databases/backup">Sao lưu (.zip)</a>` : ""}
+                  ${!db.builtin ? `<button class="btn btn-ghost btn-xs js-rm-db" type="button" data-id="${esc(db.id)}">Gỡ</button>` : ""}
+                </div>
+              </div>
+              ${db.path ? `<div class="dbw-path">${esc(db.path)}</div>` : ""}
+              ${db.notes ? `<div class="dbw-notes">${esc(db.notes)}</div>` : ""}
+              <div class="dbw-meta-row">
+                <span>Dự án: ${esc(db.project || "—")}</span>
+                <span>Dung lượng: ${esc(formatBytes(db.size_bytes || 0))}</span>
+                <span>Bảng / Tệp: ${Number(db.table_count || 0)}</span>
+                ${db.shard_count ? `<span>Inbox Shards: ${Number(db.shard_count)}</span>` : ""}
+                <span>Cập nhật: ${esc(formatTime(db.updated_at))}</span>
+              </div>
+              ${tablesHtml}
+            </article>`;
+          })
+          .join("");
+
+        const cands = snap.candidates || [];
+        const candEl = document.getElementById("wCandidatesWrap");
+        if (!cands.length) {
+          candEl.classList.add("hidden");
+          candEl.innerHTML = "";
+        } else {
+          candEl.classList.remove("hidden");
+          candEl.innerHTML = `
+            <div class="dbw-cand-head">Phát hiện ${cands.length} Database khác trên máy chủ chưa gom vào Widget:</div>
+            <div class="dbw-cand-list">
+              ${cands
+                .map(
+                  (c, idx) => `<div class="dbw-cand-row">
+                    <div class="dbw-cand-info">
+                      <strong>${esc(c.name)}</strong> <span class="dbw-engine-tag">${esc(c.engine_label || c.kind)}</span>
+                      <small title="${esc(c.path)}">${esc(c.path)}</small>
+                    </div>
+                    <button class="btn btn-secondary btn-xs js-cand-add" type="button" data-idx="${idx}">+ Gom vào Widget</button>
+                  </div>`
+                )
+                .join("")}
+            </div>
+          `;
+        }
+      }
+
+      async function refresh() {
+        try {
+          await ensureSession();
+          const r = await fetch("/api/system/databases", { credentials: "same-origin" });
+          const d = await r.json();
+          if (!r.ok || d.ok === false) throw new Error(d.error || `HTTP ${r.status}`);
+          document.getElementById("wLiveDot").className = "dot ok";
+          document.getElementById("wLiveLabel").textContent = "Đang kết nối trực tiếp với Cockpit 24/24 · Tự làm mới 30s";
+          render(d);
+        } catch (err) {
+          document.getElementById("wLiveDot").className = "dot err";
+          document.getElementById("wLiveLabel").textContent = `Mất kết nối máy chủ: ${err.message}`;
+        }
+      }
+
+      document.getElementById("wRefreshBtn").addEventListener("click", refresh);
+
+      document.getElementById("wAddForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById("wAddSubmitBtn");
+        btn.disabled = true;
+        try {
+          const snap = await apiPost("/api/system/databases", {
+            name: document.getElementById("wAddName").value,
+            project: document.getElementById("wAddProject").value,
+            kind: document.getElementById("wAddKind").value,
+            engine_label: document.getElementById("wAddEngine").value,
+            path: document.getElementById("wAddPath").value,
+            notes: document.getElementById("wAddNotes").value,
+          });
+          render(snap);
+          e.target.reset();
+          document.getElementById("wAddDetails").open = false;
+          toast("Đã gom Database mới vào Widget máy chủ.", "ok");
+        } catch (err) {
+          toast(err.message, "err");
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      document.body.addEventListener("click", async (e) => {
+        const addBtn = e.target.closest(".js-cand-add");
+        if (addBtn) {
+          const cand = (currentSnap?.candidates || [])[Number(addBtn.dataset.idx)];
+          if (!cand) return;
+          addBtn.disabled = true;
+          try {
+            const snap = await apiPost("/api/system/databases", cand);
+            render(snap);
+            toast(`Đã gom '${cand.name}' vào Widget.`, "ok");
+          } catch (err) {
+            toast(err.message, "err");
+            addBtn.disabled = false;
+          }
+          return;
+        }
+        const rmBtn = e.target.closest(".js-rm-db");
+        if (rmBtn) {
+          rmBtn.disabled = true;
+          try {
+            const snap = await apiPost("/api/system/databases/delete", { id: rmBtn.dataset.id });
+            render(snap);
+            toast("Đã gỡ Database khỏi danh sách theo dõi.", "ok");
+          } catch (err) {
+            toast(err.message, "err");
+            rmBtn.disabled = false;
+          }
+        }
+      });
+
+      refresh();
+      setInterval(refresh, 30000);
+    })();
+  </script>
+</body>
+</html>

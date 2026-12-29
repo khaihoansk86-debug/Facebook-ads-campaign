@@ -1,6 +1,6 @@
 param(
     [int]$Port = 8897,
-    [int]$WatchdogSeconds = 120,
+    [int]$WatchdogSeconds = 600,
     [string]$TaskName = "KhaiHoanAdsCockpit24x7"
 )
 
