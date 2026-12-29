@@ -1289,7 +1289,7 @@ class WebApiTests(unittest.TestCase):
         wd_mock.assert_called_once()
 
         # Verify Connect Pack embeds operator key + live metadata cleanly
-        with patch.object(web_app, "get_cockpit_analytics", return_value={"account_id": "act_1", "scope_mode": "SINGLE", "currency": "USD", "date_preset": "last_7d", "summary": {}, "purpose_breakdown": [], "region_breakdown": [], "age_gender_breakdown": [], "adset_targets": {}, "ads": [], "alerts": []}):
+        with patch.object(web_app, "get_cockpit_snapshot", return_value={}), patch.object(web_app, "get_cockpit_analytics", return_value={"account_id": "act_1", "scope_mode": "SINGLE", "currency": "USD", "date_preset": "last_7d", "summary": {}, "purpose_breakdown": [], "region_breakdown": [], "age_gender_breakdown": [], "adset_targets": {}, "ads": [], "alerts": []}):
             st_cp, res_cp = self.request("/api/meta/ai-connect-pack?format=json")
         self.assertEqual(st_cp, 200)
         self.assertIn(op_key, res_cp["markdown"])

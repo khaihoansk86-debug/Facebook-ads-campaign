@@ -151,6 +151,7 @@
     if (cpBtn) {
       cpBtn.textContent = isAdmin ? "Copy AI Admin" : "Copy AI NV";
     }
+    if (state.csrfToken) window.__khCsrfToken = state.csrfToken;
   }
 
   async function ensureSession(forceRefresh = false) {
@@ -1024,7 +1025,7 @@
       syncStatsAccountSelect(data.accounts || [], data.active_account?.id || "");
       loadFolderAnalyticsSummary();
       if (!state.watchdogLoaded) loadWatchdog(false);
-      loadDbWidgetSummary(false);
+      if (state.accessTier === "admin") loadDbWidgetSummary(false);
     } catch (err) {
       document.getElementById("serverDot").className = "dot err";
       document.getElementById("serverLabel").textContent = "Lỗi kết nối Meta";
@@ -4682,6 +4683,7 @@
       if (pinInp) pinInp.value = "";
       document.getElementById("adminUnlockDialog")?.close();
       showToast("Đã mở khóa chế độ Admin / Dev.", "ok");
+      loadDbWidgetSummary(false);
     } catch (err) {
       showToast(err.message, "err");
     }
@@ -5765,6 +5767,9 @@
 
   const initialHash = location.hash.replace(/^#/, "").trim();
   if (initialHash) activateTab(initialHash);
-  loadCockpit();
-  loadDbWidgetSummary(false);
+  (async () => {
+    try { await ensureSession(true); } catch (_) {}
+    loadCockpit();
+    if (state.accessTier === "admin") loadDbWidgetSummary(false);
+  })();
 })();

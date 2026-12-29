@@ -282,9 +282,20 @@ def _b64decode(value: str) -> bytes:
 
 def _is_loopback_request(handler: SimpleHTTPRequestHandler) -> bool:
     try:
-        return bool(ipaddress.ip_address(handler.client_address[0]).is_loopback)
+        if not ipaddress.ip_address(handler.client_address[0]).is_loopback:
+            return False
     except ValueError:
         return False
+    # Guard against Windows portproxy (0.0.0.0:80 -> 127.0.0.1:8897) forwarding LAN clients as 127.0.0.1
+    raw_host = str(handler.headers.get("Host") or "").strip().lower()
+    if raw_host:
+        if raw_host.startswith("["):
+            host_only = raw_host[1:].split("]", 1)[0]
+        else:
+            host_only = raw_host.split(":", 1)[0]
+        if host_only not in {"127.0.0.1", "localhost", "::1"}:
+            return False
+    return True
 
 
 def _create_session(reviewer: str, *, tier: str = "staff") -> tuple[str, dict]:
@@ -876,18 +887,26 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 ad_account_id = query.get("ad_account_id", [""])[0]
                 project_id = query.get("project_id", [""])[0]
                 fmt = query.get("format", ["download"])[0].lower()
-                analytics = get_cockpit_analytics(
-                    config,
-                    date_preset=date_preset,
-                    campaign_status=campaign_status,
-                    ad_account_id=ad_account_id,
-                    project_id=project_id,
-                )
-                snap = None
-                try:
-                    snap = get_cockpit_snapshot(config)
-                except (MetaApiError, MetaValidationError):
-                    snap = None
+                from concurrent.futures import ThreadPoolExecutor
+
+                def _safe_snapshot():
+                    try:
+                        return get_cockpit_snapshot(config)
+                    except (MetaApiError, MetaValidationError):
+                        return None
+
+                with ThreadPoolExecutor(max_workers=2) as _pool:
+                    _fut_an = _pool.submit(
+                        get_cockpit_analytics,
+                        config,
+                        date_preset=date_preset,
+                        campaign_status=campaign_status,
+                        ad_account_id=ad_account_id,
+                        project_id=project_id,
+                    )
+                    _fut_snap = _pool.submit(_safe_snapshot)
+                    analytics = _fut_an.result()
+                    snap = _fut_snap.result()
                 host = str(self.headers.get("Host") or "127.0.0.1:8897").strip()
                 store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
                 act_store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH

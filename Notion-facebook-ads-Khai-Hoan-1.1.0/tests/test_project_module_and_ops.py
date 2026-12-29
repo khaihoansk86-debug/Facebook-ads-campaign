@@ -615,6 +615,12 @@ class ProjectModuleAndOpsTests(unittest.TestCase):
                     return err.code, json.loads(err.read().decode("utf-8")), ""
 
             try:
+                # 0. portproxy check: calling 127.0.0.1 with Host=adsfacebook.kh MUST be treated as LAN staff
+                st_pp, me_pp, _ = req("/api/auth/me", headers={"Host": "adsfacebook.kh"})
+                self.assertEqual(st_pp, 200)
+                self.assertFalse(me_pp["is_loopback"])
+                self.assertEqual(me_pp["access_tier"], "staff")
+
                 # 1. Start session, then simulate LAN non-loopback Staff session via admin-lock
                 test_env = base / ".env"
                 test_env.write_text("KH_ADMIN_PIN=246810\n", encoding="utf-8")
@@ -687,7 +693,7 @@ class ProjectModuleAndOpsTests(unittest.TestCase):
                         from ads_core.operator_key_service import get_or_create_operator_key, get_or_create_staff_key
                         admin_key = get_or_create_operator_key()
                         staff_key = get_or_create_staff_key()
-                        with patch.object(web_app, "get_cockpit_analytics", return_value={"account_id": "act_1", "scope_mode": "SINGLE", "currency": "USD", "date_preset": "last_7d", "summary": {}, "purpose_breakdown": [], "region_breakdown": [], "age_gender_breakdown": [], "adset_targets": {}, "ads": [], "alerts": []}):
+                        with patch.object(web_app, "get_cockpit_snapshot", return_value={}), patch.object(web_app, "get_cockpit_analytics", return_value={"account_id": "act_1", "scope_mode": "SINGLE", "currency": "USD", "date_preset": "last_7d", "summary": {}, "purpose_breakdown": [], "region_breakdown": [], "age_gender_breakdown": [], "adset_targets": {}, "ads": [], "alerts": []}):
                             st_cp_staff, res_cp_staff, _ = req("/api/meta/ai-connect-pack?format=json", headers={"Cookie": staff_cookie})
                         self.assertEqual(st_cp_staff, 200)
                         self.assertEqual(res_cp_staff["pack_tier"], "staff")
