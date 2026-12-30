@@ -30,6 +30,7 @@ from ads_core.content_hub_bridge import (
     DEFAULT_FEEDBACK_LEDGER_PATH,
     list_content_hub_feedback,
     push_ads_feedback_to_content_hub,
+    push_ads_intelligence_to_content_hub,
 )
 from ads_core.messenger_attribution_service import (
     DEFAULT_ATTRIBUTION_MAP_PATH,
@@ -547,6 +548,32 @@ def run_inbox_and_content_digest(
             except Exception:
                 pass
 
+    hub_intel_sync: dict[str, Any] = {"delivered_to_hub": False}
+    if sync_content_hub and hub_http_enabled:
+        try:
+            intel_pkt = build_hub_intelligence_packet(
+                project_id=project_id or "ALL",
+                page_id=page_id or "",
+                days=7,
+                config=config,
+                client=api,
+                live=False,
+                digest_dir=digest_dir,
+                store_path=store_path,
+                projects_path=projects_path,
+                activity_store=activity_store,
+                watchdog_path=watchdog_path,
+                ads_skills_path=ads_skills_path,
+                messenger_report=report,
+            )
+            hub_intel_sync = push_ads_intelligence_to_content_hub(
+                intel_pkt,
+                timeout=4.0,
+                push_http=True,
+            )
+        except Exception:
+            hub_intel_sync = {"delivered_to_hub": False}
+
     with _DIGEST_LOCK:
         prev_doc = _read_json_safe(Path(digest_dir) / "latest.json")
         prev_digest = prev_doc.get("latest_digest") if isinstance(prev_doc.get("latest_digest"), dict) else None
@@ -729,6 +756,7 @@ def run_inbox_and_content_digest(
                 for v in learned_voices
             ],
             "content_hub_pushed": hub_pushed,
+            "content_hub_intelligence_sync": hub_intel_sync,
             "markdown": md,
             "file_path": str(md_file),
         }
@@ -1229,6 +1257,307 @@ def get_ads_skill_overview(
     return {"knowledge_dir": str(k_dir), "items": items}
 
 
+def build_hub_intelligence_packet(
+    *,
+    project_id: str = "ALL",
+    page_id: str = "",
+    channel_id: str = "",
+    days: int = 7,
+    config: MetaConfig | None = None,
+    client: MetaClient | None = None,
+    live: bool = False,
+    digest_dir: Path = DEFAULT_LEARNING_DIGEST_DIR,
+    store_path: Path = DEFAULT_INBOX_STORE_PATH,
+    projects_path: Path = DEFAULT_PROJECTS_PATH,
+    activity_store: Path = DEFAULT_AI_ACTIVITY_PATH,
+    watchdog_path: Path = DEFAULT_WATCHDOG_PATH,
+    ads_skills_path: Path | None = None,
+    messenger_report: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Assemble strictly project/page/channel-scoped Ads + Inbox + Closing-Gap + Playbook intelligence for Content Hub."""
+    from ads_core.cockpit_service import get_camp_watchdog_status
+    from ads_core.inbox_shard_store import is_sharded_store, read_inbox_view
+    from ads_core.messenger_knowledge_service import analyze_conversation_closing_gap
+    from ads_core.project_module_service import get_project_module
+    from ads_core.project_router import build_routing_table
+
+    rt = build_routing_table(projects_path=projects_path)
+    all_projects = list(rt.get("projects") or [])
+    by_page = dict(rt.get("by_page") or {})
+
+    req_pid = str(project_id or "ALL").strip()
+    if req_pid.lower() in {"", "all"}:
+        req_pid = "ALL"
+    req_page = str(page_id or "").strip()
+    req_channel = str(channel_id or "").strip()
+
+    proj_modules: dict[str, dict[str, Any]] = {}
+    channel_to_proj: dict[str, str] = {}
+    for p in all_projects:
+        pid_i = str(p.get("project_id") or "").strip()
+        if not pid_i:
+            continue
+        mod_i = get_project_module(pid_i, meta_projects_path=projects_path)
+        proj_modules[pid_i] = mod_i
+        hub_db = (mod_i.get("manifest") or {}).get("hub_database") or {}
+        for ch_id in (hub_db.get("channels") or []):
+            ch_s = str(ch_id or "").strip()
+            if ch_s:
+                channel_to_proj[ch_s] = pid_i
+
+    if req_pid == "ALL" and req_page and req_page in by_page:
+        req_pid = str(by_page[req_page].get("project_id") or "ALL")
+    if req_pid == "ALL" and req_channel and req_channel in channel_to_proj:
+        req_pid = channel_to_proj[req_channel]
+
+    target_projects = [
+        p for p in all_projects
+        if req_pid == "ALL" or str(p.get("project_id") or "") == req_pid
+    ]
+
+    rep = messenger_report
+    if live and rep is None and config is not None and config.access_token:
+        try:
+            rep = get_messenger_attribution_report(
+                config,
+                page_id=req_page,
+                date_preset="last_7d",
+                project_id=req_pid if req_pid != "ALL" else "",
+                client=client,
+                store_path=store_path,
+                projects_path=projects_path,
+            )
+        except Exception:
+            rep = None
+
+    dig_state = get_learning_digest_state(digest_dir=digest_dir)
+    latest_dig = dig_state.get("latest_digest") if isinstance(dig_state.get("latest_digest"), dict) else {}
+    wd_doc = get_camp_watchdog_status(watchdog_path=watchdog_path)
+    skills_ov = get_ads_skill_overview(
+        project_id=req_pid,
+        projects_path=projects_path,
+        skills_path=ads_skills_path,
+    )
+    skills_by_pid = {
+        str(item.get("project_id") or ""): item
+        for item in (skills_ov.get("items") or [])
+        if isinstance(item, dict)
+    }
+    pb_items = list_ai_playbook_items(limit=60, store_path=activity_store).get("items") or []
+
+    scoped_page_ids: set[str] = set()
+    for p in target_projects:
+        for pg in (p.get("page_ids") or []):
+            if not req_page or str(pg) == req_page:
+                scoped_page_ids.add(str(pg))
+    if req_page:
+        scoped_page_ids.add(req_page)
+
+    convs_all: list[dict[str, Any]] = []
+    st_p = Path(store_path)
+    if is_sharded_store(st_p) or st_p.is_file():
+        ib_doc = read_inbox_view(st_p, page_ids=scoped_page_ids if scoped_page_ids else None)
+        convs_all = [c for c in (ib_doc.get("conversations") or {}).values() if isinstance(c, dict)]
+        convs_all.sort(key=lambda c: str(c.get("updated_time") or ""), reverse=True)
+
+    camp_rows_src = (rep.get("campaign_rows") if isinstance(rep, dict) else None) or (latest_dig.get("campaign_rows") or [])
+    winners_src = []
+    losers_src = []
+    watching_src = []
+    if isinstance(rep, dict) and rep.get("ad_funnel_rows"):
+        for r in (rep.get("ad_funnel_rows") or []):
+            t_code, r_msg = score_ad_effectiveness(r)
+            item = {**r, "verdict_reason": r_msg}
+            if t_code == "WINNER_SCALE":
+                winners_src.append(item)
+            elif t_code == "KILL_OR_REFRESH":
+                losers_src.append(item)
+            else:
+                watching_src.append(item)
+    else:
+        winners_src = list(latest_dig.get("winners") or [])
+        losers_src = list(latest_dig.get("losers") or [])
+        watching_src = list(latest_dig.get("watching") or [])
+
+    project_packets: list[dict[str, Any]] = []
+    tot_spend = 0
+    tot_started = 0
+    tot_replied = 0
+    tot_booked = 0
+    tot_missing_close = 0
+    tot_rev = 0
+    tot_alerts = 0
+
+    for p in target_projects:
+        pid_i = str(p.get("project_id") or "")
+        pname_i = str(p.get("name") or pid_i)
+        pg_set = {str(x) for x in (p.get("page_ids") or [])}
+        if req_page and req_page not in pg_set and pid_i != req_pid:
+            continue
+        mod_i = proj_modules.get(pid_i) or {}
+        man_i = mod_i.get("manifest") or p
+        hub_cfg = man_i.get("hub_database") or {}
+
+        p_camps = [c for c in camp_rows_src if str(c.get("project_id") or "") == pid_i or (not c.get("project_id") and str(c.get("page_id") or "") in pg_set)]
+        p_win = [w for w in winners_src if str(w.get("project_id") or "") == pid_i or (not w.get("project_id") and str(w.get("page_id") or "") in pg_set)]
+        p_lose = [l for l in losers_src if str(l.get("project_id") or "") == pid_i or (not l.get("project_id") and str(l.get("page_id") or "") in pg_set)]
+        p_watch = [w for w in watching_src if str(w.get("project_id") or "") == pid_i or (not w.get("project_id") and str(w.get("page_id") or "") in pg_set)]
+
+        p_convs = [
+            c for c in convs_all
+            if str(c.get("project_id") or "") == pid_i or str(c.get("page_id") or "") in pg_set
+        ]
+        if req_page:
+            p_convs = [c for c in p_convs if str(c.get("page_id") or "") == req_page]
+
+        p_booked_inbox = 0
+        p_needs_reply = 0
+        p_rev_vnd = 0
+        p_gap_examples: list[dict[str, str]] = []
+        p_gap_count = 0
+        for c in p_convs[:120]:
+            st_q = str(c.get("quality_stage") or "").upper()
+            mo_q = str(c.get("manual_outcome") or "").upper()
+            if st_q == "BOOKED_OR_PHONE" or mo_q in {"BOOKED", "BOOKED_OR_PHONE"}:
+                p_booked_inbox += 1
+            p_rev_vnd += int(c.get("revenue_vnd") or 0)
+            if c.get("needs_reply"):
+                p_needs_reply += 1
+            if st_q != "JUNK" and mo_q not in {"JUNK", "BOOKED", "BOOKED_OR_PHONE"}:
+                gap = analyze_conversation_closing_gap(c)
+                if gap.get("needs_closing"):
+                    p_gap_count += 1
+                    if len(p_gap_examples) < 4:
+                        p_gap_examples.append({
+                            "customer_name": str(c.get("customer_name") or ""),
+                            "gap_code": str(gap.get("gap_code") or ""),
+                            "gap_label": str(gap.get("gap_label") or ""),
+                            "recommended_action": str(gap.get("recommended_action") or ""),
+                        })
+
+        sk = skills_by_pid.get(pid_i) or {}
+        bm = sk.get("benchmarks") or {}
+        spend_v = int(sum(int(c.get("spend_vnd") or 0) for c in p_camps) or bm.get("spend_vnd") or 0)
+        started_v = int(sum(int(c.get("started") or 0) for c in p_camps) or bm.get("messages") or 0)
+        replied_v = int(sum(int(c.get("replied_7d") or 0) for c in p_camps) or 0)
+        booked_v = max(p_booked_inbox, int(bm.get("booked_or_phone") or 0))
+        missing_v = max(p_gap_count, int(bm.get("missing_close_count") or 0))
+        conv_pct = round((booked_v * 100.0) / max(1, len(p_convs)), 1) if p_convs else float(bm.get("closing_conversion_pct") or 0.0)
+
+        p_alerts = [
+            {
+                "severity": str(a.get("severity") or ""),
+                "code": str(a.get("code") or ""),
+                "title": str(a.get("title") or ""),
+                "detail": str(a.get("detail") or ""),
+            }
+            for a in (wd_doc.get("alerts") or [])
+            if str(a.get("project_id") or "") == pid_i
+        ]
+        p_rules = [
+            {
+                "kind": str(it.get("kind") or ""),
+                "title": str(it.get("title") or ""),
+                "content": str(it.get("content") or "")[:240],
+                "due_at": str(it.get("due_at") or ""),
+            }
+            for it in pb_items
+            if str(it.get("status") or "").upper() in {"ACTIVE", "OPEN"}
+            and (str(it.get("project_id") or "") == pid_i or str(it.get("page_id") or "") in pg_set)
+        ][:8]
+
+        tot_spend += spend_v
+        tot_started += started_v
+        tot_replied += replied_v
+        tot_booked += booked_v
+        tot_missing_close += missing_v
+        tot_rev += p_rev_vnd
+        tot_alerts += len(p_alerts)
+
+        def _compact_ad(row: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "ad_id": str(row.get("ad_id") or ""),
+                "ad_name": str(row.get("ad_name") or ""),
+                "status": str(row.get("status") or ""),
+                "spend_vnd": int(row.get("spend_vnd") or 0),
+                "started": int(row.get("started") or 0),
+                "replied_7d": int(row.get("replied_7d") or 0),
+                "reply_rate_pct": float(row.get("reply_rate_pct") or 0.0),
+                "depth_2": int(row.get("depth_2") or 0),
+                "booked_or_phone": int(row.get("inbox_booked_or_phone") or 0),
+                "cost_per_replied_vnd": row.get("cost_per_replied_vnd"),
+                "verdict_reason": str(row.get("verdict_reason") or ""),
+            }
+
+        project_packets.append({
+            "project_id": pid_i,
+            "project_name": pname_i,
+            "model": str(man_i.get("model") or "HYBRID"),
+            "geo_mode": str(mod_i.get("geo_mode") or man_i.get("geo_mode") or "locked_radius"),
+            "page_ids": sorted(pg_set),
+            "ad_account_ids": [str(x) for x in (man_i.get("ad_account_ids") or []) if str(x).strip()],
+            "hub_channels": [str(x) for x in (hub_cfg.get("channels") or []) if str(x).strip()],
+            "metrics_7d": {
+                "spend_vnd": spend_v,
+                "meta_started": started_v,
+                "meta_replied": replied_v,
+                "reply_rate_pct": round((replied_v * 100.0) / max(1, started_v), 1) if started_v else 0.0,
+                "booked_or_phone": booked_v,
+                "closing_conversion_pct": conv_pct,
+                "missing_close_count": missing_v,
+                "inbox_conversations_count": len(p_convs),
+                "inbox_needs_reply": p_needs_reply,
+                "manual_revenue_vnd": p_rev_vnd,
+                "avg_cpr_vnd": int(bm.get("avg_cpr_vnd") or (round(spend_v / started_v) if started_v and spend_v else 0)),
+                "avg_ctr": float(bm.get("avg_ctr") or 0.0),
+            },
+            "campaigns": [
+                {
+                    "campaign_name": str(c.get("campaign_name") or ""),
+                    "spend_vnd": int(c.get("spend_vnd") or 0),
+                    "started": int(c.get("started") or 0),
+                    "replied_7d": int(c.get("replied_7d") or 0),
+                    "booked_or_phone": int(c.get("inbox_booked_or_phone") or 0),
+                    "verdict_code": str(c.get("verdict_code") or ""),
+                }
+                for c in p_camps[:8]
+            ],
+            "winners": [_compact_ad(w) for w in p_win[:5]],
+            "losers": [_compact_ad(l) for l in p_lose[:5]],
+            "watching": [_compact_ad(w) for w in p_watch[:5]],
+            "closing_gap_examples": p_gap_examples,
+            "ads_skill_rules": list(sk.get("rules") or [])[:6],
+            "playbook_rules": p_rules,
+            "watchdog_alerts": p_alerts,
+            "ads_playbook_excerpt": str(mod_i.get("ads_playbook_md") or "").replace("<!-- AUTO-LEARNED:START -->", "").replace("<!-- AUTO-LEARNED:END -->", "").strip()[:900],
+        })
+
+    return {
+        "ok": True,
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "window_days": max(1, min(int(days or 7), 56)),
+        "scope": {"project_id": req_pid, "page_id": req_page, "channel_id": req_channel},
+        "summary": {
+            "projects_count": len(project_packets),
+            "spend_vnd": tot_spend,
+            "meta_started": tot_started,
+            "meta_replied": tot_replied,
+            "reply_rate_pct": round((tot_replied * 100.0) / max(1, tot_started), 1) if tot_started else 0.0,
+            "booked_or_phone": tot_booked,
+            "missing_close_count": tot_missing_close,
+            "manual_revenue_vnd": tot_rev,
+            "watchdog_status": str(wd_doc.get("status") or "UNKNOWN"),
+            "active_alerts_count": tot_alerts,
+        },
+        "projects": project_packets,
+        "routing_map": {
+            "by_page": {pg: info.get("project_id") for pg, info in by_page.items()},
+            "by_channel": channel_to_proj,
+        },
+        "latest_digest_at": str(latest_dig.get("generated_at") or ""),
+    }
+
+
 def run_dual_self_learning_cycle(
     *,
     config: MetaConfig | None = None,
@@ -1433,4 +1762,20 @@ def run_scheduled_daily_learning(
             metadata={"project_id": "ALL", "run_time": updated_sched["run_time"], "date": today_str, "trigger": updated_sched["last_trigger"]},
             store_path=activity_store,
         )
+        if str(os.environ.get("CONTENT_HUB_URL") or "").strip():
+            try:
+                pkt = build_hub_intelligence_packet(
+                    project_id="ALL",
+                    days=7,
+                    config=config,
+                    client=client,
+                    live=False,
+                    store_path=store_path,
+                    projects_path=projects_path,
+                    activity_store=activity_store,
+                    ads_skills_path=ads_skills_path,
+                )
+                push_ads_intelligence_to_content_hub(pkt, timeout=4.0, push_http=True)
+            except Exception:
+                pass
         return {**res, "ran": True, "schedule": updated_sched}

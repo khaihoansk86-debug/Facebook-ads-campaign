@@ -112,6 +112,7 @@ from ads_core.ai_activity_service import (
 )
 from ads_core.learning_loop_service import (
     DEFAULT_LEARNING_DIGEST_DIR,
+    build_hub_intelligence_packet,
     due_digest_slot,
     execute_quick_repairs,
     get_ads_skill_overview,
@@ -138,6 +139,7 @@ from ads_core.content_hub_bridge import (
     get_content_hub_status,
     list_content_hub_feedback,
     push_ads_feedback_to_content_hub,
+    push_ads_intelligence_to_content_hub,
 )
 from ads_core.page_audit_service import (
     DEFAULT_PAGE_AUDITS_PATH,
@@ -343,6 +345,16 @@ def _has_valid_operator_key(handler: SimpleHTTPRequestHandler) -> bool:
 def _has_valid_staff_key(handler: SimpleHTTPRequestHandler) -> bool:
     supplied = handler.headers.get("X-Staff-Key", "") or handler.headers.get("X-Operator-Key", "")
     return verify_staff_key(supplied)
+
+
+def _has_valid_hub_token(handler: SimpleHTTPRequestHandler) -> bool:
+    expected = str(os.environ.get("CONTENT_HUB_API_TOKEN") or "").strip()
+    if not expected:
+        return False
+    auth_hdr = str(handler.headers.get("Authorization") or "").strip()
+    bearer = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+    supplied = str(handler.headers.get("X-Hub-Token") or bearer or "").strip()
+    return bool(supplied and hmac.compare_digest(supplied, expected))
 
 
 def _require_approver(handler: SimpleHTTPRequestHandler) -> dict:
@@ -1020,6 +1032,44 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 return
             self._json(200, get_server_databases_snapshot())
             return
+        if path == "/api/system/hub-intelligence":
+            tool.load_env(ENV_PATH, override=True)
+            allowed = (
+                _is_loopback_request(self)
+                or _has_valid_operator_key(self)
+                or _has_valid_staff_key(self)
+                or _has_valid_hub_token(self)
+                or bool(_parse_session(self))
+            )
+            if not allowed:
+                self._error(403, "Cần token Content Hub (`CONTENT_HUB_API_TOKEN`), Operator/Staff Key hoặc phiên nội bộ.")
+                return
+            query = parse_qs(parsed_url.query)
+            pid = query.get("project_id", ["ALL"])[0]
+            pg_id = query.get("page_id", [""])[0]
+            ch_id = query.get("channel_id", [""])[0]
+            try:
+                days_n = int(query.get("days", ["7"])[0])
+            except ValueError:
+                days_n = 7
+            live_flag = query.get("live", ["0"])[0] == "1"
+            cfg = MetaConfig.from_env() if live_flag else None
+            digest_override = str(os.environ.get("LEARNING_DIGEST_DIR") or "").strip()
+            digest_dir = Path(digest_override) if digest_override else DEFAULT_LEARNING_DIGEST_DIR
+            store_override = str(os.environ.get("AI_ACTIVITY_STORE_PATH") or "").strip()
+            act_store = Path(store_override) if store_override else DEFAULT_AI_ACTIVITY_PATH
+            pkt = build_hub_intelligence_packet(
+                project_id=pid,
+                page_id=pg_id,
+                channel_id=ch_id,
+                days=days_n,
+                config=cfg,
+                live=live_flag,
+                digest_dir=digest_dir,
+                activity_store=act_store,
+            )
+            self._json(200, pkt)
+            return
         if path == "/api/system/databases/backup":
             if _resolve_access_tier(self) != "admin":
                 self._error(403, "Chỉ Admin / Dev mới tải được bản backup Database hệ thống.")
@@ -1540,6 +1590,27 @@ class ApiHandler(SimpleHTTPRequestHandler):
                 payload = _read_json(self)
                 snap = save_server_database(payload)
                 self._json(200, snap)
+                return
+            if path == "/api/system/hub-intelligence/push":
+                tool.load_env(ENV_PATH, override=True)
+                if not (_has_valid_operator_key(self) or _has_valid_hub_token(self)):
+                    _require_staff_or_admin_access(self)
+                payload = _read_json(self)
+                pid = str(payload.get("project_id") or "ALL")
+                pg_id = str(payload.get("page_id") or "")
+                ch_id = str(payload.get("channel_id") or "")
+                live_flag = bool(payload.get("live", False))
+                cfg = MetaConfig.from_env() if live_flag else None
+                pkt = build_hub_intelligence_packet(
+                    project_id=pid,
+                    page_id=pg_id,
+                    channel_id=ch_id,
+                    days=int(payload.get("days") or 7),
+                    config=cfg,
+                    live=live_flag,
+                )
+                sync_res = push_ads_intelligence_to_content_hub(pkt, timeout=6.0, push_http=True)
+                self._json(200, {"ok": True, "sync": sync_res, "packet": pkt})
                 return
             if path == "/api/system/databases/delete":
                 _require_admin_access(self)

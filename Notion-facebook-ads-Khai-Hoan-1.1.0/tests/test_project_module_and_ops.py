@@ -579,6 +579,7 @@ class ProjectModuleAndOpsTests(unittest.TestCase):
     def test_staff_vs_admin_role_tiers_and_lan_staff_portal_permissions(self):
         import os
         import threading
+        import os
         import urllib.error
         import urllib.request
         from http.server import ThreadingHTTPServer
@@ -1177,6 +1178,250 @@ class ProjectModuleAndOpsTests(unittest.TestCase):
             self.assertIn("545,000đ", p_txt)
             # Pronoun continuity preserved from Page's 'nha em'
             self.assertEqual(mks._infer_customer_pronouns([{"sender_role": "page", "text": "Thuốc e uống mấy tháng rồi e ha"}], "Dạ tháng thứ 4"), ("chị", "em"))
+
+    def test_build_hub_intelligence_packet_strict_project_isolation_and_routing(self):
+        import ads_core.project_module_service as pms
+        from ads_core.content_hub_bridge import push_ads_intelligence_to_content_hub
+        from ads_core.learning_loop_service import build_hub_intelligence_packet
+
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            pdir = td / "projects"
+            kdir = td / "knowledge"
+            mp = td / "meta_projects.json"
+            act = td / "ai_activity_log.json"
+            store = td / "messenger_inbox.json"
+            digest_dir = td / "learning_digests"
+            wd = td / "camp_watchdog.json"
+            skills_p = td / "ads_skills.json"
+            digest_dir.mkdir(parents=True, exist_ok=True)
+
+            pms.create_or_update_project_module(
+                {
+                    "project_id": "khai-hoan-skincare",
+                    "name": "Khải Hoàn Skincare",
+                    "model": "HYBRID",
+                    "page_ids": ["pg_sk"],
+                    "ads_playbook_md": "# Playbook Skincare\n- Giữ camp Mụn Tết.",
+                    "hub_database": {"channels": ["ch_fb_khsk_pt"]},
+                },
+                projects_dir=pdir,
+                knowledge_dir=kdir,
+                meta_projects_path=mp,
+                activity_store=act,
+            )
+            pms.create_or_update_project_module(
+                {
+                    "project_id": "khai-hoan-derma",
+                    "name": "Khải Hoàn Derma",
+                    "model": "COD",
+                    "page_ids": ["pg_derma"],
+                    "ads_playbook_md": "# Playbook Derma\n- Ship COD Canova.",
+                    "hub_database": {"channels": ["ch_fb_derma"]},
+                },
+                projects_dir=pdir,
+                knowledge_dir=kdir,
+                meta_projects_path=mp,
+                activity_store=act,
+            )
+
+            store.write_text(
+                json.dumps(
+                    {
+                        "conversations": {
+                            "c_sk_1": {
+                                "conversation_id": "c_sk_1",
+                                "page_id": "pg_sk",
+                                "customer_name": "Bé Mụn SK",
+                                "ad_id": "ad_sk",
+                                "ad_name": "Don mun Tet SK",
+                                "messages": [
+                                    {"sender_role": "customer", "text": "Nặn mụn bao nhiêu?"},
+                                    {"sender_role": "page", "text": "Dạ bên em tư vấn chi tiết ạ"},
+                                ],
+                                "updated_time": "2026-12-30T09:00:00+07:00",
+                            },
+                            "c_dr_1": {
+                                "conversation_id": "c_dr_1",
+                                "page_id": "pg_derma",
+                                "customer_name": "Chị Da Derma",
+                                "quality_stage": "BOOKED_OR_PHONE",
+                                "ad_id": "ad_dr",
+                                "ad_name": "KCN Canova Derma",
+                                "messages": [
+                                    {"sender_role": "customer", "text": "Chị đặt Canova ship về 0912345678 nha"},
+                                ],
+                                "updated_time": "2026-12-30T09:05:00+07:00",
+                            },
+                        }
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            (digest_dir / "latest.json").write_text(
+                json.dumps(
+                    {
+                        "latest_digest": {
+                            "campaign_rows": [
+                                {"campaign_id": "camp_sk", "campaign_name": "Camp SK", "project_id": "khai-hoan-skincare", "spend": 120000, "messages": 6},
+                                {"campaign_id": "camp_dr", "campaign_name": "Camp Derma", "project_id": "khai-hoan-derma", "spend": 85000, "messages": 4},
+                            ],
+                            "winners": [{"ad_name": "Ad Win SK", "project_id": "khai-hoan-skincare"}],
+                            "losers": [{"ad_name": "Ad Lose Derma", "project_id": "khai-hoan-derma"}],
+                            "watching": [],
+                        }
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            from ads_core.ai_activity_service import record_ai_playbook_item
+
+            record_ai_playbook_item(
+                title="Rule Skincare",
+                content="Rule rieng Skincare",
+                kind="RULE",
+                project_id="khai-hoan-skincare",
+                store_path=act,
+            )
+            record_ai_playbook_item(
+                title="Rule Derma",
+                content="Rule rieng Derma",
+                kind="RULE",
+                project_id="khai-hoan-derma",
+                store_path=act,
+            )
+            wd.write_text(
+                json.dumps(
+                    {
+                        "alerts": [
+                            {"project_id": "khai-hoan-skincare", "title": "Camp SK", "detail": "High CPL SK", "severity": "WARN"},
+                            {"project_id": "khai-hoan-derma", "title": "Camp Derma", "detail": "Watch Derma", "severity": "WARN"},
+                        ]
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            with mock.patch.object(pms, "DEFAULT_PROJECTS_DIR", pdir):
+                pkt_derma = build_hub_intelligence_packet(
+                    project_id="khai-hoan-derma",
+                    digest_dir=digest_dir,
+                    store_path=store,
+                    projects_path=mp,
+                    activity_store=act,
+                    watchdog_path=wd,
+                    ads_skills_path=skills_p,
+                )
+                pkt_by_ch = build_hub_intelligence_packet(
+                    channel_id="ch_fb_khsk_pt",
+                    digest_dir=digest_dir,
+                    store_path=store,
+                    projects_path=mp,
+                    activity_store=act,
+                    watchdog_path=wd,
+                    ads_skills_path=skills_p,
+                )
+
+            self.assertEqual([p["project_id"] for p in pkt_derma["projects"]], ["khai-hoan-derma"])
+            d_proj = pkt_derma["projects"][0]
+            self.assertEqual(d_proj["page_ids"], ["pg_derma"])
+            self.assertEqual(len(d_proj["campaigns"]), 1)
+            self.assertEqual(d_proj["campaigns"][0]["campaign_name"], "Camp Derma")
+            self.assertEqual(d_proj["metrics_7d"]["booked_or_phone"], 1)
+            self.assertEqual(d_proj["losers"][0]["ad_name"], "Ad Lose Derma")
+            self.assertEqual(len(d_proj["winners"]), 0)
+            self.assertEqual([r["content"] for r in d_proj["playbook_rules"]], ["Rule rieng Derma"])
+            self.assertEqual([a["title"] for a in d_proj["watchdog_alerts"]], ["Camp Derma"])
+            self.assertIn("Ship COD Canova", d_proj["ads_playbook_excerpt"])
+            self.assertNotIn("Giữ camp Mụn Tết", d_proj["ads_playbook_excerpt"])
+
+            # Routing by Hub channel_id lands strictly on Skincare
+            self.assertEqual([p["project_id"] for p in pkt_by_ch["projects"]], ["khai-hoan-skincare"])
+            sk_proj = pkt_by_ch["projects"][0]
+            self.assertEqual(sk_proj["campaigns"][0]["campaign_name"], "Camp SK")
+            self.assertGreaterEqual(sk_proj["metrics_7d"]["missing_close_count"], 1)
+
+            # Push bridge payload + auth header check
+            captured = {}
+
+            def _fake_http(method, url, payload=None, headers=None, timeout=6.0):
+                captured.update({"method": method, "url": url, "payload": payload, "headers": headers})
+                return 200, {"ok": True, "upserted": 1}
+
+            res = push_ads_intelligence_to_content_hub(
+                pkt_derma,
+                base_url="http://hub.local:8896",
+                api_token="ch_mcp_secret",
+                http_client=_fake_http,
+            )
+            self.assertTrue(res["delivered_to_hub"])
+            self.assertEqual(captured["method"], "POST")
+            self.assertEqual(captured["url"], "http://hub.local:8896/api/ads-intelligence")
+            self.assertEqual(captured["headers"]["Authorization"], "Bearer ch_mcp_secret")
+
+    def test_http_hub_intelligence_bearer_auth_and_push(self):
+        import os
+        import urllib.error
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+        import threading
+        import web_app
+
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            env_f = td / ".env"
+            env_f.write_text("CONTENT_HUB_API_TOKEN=ch_mcp_secret\n", encoding="utf-8")
+            prev_env = web_app.ENV_PATH
+            prev_tok = os.environ.get('CONTENT_HUB_API_TOKEN')
+            web_app.ENV_PATH = env_f
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), web_app.ApiHandler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                fake_pkt = {"ok": True, "summary": {"projects_count": 1}, "projects": [{"project_id": "khai-hoan-skincare"}]}
+                with (
+                    mock.patch.object(web_app, "_is_loopback_request", return_value=False),
+                    mock.patch.object(web_app, "build_hub_intelligence_packet", return_value=fake_pkt),
+                    mock.patch.object(web_app, "push_ads_intelligence_to_content_hub", return_value={"ok": True, "delivered_to_hub": True}),
+                ):
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(f"http://127.0.0.1:{port}/api/system/hub-intelligence")
+                    self.assertEqual(ctx.exception.code, 403)
+
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/system/hub-intelligence?project_id=khai-hoan-skincare",
+                        headers={"Authorization": "Bearer ch_mcp_secret"},
+                    )
+                    with urllib.request.urlopen(req) as resp:
+                        self.assertEqual(resp.status, 200)
+                        body = json.loads(resp.read().decode("utf-8"))
+                    self.assertTrue(body["ok"])
+                    self.assertEqual(body["projects"][0]["project_id"], "khai-hoan-skincare")
+
+                    preq = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/system/hub-intelligence/push",
+                        data=json.dumps({"project_id": "khai-hoan-skincare"}).encode("utf-8"),
+                        headers={"Authorization": "Bearer ch_mcp_secret", "Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(preq) as presp:
+                        self.assertEqual(presp.status, 200)
+                        pbody = json.loads(presp.read().decode("utf-8"))
+                    self.assertTrue(pbody["sync"]["delivered_to_hub"])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                web_app.ENV_PATH = prev_env
+                if prev_tok is None:
+                    os.environ.pop('CONTENT_HUB_API_TOKEN', None)
+                else:
+                    os.environ['CONTENT_HUB_API_TOKEN'] = prev_tok
+
 
 if __name__ == "__main__":
     unittest.main()

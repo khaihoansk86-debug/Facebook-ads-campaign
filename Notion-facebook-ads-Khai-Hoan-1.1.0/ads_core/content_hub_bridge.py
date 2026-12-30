@@ -301,3 +301,58 @@ def push_ads_feedback_to_content_hub(
         _write_ledger(ledger_path, ledger)
 
     return deepcopy(record)
+
+
+def push_ads_intelligence_to_content_hub(
+    packet: dict[str, Any],
+    *,
+    base_url: str | None = None,
+    api_token: str | None = None,
+    timeout: float = 6.0,
+    push_http: bool = True,
+    http_client: Callable[..., tuple[int, Any]] = _default_http_json,
+) -> dict[str, Any]:
+    """Push merged Ads + Inbox + Closing-Gap + Playbook intelligence per Project to Content Hub."""
+    if not isinstance(packet, dict):
+        raise ContentHubBridgeError("packet phải là dict hợp lệ để đồng bộ sang Content Hub.")
+    url = resolve_content_hub_url(base_url)
+    token = _resolve_api_token(api_token)
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    projects_count = len(packet.get("projects") or [])
+    if not push_http:
+        return {
+            "ok": True,
+            "delivered_to_hub": False,
+            "status_code": None,
+            "projects_count": projects_count,
+            "hub_delivery_note": "Tắt đồng bộ HTTP sang Content Hub.",
+        }
+    try:
+        code, body = http_client(
+            "POST",
+            f"{url}/api/ads-intelligence",
+            payload=packet,
+            headers=headers,
+            timeout=timeout,
+        )
+        ok_http = 200 <= code < 300
+        return {
+            "ok": ok_http,
+            "delivered_to_hub": ok_http,
+            "status_code": code,
+            "projects_count": projects_count,
+            "hub_delivery_note": (
+                f"Đã đồng bộ {projects_count} Dự án sang Content Hub ({code})."
+                if ok_http
+                else f"Content Hub trả mã {code}."
+            ),
+            "hub_response": body if isinstance(body, dict) else {},
+        }
+    except (HTTPError, URLError, OSError, TimeoutError) as exc:
+        return {
+            "ok": False,
+            "delivered_to_hub": False,
+            "status_code": None,
+            "projects_count": projects_count,
+            "hub_delivery_note": f"Content Hub chưa nhận ({str(exc)[:140]}).",
+        }
