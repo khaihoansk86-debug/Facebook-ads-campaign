@@ -1,3 +1,4 @@
 pyinstaller>=6.0
 customtkinter>=5.2
 PyJWT[crypto]>=2.8,<3
+tzdata>=2024.1
