@@ -2702,13 +2702,15 @@ def _is_silent_followup_text(text: str) -> bool:
     return bool(_SILENT_NUDGE_MARKER_RE.search(str(text or "").strip()))
 
 
-def _is_active_vn_followup_hours(now_dt: datetime | None = None) -> bool:
-    """Only auto-nudge silent customers during polite VN daytime hours (08:00–21:30)."""
+def _is_active_vn_followup_hours(now_dt: datetime | None = None, *, warm_closing: bool = False) -> bool:
+    """Active VN hours: 08:00-21:30 for cold follow-ups, 07:00-22:00 for fresh 10m warm closing rescues."""
     cur = now_dt or datetime.now(timezone.utc)
     if cur.tzinfo is None:
         cur = cur.replace(tzinfo=timezone.utc)
     vn = cur.astimezone(timezone(timedelta(hours=7)))
     minutes = vn.hour * 60 + vn.minute
+    if warm_closing:
+        return (7 * 60) <= minutes <= (22 * 60)
     return (8 * 60) <= minutes <= (21 * 60 + 30)
 
 
@@ -2731,9 +2733,9 @@ def collect_silent_lead_candidates(
     cur_dt = now_dt or datetime.now(timezone.utc)
     if min_missing_close_minutes is None:
         try:
-            eff_missing_mins = float(os.environ.get("KH_MISSING_CLOSE_MINUTES") or 20.0)
+            eff_missing_mins = float(os.environ.get("KH_MISSING_CLOSE_MINUTES") or 10.0)
         except ValueError:
-            eff_missing_mins = 20.0
+            eff_missing_mins = 10.0
     else:
         eff_missing_mins = max(0.0, float(min_missing_close_minutes))
     nudged_ledger = dict((scripts_doc or {}).get("silent_followup_sent") or {})
@@ -2839,12 +2841,15 @@ def collect_silent_lead_candidates(
             "silence_hours": round(silence_hours, 1),
             "silence_minutes": int(round(silence_minutes)),
             "window_remaining_hours": round(max(0.0, 24.0 - cust_age_hours), 1),
+            "cust_age_minutes": int(round(cust_age_hours * 60.0)),
             "last_cust_time": str(last_cust.get("created_time") or ""),
             "last_page_text": str(last_real_page.get("text") or "")[:120],
             "last_cust_text": last_cust_text[:120],
             "closing_gap": closing_gap,
+            "is_warm": bool(closing_gap.get("is_warm")),
             "rescue_mode": "closing_rescue" if needs_closing else "silent_followup",
             "suggested_nudge": crafted.get("nudge_text") or "",
+            "closing_analysis": str(crafted.get("analysis") or ""),
             "nudge_source": crafted.get("source") or "",
             "already_nudged": already_nudged,
             "nudge_key": nudge_key,
@@ -2880,7 +2885,7 @@ def dispatch_silent_lead_followups(
     """Send 1 gentle contextual follow-up within Meta 24h window to silent non-booked leads."""
     config.validate()
     cur_dt = now_dt or datetime.now(timezone.utc)
-    if respect_active_hours and not _is_active_vn_followup_hours(cur_dt):
+    if respect_active_hours and not _is_active_vn_followup_hours(cur_dt, warm_closing=True):
         return {
             "ok": True,
             "sent_count": 0,
@@ -2952,6 +2957,14 @@ def dispatch_silent_lead_followups(
         if cand["already_nudged"]:
             skipped.append({"conv_id": cid, "customer_name": cand["customer_name"], "reason": "Đã gửi tin nhắc cho lượt im lặng này rồi"})
             continue
+        if respect_active_hours and not _is_active_vn_followup_hours(cur_dt, warm_closing=False):
+            is_fresh_warm_rescue = (
+                cand.get("rescue_mode") == "closing_rescue"
+                and int(cand.get("cust_age_minutes") or 9999) <= 240
+            )
+            if not is_fresh_warm_rescue:
+                skipped.append({"conv_id": cid, "customer_name": cand["customer_name"], "reason": "Ngoài khung giờ 08:00-21:30 cho nhắc nguội"})
+                continue
         msg_txt = str(overrides.get(cid) or cand["suggested_nudge"] or "").strip()
         if not msg_txt:
             continue
@@ -2981,7 +2994,9 @@ def dispatch_silent_lead_followups(
             "silence_hours": cand["silence_hours"],
             "window_remaining_hours": cand["window_remaining_hours"],
             "rescue_mode": cand.get("rescue_mode") or "silent_followup",
+            "is_warm": bool(cand.get("is_warm")),
             "closing_gap": cand.get("closing_gap") or {},
+            "closing_analysis": cand.get("closing_analysis") or "",
             "nudge_text": msg_txt,
             "dry_run": dry_run,
         })

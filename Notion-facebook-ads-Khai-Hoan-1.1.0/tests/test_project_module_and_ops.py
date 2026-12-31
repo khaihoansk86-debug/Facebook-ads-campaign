@@ -1422,6 +1422,142 @@ class ProjectModuleAndOpsTests(unittest.TestCase):
                 else:
                     os.environ['CONTENT_HUB_API_TOKEN'] = prev_tok
 
+    def test_warm_chat_10_minute_closing_rescue_and_full_context_analysis(self):
+        from datetime import datetime, timedelta, timezone
+        import ads_core.messenger_attribution_service as mas
+        import ads_core.messenger_knowledge_service as mks
+        from ads_core.meta_service import MetaConfig
+
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            store = td / "inbox.json"
+            scripts_path = td / "scripts.json"
+            proj = td / "projects.json"
+            kb_dir = td / "kb"
+            kb_idx = td / "kb_idx.json"
+            act = td / "act.json"
+            kb_dir.mkdir(parents=True, exist_ok=True)
+            proj.write_text(
+                json.dumps({"projects": [{"project_id": "khai-hoan-skincare", "name": "Skincare", "model": "SPA_MESSAGING", "page_ids": ["pg_spa"]}]}),
+                encoding="utf-8",
+            )
+            kb_idx.write_text(json.dumps({"projects": {"khai-hoan-skincare": {"markdown": "# Bảng giá\n- Dọn mụn 300k, Peel 700k."}}}), encoding="utf-8")
+
+            # 07:35 VN = 00:35 UTC (inside early warm_closing window 07:00-22:00 VN)
+            now_dt = datetime(2026, 12, 31, 0, 35, 0, tzinfo=timezone.utc)
+            t11 = (now_dt - timedelta(minutes=11)).isoformat()
+            t12 = (now_dt - timedelta(minutes=12)).isoformat()
+            t5 = (now_dt - timedelta(minutes=5)).isoformat()
+            t6 = (now_dt - timedelta(minutes=6)).isoformat()
+
+            # 10-turn warm conversation ending with a non-closing discovery question
+            warm_msgs = [
+                {"id": "w0", "sender_role": "customer", "text": "Mình da nhạy cảm dễ đỏ vùng má lắm", "created_time": (now_dt - timedelta(minutes=25)).isoformat()},
+                {"id": "w1", "sender_role": "page", "text": "Dạ da nhạy cảm bên em làm nhẹ nhàng lắm ạ", "created_time": (now_dt - timedelta(minutes=24)).isoformat()},
+            ] + [
+                {"id": f"w{i+2}", "sender_role": "customer" if i % 2 == 0 else "page", "text": f"Trao đổi nhịp {i}", "created_time": (now_dt - timedelta(minutes=22 - i)).isoformat()}
+                for i in range(6)
+            ] + [
+                {"id": "w8", "sender_role": "customer", "text": "Peel không bong bên em bao nhiêu vậy?", "created_time": t12},
+                {"id": "w9", "sender_role": "page", "text": "Dạ mụn ẩn lâu năm xử lý nhẹ nhàng lắm, da mình bị khoảng bao lâu rồi ạ?", "created_time": t11},
+            ]
+
+            convs = {
+                "c_warm_11m": {
+                    "conv_id": "c_warm_11m",
+                    "page_id": "pg_spa",
+                    "psid": "u_warm_11m",
+                    "customer_name": "Chị Ấm 11 Phút",
+                    "updated_time": t11,
+                    "quality_stage": "DEEP_ENGAGED",
+                    "asked_price": True,
+                    "needs_reply": False,
+                    "messages": warm_msgs,
+                },
+                "c_warm_5m_wait": {
+                    "conv_id": "c_warm_5m_wait",
+                    "page_id": "pg_spa",
+                    "psid": "u_warm_5m",
+                    "customer_name": "Chị Ấm 5 Phút",
+                    "updated_time": t5,
+                    "quality_stage": "DEEP_ENGAGED",
+                    "asked_price": True,
+                    "needs_reply": False,
+                    "messages": [
+                        {"id": "m1", "sender_role": "customer", "text": "Lấy mụn giá sao ạ", "created_time": t6},
+                        {"id": "m2", "sender_role": "customer", "text": "Có đau không shop?", "created_time": t6},
+                        {"id": "m3", "sender_role": "page", "text": "Dạ bên em làm êm lắm, không sưng đỏ đâu ạ", "created_time": t5},
+                    ],
+                },
+                "c_warm_already_closed": {
+                    "conv_id": "c_warm_already_closed",
+                    "page_id": "pg_spa",
+                    "psid": "u_closed",
+                    "customer_name": "Đã Có Câu Chốt",
+                    "updated_time": t11,
+                    "quality_stage": "DEEP_ENGAGED",
+                    "needs_reply": False,
+                    "messages": [
+                        {"id": "a1", "sender_role": "customer", "text": "Peel giá sao?", "created_time": t12},
+                        {"id": "a2", "sender_role": "customer", "text": "Mình hay rảnh cuối tuần", "created_time": t12},
+                        {"id": "a3", "sender_role": "page", "text": "Dạ 700k ạ, chiều nay hay cuối tuần chị ghé khung giờ nào để em giữ lịch trước cho chị nha?", "created_time": t11},
+                    ],
+                },
+            }
+            store.write_text(json.dumps({"conversations": convs}, ensure_ascii=False), encoding="utf-8")
+
+            gap_warm = mks.analyze_conversation_closing_gap(convs["c_warm_11m"], projects_path=proj)
+            self.assertTrue(gap_warm["needs_closing"])
+            self.assertTrue(gap_warm["is_warm"])
+            self.assertEqual(gap_warm["gap_code"], "WARM_NO_CLOSING_CTA")
+
+            gap_closed = mks.analyze_conversation_closing_gap(convs["c_warm_already_closed"], projects_path=proj)
+            self.assertFalse(gap_closed["needs_closing"])
+            self.assertEqual(gap_closed["gap_code"], "HAS_CLOSING_HOOK")
+
+            prompts = []
+            sent_posts = []
+
+            def _fake_llm(prompt: str, **kwargs):
+                prompts.append(prompt)
+                return json.dumps({
+                    "analysis": "Khách da nhạy cảm hỏi giá peel 700k nhưng Page hỏi dò chưa chốt lịch.",
+                    "nudge": "Dạ gói peel 700k không bong cực êm cho da nhạy cảm đó ạ, chiều nay tầm 15h hay 17h chị ghé em giữ lịch soi da nha?",
+                    "should_send": True,
+                })
+
+            class FakePostClient:
+                def get(self, path, **kwargs):
+                    return {"data": [{"id": "pg_spa", "name": "Skincare", "access_token": "TOK1"}]} if path == "me/accounts" else {}
+
+                def post(self, path, **kwargs):
+                    sent_posts.append((path, kwargs))
+                    return {"message_id": "mid_warm_1"}
+
+            cfg = MetaConfig(access_token="TOK", api_version="v25.0", ad_account_id="act_1", page_id="pg_spa", adset_template_map={}, default_adset_template_id="", allow_default_template=False, test_mode=False)
+            with mock.patch.object(mks, "_call_gemini_text", side_effect=_fake_llm):
+                res = mas.dispatch_silent_lead_followups(
+                    cfg,
+                    respect_active_hours=True,
+                    now_dt=now_dt,
+                    dry_run=False,
+                    use_llm=True,
+                    client=FakePostClient(),
+                    store_path=store,
+                    scripts_path=scripts_path,
+                    projects_path=proj,
+                    knowledge_dir=kb_dir,
+                    knowledge_index_path=kb_idx,
+                    activity_store=act,
+                )
+
+            self.assertEqual([s["conv_id"] for s in res["sent"]], ["c_warm_11m"])
+            self.assertEqual(len(prompts), 1)
+            self.assertIn("da nhạy cảm dễ đỏ vùng má", prompts[0])
+            self.assertIn("15h hay 17h", res["sent"][0]["nudge_text"])
+            self.assertIn("Khách da nhạy cảm", res["sent"][0]["closing_analysis"])
+            self.assertEqual(len(sent_posts), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

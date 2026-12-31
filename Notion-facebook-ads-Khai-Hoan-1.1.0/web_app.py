@@ -1852,12 +1852,21 @@ class ApiHandler(SimpleHTTPRequestHandler):
                     min_h = float(payload.get("min_silence_hours") or 2.0)
                 except (TypeError, ValueError):
                     min_h = 2.0
+                try:
+                    warm_mins = float(
+                        payload.get("warm_close_minutes")
+                        or payload.get("min_missing_close_minutes")
+                        or (get_watchdog_policy().get("warm_close_minutes") or 10.0)
+                    )
+                except (TypeError, ValueError):
+                    warm_mins = 10.0
                 res = dispatch_silent_lead_followups(
                     config,
                     conv_ids=cids,
                     custom_messages=custom_msgs,
                     project_id=str(payload.get("project_id") or ""),
                     min_silence_hours=min_h,
+                    min_missing_close_minutes=warm_mins,
                     dry_run=bool(payload.get("dry_run", False)),
                     use_llm=bool(payload.get("use_llm", True)),
                     activity_store=act_store,
@@ -2682,6 +2691,7 @@ def _start_camp_watchdog_daemon(stop_event: threading.Event, *, interval_seconds
                         dispatch_silent_lead_followups(
                             cfg,
                             min_silence_hours=float(wd_pol.get("silent_min_hours") or 2.0),
+                            min_missing_close_minutes=float(wd_pol.get("warm_close_minutes") or 10.0),
                             respect_active_hours=True,
                             max_per_cycle=3,
                             dry_run=False,

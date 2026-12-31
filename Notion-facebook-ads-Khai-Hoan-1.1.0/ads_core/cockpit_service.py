@@ -3399,6 +3399,7 @@ def _default_watchdog_policy() -> dict[str, Any]:
         "cooldown_hours": 6,
         "auto_silent_followup": True,
         "silent_min_hours": 2.0,
+        "warm_close_minutes": 10.0,
     }
 
 
@@ -3441,6 +3442,8 @@ def update_watchdog_policy(
             pol["auto_silent_followup"] = bool(payload["auto_silent_followup"])
         if payload.get("silent_min_hours") is not None:
             pol["silent_min_hours"] = round(max(0.5, min(12.0, float(payload["silent_min_hours"]))), 1)
+        if payload.get("warm_close_minutes") is not None:
+            pol["warm_close_minutes"] = round(max(5.0, min(120.0, float(payload["warm_close_minutes"]))), 1)
         Path(policy_path).parent.mkdir(parents=True, exist_ok=True)
         tmp = Path(policy_path).with_suffix(".tmp")
         tmp.write_text(json.dumps(pol, ensure_ascii=False, indent=2), encoding="utf-8")

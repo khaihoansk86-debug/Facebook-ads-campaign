@@ -1753,14 +1753,13 @@ def _silent_recency_phrases(msgs: list[dict[str, Any]], now_dt: datetime | None 
 _CLOSING_HOOK_RE = re.compile(
     r"(?:"
     r"mấy\s*giờ|khung\s*(?:giờ\s*)?nào|khi\s*nào|hôm\s*nay|ngày\s*mai|cuối\s*tuần|tuần\s*này"
-    r"|thứ\s*[2-7]|chủ\s*nhật|nay\s*hay\s*mai|trưa\s*hay\s*chiều"
-    r"|cho\s*(?:bên\s*)?(?:em|mình|shop)\s*xin|xin\s*(?:sđt|số\s*điện\s*thoại|tên|địa\s*chỉ)"
-    r"|(?:chị|bạn|mình|anh|em)\s*(?:ghé|qua|đặt|lấy|chọn|bị|thích)"
-    r"|tình\s*trạng\s*da\s*(?:mình|chị|bạn|em)\s*(?:hiện|đang|sao|thế\s*nào)"
-    r"|chiều\s*cao\s*cân\s*nặng|mặc\s*size\s*nào|chọn\s*(?:size|màu)"
-    r"|giao\s*(?:tận\s*nơi|cod)|đặt\s*lịch|giữ\s*(?:lịch|suất|mẫu|size)"
-    r"|cần\s*(?:bên\s*(?:em|mình|shop)|[a-zà-ỹ]{2,8})\s*(?:tư\s*vấn\s*thêm|check\s*thêm|hỗ\s*trợ\s*thêm|đặt\s*giao)"
-    r"|tiện\s*khung\s*nào|xem\s*sao\s*rồi|còn\s*băn\s*khoăn\s*chỗ\s*nào"
+    r"|thứ\s*[2-7]|chủ\s*nhật|nay\s*hay\s*mai|trưa\s*hay\s*chiều|sáng\s*hay\s*chiều"
+    r"|cho\s*(?:bên\s*)?(?:em|mình|shop)\s*xin\s*(?:sđt|số|tên|địa\s*chỉ|thời\s*gian|khung|size)"
+    r"|xin\s*(?:sđt|số\s*điện\s*thoại|tên|địa\s*chỉ)"
+    r"|(?:chị|bạn|mình|anh|em)\s*(?:ghé|qua|đặt|lấy|chọn)\s*(?:vào|lúc|khung|khi\s*nào|ngày|địa\s*chỉ|mẫu|size)"
+    r"|chiều\s*cao\s*cân\s*nặng|mặc\s*size\s*nào|chọn\s*(?:size|màu)\s*(?:nào|gì)"
+    r"|giao\s*(?:tận\s*nơi|cod)|đặt\s*giao|đặt\s*lịch|giữ\s*(?:lịch|suất|mẫu|size)"
+    r"|tiện\s*(?:ghé\s*)?khung\s*nào|xem\s*sao\s*rồi|còn\s*băn\s*khoăn\s*chỗ\s*nào"
     r")",
     re.IGNORECASE,
 )
@@ -1839,9 +1838,17 @@ def analyze_conversation_closing_gap(
     trailing_blob = " ".join(trailing_texts)
     last_text = trailing_texts[-1] if trailing_texts else ""
 
+    is_warm = (
+        len(cust_indices) >= 2
+        or len(msgs) >= 4
+        or str(conv.get("quality_stage") or "") == "DEEP_ENGAGED"
+        or bool(conv.get("asked_price"))
+    )
+
     if str(conv.get("quality_stage") or "") == "BOOKED_OR_PHONE" or conv.get("has_booking_signal") or conv.get("has_phone"):
         return {
             "needs_closing": False,
+            "is_warm": is_warm,
             "gap_code": "ALREADY_BOOKED",
             "gap_label": "Khách đã có SĐT/tín hiệu đặt lịch",
             "last_reply_by": last_reply_by,
@@ -1850,6 +1857,7 @@ def analyze_conversation_closing_gap(
     if _STAFF_PENDING_PROMISE_RE.search(trailing_blob):
         return {
             "needs_closing": False,
+            "is_warm": is_warm,
             "suppress_followup": True,
             "gap_code": "STAFF_PENDING_PROMISE",
             "gap_label": "Nhân viên đã hẹn chờ kiểm tra / sẽ báo lại — AI không chen ngang",
@@ -1858,12 +1866,15 @@ def analyze_conversation_closing_gap(
         }
 
     has_q_mark = "?" in trailing_blob
-    has_hook = bool(_CLOSING_HOOK_RE.search(trailing_blob)) or (has_q_mark and len(last_text) >= 16)
+    has_explicit_hook = bool(_CLOSING_HOOK_RE.search(trailing_blob))
     is_passive = bool(_PASSIVE_CTA_RE.search(trailing_blob))
+    has_hook = has_explicit_hook or ((not is_warm) and has_q_mark and len(last_text) >= 16)
 
     if has_hook and not is_passive:
         return {
             "needs_closing": False,
+            "is_warm": is_warm,
+            "has_explicit_closing": has_explicit_hook,
             "gap_code": "HAS_CLOSING_HOOK",
             "gap_label": "Đã có câu hỏi/CTA dẫn chốt rõ ràng",
             "last_reply_by": last_reply_by,
@@ -1874,6 +1885,7 @@ def analyze_conversation_closing_gap(
     if is_passive:
         return {
             "needs_closing": True,
+            "is_warm": is_warm,
             "gap_code": "PASSIVE_WEAK_CTA",
             "gap_label": "Chốt thụ động ('tùy tình trạng/nếu tiện'), thiếu câu hỏi chốt lịch",
             "last_reply_by": last_reply_by,
@@ -1882,13 +1894,24 @@ def analyze_conversation_closing_gap(
     if compact_len <= 36 and not has_q_mark:
         return {
             "needs_closing": True,
+            "is_warm": is_warm,
             "gap_code": "BARE_SHORT_REPLY",
             "gap_label": "Trả lời quá ngắn/cụt ('" + last_text[:30] + "'), chưa dẫn bước tiếp theo",
             "last_reply_by": last_reply_by,
             "recommended_action": "Không lặp lại câu vừa trả lời, hỏi thẳng tình trạng hoặc gợi 2 khung giờ giữ lịch.",
         }
+    if is_warm and has_q_mark and not has_explicit_hook:
+        return {
+            "needs_closing": True,
+            "is_warm": True,
+            "gap_code": "WARM_NO_CLOSING_CTA",
+            "gap_label": "Đoạn chat đã làm ấm nhưng lượt trả lời cuối chỉ hỏi/giải thích chung, chưa có câu chốt",
+            "last_reply_by": last_reply_by,
+            "recommended_action": "Phân tích toàn bộ đoạn chat để chọn đúng 1 câu chốt dứt điểm (giữ lịch 2 khung giờ / xin SĐT & địa chỉ ship).",
+        }
     return {
         "needs_closing": True,
+        "is_warm": is_warm,
         "gap_code": "MISSING_CLOSING_HOOK",
         "gap_label": "Đã báo thông tin/giá nhưng dừng ngang, thiếu câu hỏi chốt",
         "last_reply_by": last_reply_by,
@@ -1924,7 +1947,7 @@ def craft_silent_followup_message(
     cust_msgs = [m for m in msgs if m.get("sender_role") == "customer" and str(m.get("text") or "").strip()]
     last_cust_txt = str(cust_msgs[-1].get("text") or "").strip() if cust_msgs else ""
     brand_self, cust_addr = _infer_customer_pronouns(msgs, last_cust_txt, tp)
-    history_snippet = _format_history_snippet(msgs, limit=6)
+    history_snippet = _format_history_snippet(msgs, limit=18)
     recency_word, recency_hint = _silent_recency_phrases(msgs, now_dt=now_dt)
     ctx_flags = _analyze_thread_context(msgs, last_cust_txt, sales_profile=sales_profile)
     gap_info = closing_gap or analyze_conversation_closing_gap(
@@ -1958,35 +1981,37 @@ def craft_silent_followup_message(
             )
         )
         closing_rescue_block = (
-            f"\n- TÌNH HUỐNG ĐẶC BIỆT (THIẾU CHỐT - {gap_info.get('gap_code')}): Tin trước đó của Page trả lời chưa có câu hỏi chốt ({gap_info.get('gap_label')}). "
-            "Hãy nối tiếp MƯỢT NHƯ NGƯỜI THẬT từ ý Page vừa nói ở trên (KHÔNG lặp lại giá/số buổi đã báo), hỏi đúng 1 câu dễ trả lời (chọn 2 phương án: tình trạng da hoặc 2 khung giờ) kết thúc bằng dấu `?`. "
-            "CẤM viết câu rập khuôn thụ động kiểu 'nếu tiện bạn ghé bên mình soi da miễn phí để kiểm tra tình trạng da...' không có câu hỏi."
+            f"\n- TÌNH HUỐNG ĐẶC BIỆT (CHAT ĐÃ LÀM ẤM / THIẾU CÂU CHỐT - {gap_info.get('gap_code')}): Đoạn chat đã có nhịp trao đổi làm ấm nhưng lượt trả lời cuối của Page vẫn chưa có câu chốt dứt điểm ({gap_info.get('gap_label')}). "
+            "Hãy phân tích kỹ toàn bộ lịch sử chat (khách đang hỏi dịch vụ/sản phẩm gì, đã chốt mức giá hay băn khoăn gì, định ghé tiệm hay ship COD), sau đó nối tiếp MƯỢT NHƯ NGƯỜI THẬT từ ý Page vừa nói ở trên (KHÔNG lặp lại giá/thông tin đã báo), đưa ra ĐÚNG 1 CÂU CHỐT DỨT ĐIỂM dễ trả lời (chọn 2 khung giờ giữ lịch / xin SĐT + địa chỉ giao hàng / giữ size) kết thúc bằng dấu `?`. "
+            "CẤM viết câu rập khuôn thụ động kiểu 'nếu tiện bạn ghé bên mình soi da miễn phí để kiểm tra tình trạng da...' không có câu hỏi chốt."
             if needs_closing
             else ""
         )
         llm_prompt = (
-            f"Bạn là nhân viên tư vấn kỳ cựu của dự án ({model_kind}) đang nhắn tiếp nối cực mượt trong khung 24h cho khách ({recency_hint}).\n"
+            f"Bạn là trưởng nhóm tư vấn chốt đơn của dự án ({model_kind}) đang đọc lại toàn bộ hội thoại ({recency_hint}) để chốt dứt điểm.\n"
             f"- Xưng hô BẮT BUỘC: tự xưng `{brand_self}`, gọi khách `{cust_addr}`.\n"
             "Yêu cầu:\n"
-            "1) Chỉ 1–2 câu ngắn tự nhiên (~50–150 ký tự), giọng miền Nam gần gũi ('dạ / nha / ạ'), KHÔNG bịa khuyến mãi ngoài FILE KIẾN THỨC, KHÔNG gọi tên Facebook đầy đủ của khách cuối câu.\n"
+            "1) Phân tích nhanh nhu cầu thật của khách trong `analysis`, rồi viết `nudge` đúng 1–2 câu ngắn tự nhiên (~50–170 ký tự), giọng miền Nam gần gũi ('dạ / nha / ạ'), KHÔNG bịa khuyến mãi ngoài FILE KIẾN THỨC, KHÔNG gọi tên Facebook đầy đủ của khách.\n"
             f"2) {product_rule}\n"
-            "3) BẮT BUỘC kết bằng 1 câu hỏi nhẹ có dấu `?` để khách dễ nhắn lại (chọn giờ / hỏi tình trạng / hỏi size-địa chỉ).\n"
-            "4) Nếu khách đã chốt xong / đã kết bạn Zalo / bảo để đặt sau / cảm ơn kết thúc -> đặt should_send=false để không làm phiền."
+            "3) BẮT BUỘC kết bằng 1 câu hỏi chốt cụ thể có dấu `?` để khách chốt ngay (chọn khung giờ / xin SĐT + địa chỉ ship / chọn size).\n"
+            "4) Nếu khách đã cho SĐT, đã chốt lịch, đã kết bạn Zalo, hoặc cảm ơn kết thúc -> đặt should_send=false để không làm phiền."
             f"{closing_rescue_block}\n"
-            'Trả về đúng JSON: {"nudge": "...", "should_send": true/false}.\n\n'
+            'Trả về đúng JSON: {"analysis": "tóm tắt 1 câu nhu cầu & điểm chốt", "nudge": "...", "should_send": true/false}.\n\n'
             f"=== FILE KIẾN THỨC DỰ ÁN ===\n{combined_kb[:2800]}\n\n"
-            f"=== LỊCH SỬ CHAT ===\n{history_snippet}"
+            f"=== TOÀN BỘ LỊCH SỬ CHAT ===\n{history_snippet}"
         )
         raw = _call_gemini_text(llm_prompt, json_mode=True)
         if raw:
             try:
                 parsed = json.loads(raw)
+                analysis_txt = str(parsed.get("analysis") or "").strip()[:240]
                 if parsed.get("should_send") is False:
-                    return {"nudge_text": "", "source": "gemini_silent_skip", "project_id": pid, "closing_gap": gap_info}
+                    return {"nudge_text": "", "analysis": analysis_txt, "source": "gemini_silent_skip", "project_id": pid, "closing_gap": gap_info}
                 nudge = str(parsed.get("nudge") or "").strip()
                 if nudge:
                     return {
                         "nudge_text": _sanitize_brand_voice_reply(nudge, brand_self=brand_self, cust_addr=cust_addr)[:320],
+                        "analysis": analysis_txt,
                         "source": "gemini_closing_rescue" if needs_closing else "gemini_silent_followup",
                         "project_id": pid,
                         "closing_gap": gap_info,
