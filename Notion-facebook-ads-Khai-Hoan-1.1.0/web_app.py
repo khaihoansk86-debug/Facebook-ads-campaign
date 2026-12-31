@@ -135,6 +135,7 @@ from ads_core.page_workspace_service import (
 from ads_core.content_hub_bridge import (
     DEFAULT_FEEDBACK_LEDGER_PATH,
     ContentHubBridgeError,
+    fetch_content_hub_content_plan,
     fetch_content_hub_posts,
     get_content_hub_status,
     list_content_hub_feedback,
@@ -1378,6 +1379,33 @@ class ApiHandler(SimpleHTTPRequestHandler):
                         channel=query.get("channel", [""])[0],
                         status=query.get("status", [""])[0],
                         limit=limit,
+                    ),
+                },
+            )
+            return
+        if path == "/api/content-hub/plan":
+            tool.load_env(ENV_PATH, override=True)
+            query = parse_qs(parsed_url.query)
+            try:
+                days_ahead = int(query.get("days_ahead", ["35"])[0])
+            except ValueError:
+                days_ahead = 35
+            try:
+                days_back = int(query.get("days_back", ["14"])[0])
+            except ValueError:
+                days_back = 14
+            self._json(
+                200,
+                {
+                    "ok": True,
+                    **fetch_content_hub_content_plan(
+                        project_id=query.get("project_id", [""])[0],
+                        profile_id=query.get("profile_id", [""])[0],
+                        page_id=query.get("page_id", [""])[0],
+                        channel_id=query.get("channel_id", [""])[0],
+                        platform=query.get("platform", ["fb"])[0],
+                        days_ahead=days_ahead,
+                        days_back=days_back,
                     ),
                 },
             )

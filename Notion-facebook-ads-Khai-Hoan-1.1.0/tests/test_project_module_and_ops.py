@@ -1558,6 +1558,73 @@ class ProjectModuleAndOpsTests(unittest.TestCase):
             self.assertIn("Khách da nhạy cảm", res["sent"][0]["closing_analysis"])
             self.assertEqual(len(sent_posts), 1)
 
+    def test_level1_passive_content_plan_reader_and_no_auto_hub_push(self):
+        import os
+        import threading
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+        import web_app
+        from ads_core.content_hub_bridge import fetch_content_hub_content_plan
+
+        captured = {}
+
+        def _fake_http(method, url, payload=None, headers=None, timeout=8.0):
+            captured.update({"method": method, "url": url, "headers": headers})
+            return 200, {
+                "ok": True,
+                "summary": {"planned_count": 1, "recent_posted_count": 1},
+                "upcoming_planned_posts": [
+                    {"id": "p_jan_1", "title": "Peel Tet 0 bong", "scheduled_date": "2027-01-03", "status": "approved"}
+                ],
+                "recent_posted_posts": [
+                    {"id": "p_fb_1", "title": "Don mun truoc Tet", "views": 12000, "source": "meta_live_post"}
+                ],
+            }
+
+        plan = fetch_content_hub_content_plan(
+            project_id="khai-hoan-skincare",
+            platform="fb",
+            days_ahead=31,
+            base_url="http://hub.local:8896",
+            api_token="ch_mcp_secret",
+            http_client=_fake_http,
+        )
+        self.assertTrue(plan["connected"])
+        self.assertEqual(captured["method"], "GET")
+        self.assertIn("/api/analytics/content-plan", captured["url"])
+        self.assertIn("project_id=khai-hoan-skincare", captured["url"])
+        self.assertEqual(captured["headers"]["Authorization"], "Bearer ch_mcp_secret")
+        self.assertEqual(plan["upcoming_planned_posts"][0]["id"], "p_jan_1")
+
+        # Verify GET /api/content-hub/plan route on Cockpit
+        with tempfile.TemporaryDirectory() as td_s:
+            env_f = Path(td_s) / ".env"
+            env_f.write_text("CONTENT_HUB_URL=http://hub.local:8896\nCONTENT_HUB_API_TOKEN=ch_mcp_secret\n", encoding="utf-8")
+            prev_env = web_app.ENV_PATH
+            prev_tok = os.environ.get("CONTENT_HUB_API_TOKEN")
+            prev_url = os.environ.get("CONTENT_HUB_URL")
+            web_app.ENV_PATH = env_f
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), web_app.ApiHandler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                with mock.patch.object(web_app, "fetch_content_hub_content_plan", return_value={"connected": True, "upcoming_planned_posts": [{"id": "p_jan_1"}], "recent_posted_posts": []}):
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/content-hub/plan?project_id=khai-hoan-skincare&platform=fb") as resp:
+                        self.assertEqual(resp.status, 200)
+                        body = json.loads(resp.read().decode("utf-8"))
+                    self.assertTrue(body["ok"])
+                    self.assertEqual(body["upcoming_planned_posts"][0]["id"], "p_jan_1")
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                web_app.ENV_PATH = prev_env
+                for k, v in (("CONTENT_HUB_API_TOKEN", prev_tok), ("CONTENT_HUB_URL", prev_url)):
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
 
 if __name__ == "__main__":
     unittest.main()

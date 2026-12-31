@@ -499,10 +499,13 @@ def run_inbox_and_content_digest(
 
     # Push fresh Content Hub feedback without duplicate noise in 24h
     hub_pushed = 0
+    hub_http_enabled = (
+        str(os.environ.get("KH_AUTO_SYNC_HUB") or "").strip() == "1"
+        and bool(str(os.environ.get("CONTENT_HUB_URL") or "").strip())
+    )
     if sync_content_hub:
         recent_fb = list_content_hub_feedback(limit=40, ledger_path=feedback_ledger_path).get("items") or []
         seen_fb = {(str(x.get("ad_id") or ""), str(x.get("verdict") or "")) for x in recent_fb}
-        hub_http_enabled = bool(str(os.environ.get("CONTENT_HUB_URL") or "").strip())
         for w in winners[:3]:
             if (w["ad_id"], "WINNER") in seen_fb:
                 continue
@@ -1762,7 +1765,7 @@ def run_scheduled_daily_learning(
             metadata={"project_id": "ALL", "run_time": updated_sched["run_time"], "date": today_str, "trigger": updated_sched["last_trigger"]},
             store_path=activity_store,
         )
-        if str(os.environ.get("CONTENT_HUB_URL") or "").strip():
+        if str(os.environ.get("KH_AUTO_SYNC_HUB") or "").strip() == "1" and str(os.environ.get("CONTENT_HUB_URL") or "").strip():
             try:
                 pkt = build_hub_intelligence_packet(
                     project_id="ALL",

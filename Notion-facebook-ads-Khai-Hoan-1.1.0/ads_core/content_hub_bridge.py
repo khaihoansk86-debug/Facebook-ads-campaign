@@ -356,3 +356,55 @@ def push_ads_intelligence_to_content_hub(
             "projects_count": projects_count,
             "hub_delivery_note": f"Content Hub chưa nhận ({str(exc)[:140]}).",
         }
+
+
+def fetch_content_hub_content_plan(
+    *,
+    project_id: str = "",
+    profile_id: str = "",
+    page_id: str = "",
+    channel_id: str = "",
+    platform: str = "fb",
+    days_ahead: int = 35,
+    days_back: int = 14,
+    base_url: str | None = None,
+    api_token: str | None = None,
+    timeout: float = 8.0,
+    http_client: Callable[..., tuple[int, Any]] = _default_http_json,
+) -> dict[str, Any]:
+    """Passively pull upcoming planned posts + recent posted FB posts from Content Hub for pre-month Ads planning."""
+    url = resolve_content_hub_url(base_url)
+    token = _resolve_api_token(api_token)
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    params = {
+        "project_id": project_id.strip(),
+        "profile_id": profile_id.strip(),
+        "page_id": page_id.strip(),
+        "channel_id": channel_id.strip(),
+        "platform": (platform or "fb").strip().lower(),
+        "days_ahead": str(max(7, min(int(days_ahead or 35), 90))),
+        "days_back": str(max(3, min(int(days_back or 14), 60))),
+    }
+    qs = urlencode({k: v for k, v in params.items() if v})
+    endpoint = f"/api/analytics/content-plan?{qs}" if qs else "/api/analytics/content-plan"
+    try:
+        code, body = http_client("GET", f"{url}{endpoint}", headers=headers, timeout=timeout)
+        if 200 <= code < 300 and isinstance(body, dict):
+            return {"connected": True, "base_url": url, **body}
+        return {
+            "connected": False,
+            "base_url": url,
+            "ok": False,
+            "upcoming_planned_posts": [],
+            "recent_posted_posts": [],
+            "message": f"Content Hub trả mã {code}.",
+        }
+    except (HTTPError, URLError, OSError, TimeoutError) as exc:
+        return {
+            "connected": False,
+            "base_url": url,
+            "ok": False,
+            "upcoming_planned_posts": [],
+            "recent_posted_posts": [],
+            "message": f"Không thể kéo kế hoạch từ Content Hub ({url}): {str(exc)[:160]}",
+        }
